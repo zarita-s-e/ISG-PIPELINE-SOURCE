@@ -17,37 +17,39 @@ def validate_result(result: SimulationResult, scenario: Scenario, config: Genera
     if result.status != "SUCCESS":
         return ValidationResult("REJECTED", f"Simulator failure: {result.reason}")
         
+    val = config.validation
     checks = {}
     reasons = []
     
     # 1. Finite values
-    has_nans = (
-        np.isnan(result.kba_pressure).any() or 
-        np.isnan(result.hrm_pressure).any() or
-        np.isnan(result.kba_flow).any() or 
-        np.isnan(result.hrm_flow).any()
-    )
-    checks["finite_values"] = not has_nans
-    if has_nans:
-        reasons.append("Contains NaN values")
-        
-    # 2. Pressure validity (e.g., > 10 barg, < 100 barg)
+    if val.finite_values_enabled:
+        has_nans = (
+            np.isnan(result.kba_pressure).any() or 
+            np.isnan(result.hrm_pressure).any() or
+            np.isnan(result.kba_flow).any() or 
+            np.isnan(result.hrm_flow).any()
+        )
+        checks["finite_values"] = not has_nans
+        if has_nans:
+            reasons.append("Contains NaN values")
+            
+    # 2. Pressure validity
     min_p = min(result.kba_pressure.min(), result.hrm_pressure.min())
     max_p = max(result.kba_pressure.max(), result.hrm_pressure.max())
-    p_valid = (min_p > 1e6) and (max_p < 1e7) # ~10 to 100 bar
+    p_valid = (min_p >= val.pressure_min_Pa) and (max_p <= val.pressure_max_Pa)
     checks["pressure_validity"] = p_valid
     if not p_valid:
         reasons.append(f"Pressure out of bounds: [{min_p/1e5:.1f}, {max_p/1e5:.1f}] bar")
         
-    # 3. Flow validity (no numerical explosions, < 10x nominal)
+    # 3. Flow validity
     max_abs_flow = max(np.abs(result.kba_flow).max(), np.abs(result.hrm_flow).max())
-    f_valid = max_abs_flow < 500.0 # ~500 kg/s is massive
+    f_valid = max_abs_flow <= val.flow_max_absolute_kg_s
     checks["flow_validity"] = f_valid
     if not f_valid:
         reasons.append(f"Flow explosion: max {max_abs_flow:.1f} kg/s")
         
     # 4. Mass conservation
-    mass_conserved = result.mass_conservation_error < 5.0 # < 5% error
+    mass_conserved = result.mass_conservation_error <= val.mass_conservation_max_error
     checks["mass_conservation"] = mass_conserved
     if not mass_conserved:
         reasons.append(f"Mass conservation error too high: {result.mass_conservation_error:.1f}%")
@@ -55,32 +57,100 @@ def validate_result(result: SimulationResult, scenario: Scenario, config: Genera
     # 5. Temperature validity
     min_t = min(result.kba_temperature.min(), result.hrm_temperature.min())
     max_t = max(result.kba_temperature.max(), result.hrm_temperature.max())
-    t_valid = (min_t > 200.0) and (max_t < 400.0)
+    t_valid = (min_t >= val.temperature_min_K) and (max_t <= val.temperature_max_K)
     checks["temperature_validity"] = t_valid
     if not t_valid:
         reasons.append(f"Temperature out of bounds: [{min_t:.1f}, {max_t:.1f}] K")
         
-    # 6. Boundary consistency (check if initial state matches requested IC)
+    # 6. Boundary consistency
     expected_kba_flow = scenario.initial_conditions['mass_flow']
     actual_kba_flow = result.kba_flow[0]
-    bc_valid = abs(expected_kba_flow - actual_kba_flow) < max(1.0, 0.05 * expected_kba_flow)
+    tolerance = max(val.boundary_consistency_min_tolerance, val.boundary_consistency_percent_tolerance * expected_kba_flow)
+    bc_valid = abs(expected_kba_flow - actual_kba_flow) <= tolerance
     checks["boundary_consistency"] = bc_valid
     if not bc_valid:
         reasons.append(f"Boundary consistency failed: requested {expected_kba_flow:.1f}, got {actual_kba_flow:.1f}")
         
-    # 7. State continuity (check for unphysical instantaneous jumps)
+    # 7. State continuity (Pressure)
     if len(result.times) > 1:
-        dp_dt = np.diff(result.kba_pressure) / np.diff(result.times)
-        max_dp = np.abs(dp_dt).max()
-        cont_valid = max_dp < 1e6 # 10 bar/s max
-        checks["state_continuity"] = cont_valid
+        dp_dt_kba = np.diff(result.kba_pressure) / np.diff(result.times)
+        dp_dt_hrm = np.diff(result.hrm_pressure) / np.diff(result.times)
+        max_dp = max(np.abs(dp_dt_kba).max(), np.abs(dp_dt_hrm).max())
+        cont_valid = max_dp <= val.state_continuity_max_dP_dt_Pa_s
+        checks["state_continuity_pressure"] = cont_valid
         if not cont_valid:
             reasons.append(f"State continuity failed: max dP/dt = {max_dp/1e5:.1f} bar/s")
     else:
-        checks["state_continuity"] = True
-        
-    # 8. Steady-state hold validation
-    # Extract the steady-hold window: [0, steady_hold_duration]
+        checks["state_continuity_pressure"] = True
+
+    # 8. Linepack bounds
+    if val.linepack_enabled:
+        min_lp_t = result.linepack.min() / 1000.0
+        max_lp_t = result.linepack.max() / 1000.0
+        lp_valid = (min_lp_t >= val.linepack_min_tonnes) and (max_lp_t <= val.linepack_max_tonnes)
+        checks["linepack_bounds"] = lp_valid
+        if not lp_valid:
+            reasons.append(f"Linepack out of bounds: [{min_lp_t:.1f}, {max_lp_t:.1f}] tonnes")
+
+    # 9. Flow continuity
+    if val.flow_continuity_enabled and len(result.times) > 1:
+        dq_dt_kba = np.diff(result.kba_flow) / np.diff(result.times)
+        dq_dt_hrm = np.diff(result.hrm_flow) / np.diff(result.times)
+        max_dq = max(np.abs(dq_dt_kba).max(), np.abs(dq_dt_hrm).max())
+        fq_valid = max_dq <= val.flow_continuity_max_dq_dt
+        checks["flow_continuity"] = fq_valid
+        if not fq_valid:
+            reasons.append(f"Flow continuity failed: max dq/dt = {max_dq:.1f} kg/s2")
+
+    # 10. Temperature continuity
+    if val.temperature_continuity_enabled and len(result.times) > 1:
+        dT_dt_kba = np.diff(result.kba_temperature) / np.diff(result.times)
+        dT_dt_hrm = np.diff(result.hrm_temperature) / np.diff(result.times)
+        max_dT = max(np.abs(dT_dt_kba).max(), np.abs(dT_dt_hrm).max())
+        t_cont_valid = max_dT <= val.temperature_continuity_max_dT_dt
+        checks["temperature_continuity"] = t_cont_valid
+        if not t_cont_valid:
+            reasons.append(f"Temperature continuity failed: max dT/dt = {max_dT:.1f} K/s")
+
+    # 11. Flow reversal
+    min_flow = min(result.kba_flow.min(), result.hrm_flow.min())
+    if not val.flow_reversal_allowed:
+        rev_valid = min_flow >= 0
+        checks["flow_reversal"] = rev_valid
+        if not rev_valid:
+            reasons.append(f"Flow reversal detected: min flow {min_flow:.1f} kg/s")
+    else:
+        rev_valid = min_flow >= val.flow_reversal_max_reverse_kg_s
+        checks["flow_reversal"] = rev_valid
+        if not rev_valid:
+            reasons.append(f"Excessive flow reversal: min flow {min_flow:.1f} kg/s")
+
+    # 12. Max pressure drop
+    if val.max_pressure_drop_enabled:
+        drop = np.abs(result.kba_pressure - result.hrm_pressure)
+        max_drop = drop.max()
+        drop_valid = max_drop <= val.max_pressure_drop_Pa
+        checks["max_pressure_drop"] = drop_valid
+        if not drop_valid:
+            reasons.append(f"Max pressure drop exceeded: {max_drop/1e5:.1f} bar")
+
+    # 13. Min delivery pressure
+    if val.min_delivery_pressure_enabled:
+        min_deliv = result.hrm_pressure.min()
+        deliv_valid = min_deliv >= val.min_delivery_pressure_Pa
+        checks["min_delivery_pressure"] = deliv_valid
+        if not deliv_valid:
+            reasons.append(f"Min delivery pressure violated: {min_deliv/1e5:.1f} bar")
+
+    # 14. Full duration
+    if val.full_duration_required:
+        end_diff = abs(result.times[-1] - scenario.simulation_end)
+        dur_valid = end_diff < 1.0 # Within 1 second of requested end time
+        checks["full_duration"] = dur_valid
+        if not dur_valid:
+            reasons.append(f"Did not reach full duration: ended at {result.times[-1]:.1f}s, expected {scenario.simulation_end:.1f}s")
+            
+    # 15. Steady-state hold validation
     steady_hold_dur = scenario.steady_hold_duration
     if steady_hold_dur > 0:
         steady_mask = (result.times >= 0) & (result.times <= steady_hold_dur)
@@ -88,17 +158,12 @@ def validate_result(result: SimulationResult, scenario: Scenario, config: Genera
             checks["steady_hold"] = False
             reasons.append("No data points in steady hold window")
         else:
-            # We want to check stability for P, Q, T.
-            # Using standard deviation or max-min as drift/stability metric.
-            # Let's use max - min vs nominal tolerance.
             steady_check = True
-            
             def check_steady(arr, name, tolerance_pct, nominal):
-                # tolerance_pct is like 0.01 for 1%
                 val_range = arr.max() - arr.min()
                 allowed = tolerance_pct * abs(nominal)
                 if allowed == 0:
-                    allowed = 1e-6 # fallback for zero nominal
+                    allowed = 1e-6
                 if val_range > allowed:
                     reasons.append(f"Steady hold failed for {name}: drift {val_range:.3f} > allowed {allowed:.3f}")
                     return False
@@ -110,7 +175,6 @@ def validate_result(result: SimulationResult, scenario: Scenario, config: Genera
             steady_check &= check_steady(result.hrm_temperature[steady_mask], 'HRM_T', config.steady_hold.tolerances['HRM_T'], scenario.initial_conditions['T_outlet'])
             steady_check &= check_steady(result.kba_pressure[steady_mask], 'KBA_P', config.steady_hold.tolerances['KBA_P'], scenario.initial_conditions['p_inlet'])
             steady_check &= check_steady(result.hrm_pressure[steady_mask], 'HRM_P', config.steady_hold.tolerances['HRM_P'], scenario.initial_conditions['p_outlet'])
-            
             checks["steady_hold"] = steady_check
         
     status = "ACCEPTED" if all(checks.values()) else "REJECTED"

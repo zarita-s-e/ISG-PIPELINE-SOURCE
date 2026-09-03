@@ -63,6 +63,33 @@ class SteadyHoldConfig:
     tolerances: Dict[str, float]
 
 @dataclass
+class ValidationConfig:
+    finite_values_enabled: bool
+    pressure_min_Pa: float
+    pressure_max_Pa: float
+    flow_max_absolute_kg_s: float
+    temperature_min_K: float
+    temperature_max_K: float
+    mass_conservation_max_error: float
+    boundary_consistency_min_tolerance: float
+    boundary_consistency_percent_tolerance: float
+    state_continuity_max_dP_dt_Pa_s: float
+    linepack_enabled: bool
+    linepack_min_tonnes: float
+    linepack_max_tonnes: float
+    flow_continuity_enabled: bool
+    flow_continuity_max_dq_dt: float
+    temperature_continuity_enabled: bool
+    temperature_continuity_max_dT_dt: float
+    flow_reversal_allowed: bool
+    flow_reversal_max_reverse_kg_s: float
+    max_pressure_drop_enabled: bool
+    max_pressure_drop_Pa: float
+    min_delivery_pressure_enabled: bool
+    min_delivery_pressure_Pa: float
+    full_duration_required: bool
+
+@dataclass
 class GenerationConfig:
     steady_hold: SteadyHoldConfig
     simulator: SimulatorSettings
@@ -71,6 +98,7 @@ class GenerationConfig:
     events: EventsConfig
     windows: WindowsConfig
     splitting: SplittingConfig
+    validation: ValidationConfig
     class_a_ratio: float = 0.5
     noise: Dict[str, bool] = field(default_factory=lambda: {'enabled': False})
     units: Dict[str, str] = field(default_factory=dict)
@@ -194,6 +222,33 @@ def load_generation_config(yaml_path: str | Path) -> GenerationConfig:
             'linepack': 0.01
         }).items()}
     )
+    
+    val = ValidationConfig(
+        finite_values_enabled=bool(data.get('finite_values', {}).get('enabled', True)),
+        pressure_min_Pa=float(data.get('pressure_bounds', {}).get('min_Pa', 1000000.0)),
+        pressure_max_Pa=float(data.get('pressure_bounds', {}).get('max_Pa', 10000000.0)),
+        flow_max_absolute_kg_s=float(data.get('flow_bounds', {}).get('max_absolute_kg_s', 500.0)),
+        temperature_min_K=float(data.get('temperature_bounds', {}).get('min_K', 200.0)),
+        temperature_max_K=float(data.get('temperature_bounds', {}).get('max_K', 400.0)),
+        mass_conservation_max_error=float(data.get('mass_conservation', {}).get('max_error_percent', 5.0)),
+        boundary_consistency_min_tolerance=float(data.get('boundary_consistency', {}).get('min_tolerance_kg_s', 1.0)),
+        boundary_consistency_percent_tolerance=float(data.get('boundary_consistency', {}).get('percent_tolerance', 0.05)),
+        state_continuity_max_dP_dt_Pa_s=float(data.get('state_continuity_pressure', {}).get('max_dP_dt_Pa_s', 1000000.0)),
+        linepack_enabled=bool(data.get('linepack_bounds', {}).get('enabled', True)),
+        linepack_min_tonnes=float(data.get('linepack_bounds', {}).get('min_tonnes', 5000.0)),
+        linepack_max_tonnes=float(data.get('linepack_bounds', {}).get('max_tonnes', 50000.0)),
+        flow_continuity_enabled=bool(data.get('flow_continuity', {}).get('enabled', True)),
+        flow_continuity_max_dq_dt=float(data.get('flow_continuity', {}).get('max_dq_dt_kg_s2', 50.0)),
+        temperature_continuity_enabled=bool(data.get('temperature_continuity', {}).get('enabled', True)),
+        temperature_continuity_max_dT_dt=float(data.get('temperature_continuity', {}).get('max_dT_dt_K_s', 1.0)),
+        flow_reversal_allowed=bool(data.get('flow_reversal', {}).get('allow_reversal', True)),
+        flow_reversal_max_reverse_kg_s=float(data.get('flow_reversal', {}).get('max_reverse_flow_kg_s', -100.0)),
+        max_pressure_drop_enabled=bool(data.get('max_pressure_drop', {}).get('enabled', True)),
+        max_pressure_drop_Pa=float(data.get('max_pressure_drop', {}).get('max_drop_Pa', 4000000.0)),
+        min_delivery_pressure_enabled=bool(data.get('min_delivery_pressure', {}).get('enabled', True)),
+        min_delivery_pressure_Pa=float(data.get('min_delivery_pressure', {}).get('min_Pa', 3000000.0)),
+        full_duration_required=bool(data.get('full_duration', {}).get('require_full_duration', True))
+    )
 
     return GenerationConfig(
         steady_hold=steady_hold,
@@ -203,6 +258,7 @@ def load_generation_config(yaml_path: str | Path) -> GenerationConfig:
         events=events,
         windows=windows,
         splitting=splitting,
+        validation=val,
         class_a_ratio=float(data.get('class_a_ratio', 0.5)),
         noise=data.get('noise', {'enabled': False}),
         units=data.get('units', {})

@@ -1,0 +1,56 @@
+# Validation configuration for scenario acceptance/rejection
+
+finite_values:
+  enabled: true
+
+pressure_bounds:
+  min_Pa: 1000000.0  # 10 bar
+  max_Pa: 10000000.0 # 100 bar
+
+flow_bounds:
+  max_absolute_kg_s: 500.0
+
+temperature_bounds:
+  min_K: 200.0
+  max_K: 400.0
+
+mass_conservation:
+  max_error_percent: 5.0
+
+boundary_consistency:
+  # Tolerance is max(min_tolerance_kg_s, percent_tolerance * expected_flow)
+  min_tolerance_kg_s: 1.0
+  percent_tolerance: 0.05
+
+state_continuity_pressure:
+  max_dP_dt_Pa_s: 1000000.0 # 10 bar/s
+
+# --- New Criteria ---
+
+linepack_bounds:
+  enabled: true
+  min_tonnes: 5000.0
+  max_tonnes: 50000.0
+
+flow_continuity:
+  enabled: true
+  max_dq_dt_kg_s2: 50.0
+
+temperature_continuity:
+  enabled: true
+  max_dT_dt_K_s: 1.0
+
+flow_reversal:
+  allow_reversal: true
+  max_reverse_flow_kg_s: -100.0
+
+max_pressure_drop:
+  enabled: true
+  max_drop_Pa: 4000000.0 # 40 bar
+
+min_delivery_pressure:
+  enabled: true
+  min_Pa: 3000000.0 # 30 bar
+
+full_duration:
+  require_full_duration: true

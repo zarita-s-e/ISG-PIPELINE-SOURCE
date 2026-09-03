@@ -4,6 +4,7 @@ includes:
   - envelope.yaml
   - events.yaml
   - windows.yaml
+  - validation.yaml
 
 # We can override anything here if we want:
 # simulator:
