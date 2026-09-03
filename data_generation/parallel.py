@@ -58,22 +58,13 @@ def run_parallel(
         # Use imap_unordered for better progress bar updates
         results_iter = pool.imap_unordered(_worker_run, worker_args)
         
-        has_tqdm = False
-        try:
-            from tqdm import tqdm
-            import sys
-            # Force tqdm to write to standard output instead of standard error
-            results_iter = tqdm(results_iter, total=len(pending_scenarios), file=sys.stdout)
-            has_tqdm = True
-        except ImportError:
-            pass
-            
+        print(f"Dispatching {len(pending_scenarios)} scenarios to pool (this may take ~40 seconds before the first result returns)...")
+        
         completed = 0
         total = len(pending_scenarios)
-        for scenario, sim_result, val_result in results_iter:
-            if not has_tqdm:
-                completed += 1
-                print(f"Progress: {completed}/{total} scenarios completed...")
+        for scenario, sim_result, val_result in pool.imap_unordered(_worker_run, worker_args):
+            completed += 1
+            print(f"[{completed}/{total}] Completed scenario {scenario.scenario_id} ({val_result.status})")
                 
             out_path = output_dir / scenario.split / "trajectories" / f"{scenario.scenario_id}.parquet"
             if val_result.status != "ACCEPTED":
