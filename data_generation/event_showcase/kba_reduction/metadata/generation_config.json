@@ -1,0 +1,7 @@
+{
+  "includes": [
+    "envelope.yaml",
+    "events.yaml",
+    "windows.yaml"
+  ]
+}

@@ -117,7 +117,8 @@ def load_generation_config(yaml_path: str | Path) -> GenerationConfig:
     import json
     import os
     project_root = Path(__file__).parent.parent
-    sim_json_path = project_root / "configs" / "TRANSIENT CASE.json"
+    config_rel_path = data.get('simulation_config_path', 'configs/simulation_config.json')
+    sim_json_path = project_root / config_rel_path
     with open(sim_json_path, 'r') as f:
         sim_data = json.load(f)
 

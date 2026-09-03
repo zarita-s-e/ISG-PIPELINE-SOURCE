@@ -1,4 +1,5 @@
 # main.yaml
+simulation_config_path: "configs/simulation_config.json"
 includes:
   - envelope.yaml
   - events.yaml
