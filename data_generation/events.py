@@ -19,52 +19,68 @@ def generate_event(
     baseline: float,
     envelope_bounds,
     event_time_hr: float,
-    t_end_hr: float
+    t_end_hr: float,
+    parameters: Optional[Dict[str, Any]] = None
 ) -> EventDefinition:
     """Generate specific event parameters based on family."""
     
+    if parameters is None:
+        parameters = {}
+        
+    family_params = parameters.get(family, {})
     max_ramp = min(1.0, (t_end_hr - event_time_hr) * 0.5)
     
     if family == "kba_shutdown":
         # E1 Flow -> 0
-        return EventDefinition(
-            event_type="kba_flow",
-            event_time_hr=event_time_hr,
-            initial_value=baseline,
-            target_value=0.0,
-            ramp_duration_hr=float(rng.uniform(0.01, 0.2)) # fast
-        )
-        
-    elif family == "kba_reduction":
-        # E2 Flow -> reduced
-        target = float(rng.uniform(envelope_bounds.min, baseline * 0.8))
+        target = float(family_params.get('target_value', 0.0))
+        min_ramp = float(family_params.get('min_ramp_hr', 0.01))
+        max_r = float(family_params.get('max_ramp_hr', 0.2))
         return EventDefinition(
             event_type="kba_flow",
             event_time_hr=event_time_hr,
             initial_value=baseline,
             target_value=target,
-            ramp_duration_hr=float(rng.uniform(0.05, max_ramp))
+            ramp_duration_hr=float(rng.uniform(min_ramp, max_r))
+        )
+        
+    elif family == "kba_reduction":
+        # E2 Flow -> reduced
+        max_frac = float(family_params.get('max_target_fraction', 0.8))
+        min_ramp = float(family_params.get('min_ramp_hr', 0.05))
+        target = float(rng.uniform(envelope_bounds.min, baseline * max_frac))
+        return EventDefinition(
+            event_type="kba_flow",
+            event_time_hr=event_time_hr,
+            initial_value=baseline,
+            target_value=target,
+            ramp_duration_hr=float(rng.uniform(min_ramp, max_ramp))
         )
         
     elif family == "kba_recovery":
         # E3 Flow -> increased (assumes baseline was low)
-        target_min = min(baseline * 1.2, envelope_bounds.max * 0.99)
+        min_frac = float(family_params.get('min_target_fraction', 1.2))
+        min_ramp = float(family_params.get('min_ramp_hr', 0.10))
+        target_min = min(baseline * min_frac, envelope_bounds.max * 0.99)
         target = float(rng.uniform(target_min, envelope_bounds.max))
         return EventDefinition(
             event_type="kba_flow",
             event_time_hr=event_time_hr,
             initial_value=baseline,
             target_value=target,
-            ramp_duration_hr=float(rng.uniform(0.1, max_ramp))
+            ramp_duration_hr=float(rng.uniform(min_ramp, max_ramp))
         )
         
     elif family == "hrm_withdrawal_change":
         # E4 Outlet flow change
+        min_ramp = float(family_params.get('min_ramp_hr', 0.01))
+        high_frac = float(family_params.get('high_baseline_target_fraction', 0.9))
+        low_frac = float(family_params.get('low_baseline_target_fraction', 1.1))
+        
         if baseline > (envelope_bounds.max + envelope_bounds.min) / 2:
-            target_max = max(envelope_bounds.min * 1.01, baseline * 0.9)
+            target_max = max(envelope_bounds.min * 1.01, baseline * high_frac)
             target = float(rng.uniform(envelope_bounds.min, target_max))
         else:
-            target_min = min(baseline * 1.1, envelope_bounds.max * 0.99)
+            target_min = min(baseline * low_frac, envelope_bounds.max * 0.99)
             target = float(rng.uniform(target_min, envelope_bounds.max))
             
         return EventDefinition(
@@ -72,25 +88,32 @@ def generate_event(
             event_time_hr=event_time_hr,
             initial_value=baseline,
             target_value=target,
-            ramp_duration_hr=float(rng.uniform(0.01, max_ramp))
+            ramp_duration_hr=float(rng.uniform(min_ramp, max_ramp))
         )
         
     elif family == "combined_disturbance":
         # E5 Simultaneous changes
-        target_max = max(envelope_bounds.min * 1.01, baseline * 0.85)
+        max_frac = float(family_params.get('max_target_fraction', 0.85))
+        min_ramp = float(family_params.get('min_ramp_hr', 0.05))
+        target_max = max(envelope_bounds.min * 1.01, baseline * max_frac)
         target = float(rng.uniform(envelope_bounds.min, target_max))
         return EventDefinition(
             event_type="combined",
             event_time_hr=event_time_hr,
             initial_value=baseline,
             target_value=target,
-            ramp_duration_hr=float(rng.uniform(0.05, max_ramp))
+            ramp_duration_hr=float(rng.uniform(min_ramp, max_ramp))
         )
         
     elif family == "maintenance_intervention":
         # E6 Event -> wait -> recovery
+        min_ramp = float(family_params.get('min_ramp_hr', 0.1))
+        max_r = float(family_params.get('max_ramp_hr', 0.5))
+        min_hold = float(family_params.get('min_hold_hr', 1.0))
+        max_hold = float(family_params.get('max_hold_hr', 4.0))
+        
         target = float(rng.uniform(envelope_bounds.min, envelope_bounds.max))
-        hold = float(rng.uniform(1.0, 4.0))
+        hold = float(rng.uniform(min_hold, max_hold))
         rec_time = event_time_hr + hold
         if rec_time > t_end_hr - 0.5:
             rec_time = t_end_hr - 0.5 # ensure it happens
@@ -100,7 +123,7 @@ def generate_event(
             event_time_hr=event_time_hr,
             initial_value=baseline,
             target_value=target,
-            ramp_duration_hr=float(rng.uniform(0.1, 0.5)),
+            ramp_duration_hr=float(rng.uniform(min_ramp, max_r)),
             hold_duration_hr=hold,
             recovery_time_hr=rec_time,
             recovery_target=baseline
@@ -108,12 +131,13 @@ def generate_event(
         
     elif family == "no_event_control":
         # E7 No event
+        r_dur = float(family_params.get('ramp_duration_hr', 0.1))
         return EventDefinition(
             event_type="none",
             event_time_hr=event_time_hr,
             initial_value=baseline,
             target_value=baseline,
-            ramp_duration_hr=0.1
+            ramp_duration_hr=r_dur
         )
         
     else:

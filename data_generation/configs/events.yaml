@@ -20,3 +20,53 @@ events:
     maintenance_intervention: 0.10
     no_event_control: 0.15
   ramp_minutes: [30, 45, 60, 120]
+  
+  # -------------------------------------------------------------------------
+  # Specific parameters for each event family
+  # These dictate the randomization bounds for flows, holds, and ramps.
+  # -------------------------------------------------------------------------
+  parameters:
+    
+    kba_shutdown:
+      # Target flow rate when shutting down (typically 0.0)
+      target_value: 0.0
+      # Ramp duration range in hours (e.g. 0.01 to 0.2 is very fast)
+      min_ramp_hr: 0.01
+      max_ramp_hr: 0.20
+      
+    kba_reduction:
+      # The maximum fraction of the baseline flow to reduce to (e.g., 0.8 means drop to 80% or lower)
+      max_target_fraction: 0.8
+      # Minimum ramp duration in hours
+      min_ramp_hr: 0.05
+      
+    kba_recovery:
+      # Target flow bounds logic: increases flow between [baseline * min_target_fraction, max_envelope]
+      # bounded by envelope limits.
+      min_target_fraction: 1.2
+      min_ramp_hr: 0.10
+      
+    hrm_withdrawal_change:
+      # If baseline is high (>50% of bounds), decrease flow down to at most this fraction of baseline
+      high_baseline_target_fraction: 0.90
+      # If baseline is low (<=50% of bounds), increase flow up to at least this fraction of baseline
+      low_baseline_target_fraction: 1.10
+      min_ramp_hr: 0.01
+      
+    combined_disturbance:
+      # Simulates multiple simultaneous changes. Targets a value up to this fraction of the baseline.
+      max_target_fraction: 0.85
+      min_ramp_hr: 0.05
+      
+    maintenance_intervention:
+      # Maintenance simulates an event, a wait/hold period, and then a recovery back to baseline.
+      # The target flow is chosen uniformly anywhere within the envelope bounds.
+      min_ramp_hr: 0.1
+      max_ramp_hr: 0.5
+      # Duration of the hold period (the maintenance work itself) in hours
+      min_hold_hr: 1.0
+      max_hold_hr: 4.0
+      
+    no_event_control:
+      # The ramp duration (in hours) to use for the "none" event logic (usually fixed)
+      ramp_duration_hr: 0.1

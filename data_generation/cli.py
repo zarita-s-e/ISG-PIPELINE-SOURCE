@@ -76,7 +76,8 @@ def _sample_scenarios(config, n_scenarios, seed, args=None):
         
         event = generate_event(
             s_rng, family, ic['mass_flow'], config.envelope.kba_flow_kg_s,
-            total_pre_incident_hr, sim_end / 3600.0
+            total_pre_incident_hr, sim_end / 3600.0,
+            parameters=config.events.parameters
         )
         
         event_sched = event_to_schedule(event, sim_end / 3600.0)

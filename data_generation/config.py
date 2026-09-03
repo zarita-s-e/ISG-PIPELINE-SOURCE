@@ -1,6 +1,6 @@
 import yaml
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Any
 from pathlib import Path
 
 @dataclass
@@ -42,6 +42,7 @@ class HistoryConfig:
 class EventsConfig:
     weights: Dict[str, float]
     ramp_minutes: List[float]
+    parameters: Dict[str, Any] = field(default_factory=dict)
 
 @dataclass
 class WindowsConfig:
@@ -161,7 +162,8 @@ def load_generation_config(yaml_path: str | Path) -> GenerationConfig:
     ev_data = data['events']
     events = EventsConfig(
         weights={k: float(v) for k, v in ev_data['weights'].items()},
-        ramp_minutes=[float(r) for r in ev_data['ramp_minutes']]
+        ramp_minutes=[float(r) for r in ev_data['ramp_minutes']],
+        parameters=ev_data.get('parameters', {})
     )
 
     win_data = data['windows']
