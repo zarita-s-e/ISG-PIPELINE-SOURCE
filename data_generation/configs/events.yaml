@@ -1,0 +1,22 @@
+# events.yaml
+history:
+  duration_minutes: [30, 60, 120]
+  patterns:
+    stable: 0.25
+    slow_drift: 0.15
+    ramp: 0.15
+    oscillation: 0
+    multiple_disturbances: 0.10
+    recovery_before_event: 0.20
+    near_boundary: 0.15
+
+events:
+  weights:
+    kba_shutdown: 0.15
+    kba_reduction: 0.25
+    kba_recovery: 0.15
+    hrm_withdrawal_change: 0.10
+    combined_disturbance: 0.10
+    maintenance_intervention: 0.10
+    no_event_control: 0.15
+  ramp_minutes: [30, 45, 60, 120]

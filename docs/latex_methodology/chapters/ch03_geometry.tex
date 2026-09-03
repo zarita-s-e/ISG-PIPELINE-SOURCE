@@ -1,0 +1,59 @@
+\chapter{Pipeline Geometry and Elevation Profile}
+\label{ch:geometry}
+
+\section{Spatial Discretization}
+
+The pipeline is discretized using a staggered grid approach. The internal cross-sectional area of the pipeline is constant and given by $A = \pi D^2 / 4$. The total length $L$ is divided into spatial segments of uniform length $\Delta x$ defined by:
+\begin{equation}
+\label{eq:dx}
+\Delta x = \frac{L}{N-1}
+\end{equation}
+where $N$ is the total number of pressure nodes. The geometric volume of a single computational node is:
+\begin{equation}
+\label{eq:node_volume}
+V_i = A \Delta x
+\end{equation}
+
+\begin{table}[htbp]
+\centering
+\caption{Typical spatial discretization parameters.}
+\label{tab:spatial_discretization}
+\begin{tabular}{ll}
+\hline
+Parameter & Value \\
+\hline
+Pressure Nodes ($N$) & 451 \\
+Flow Segments ($N-1$) & 450 \\
+Typical Segment Length ($\Delta x$) & $\sim 1000\,\mathrm{m}$ \\
+\hline
+\end{tabular}
+\end{table}
+
+\section{Elevation Profile Reconstruction}
+
+Accurate representation of gravitational forces requires an elevation profile reconstructed from pipeline survey data. The raw survey data provides chainage (distance along the pipe), bearing deviations, and ground elevation.
+
+The three-dimensional coordinates $(x, y, z)$ of the pipeline trajectory are reconstructed by stepping through the chainage and applying cumulative bearing angles. The primary variable of interest for 1D flow is the elevation change across a spatial segment. For a segment bounded by nodes $i$ and $i+1$, the elevation change is:
+\begin{equation}
+\label{eq:delta_z}
+\Delta z_i = z_{i+1} - z_i
+\end{equation}
+The inclination angle $\theta_i$ of the segment relative to the horizontal plane is:
+\begin{equation}
+\label{eq:inclination_angle}
+\theta_i = \arctan\left(\frac{\Delta z_i}{\Delta x}\right)
+\end{equation}
+
+\section{Gravitational Pressure Contribution}
+
+The gravitational pressure drop term in the momentum equation (\cref{eq:final_mom}) depends on the inclination angle. Over a discrete segment of length $\Delta x$, the gravitational contribution is integrated as:
+\begin{equation}
+\label{eq:gravity_term}
+\Delta P_{\mathrm{grav}} = \rho g \sin(\theta_i) \Delta x
+\end{equation}
+For the small inclination angles typical of transmission pipelines, the geometric approximation $\sin(\theta_i) \Delta x \approx \Delta z_i$ holds. In fact, evaluating the elevation change directly yields the exact vertical displacement without requiring the full angle:
+\begin{equation}
+\label{eq:gravity_term_exact}
+\Delta P_{\mathrm{grav}} = \rho g \Delta z_i
+\end{equation}
+Therefore, only the segment elevation changes $\Delta z_i$ are explicitly stored and utilized by the simulator for solving the momentum equations.

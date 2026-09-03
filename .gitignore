@@ -1,0 +1,20 @@
+# Environments
+venv/
+env/
+.env
+
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Pytest
+.pytest_cache/
+
+# User specific or generated directories
+data_out/
+scratch/
+
+# IDEs
+.idea/
+.vscode/

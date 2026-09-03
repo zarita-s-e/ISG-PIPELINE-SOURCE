@@ -1,0 +1,94 @@
+\documentclass[11pt,a4paper,twoside]{report}
+
+% ----- Encoding & Fonts -----
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+
+% ----- Page Geometry -----
+\usepackage[margin=25mm,headheight=14pt]{geometry}
+
+% ----- Mathematics -----
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\numberwithin{equation}{chapter}
+
+% ----- Tables & Figures -----
+\usepackage{booktabs,array,tabularx,longtable}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{caption}
+
+% ----- TikZ -----
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc,decorations.pathreplacing}
+
+% ----- Cross-referencing -----
+\usepackage[hidelinks]{hyperref}
+\usepackage[capitalise,noabbrev]{cleveref}
+
+% ----- Headers -----
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[LE]{\leftmark}
+\fancyhead[RO]{\rightmark}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% ----- Theorem-like environments -----
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}[chapter]
+\newtheorem{remark}{Remark}[chapter]
+\theoremstyle{plain}
+\newtheorem{proposition}{Proposition}[chapter]
+
+% ----- Custom commands -----
+\newcommand{\dd}{\,\mathrm{d}}                    % differential d
+\newcommand{\pp}[2]{\frac{\partial #1}{\partial #2}}  % partial derivative
+\newcommand{\ddt}[1]{\frac{\mathrm{d} #1}{\mathrm{d} t}}
+\newcommand{\mdot}{\dot{m}}                        % mass flow rate
+\newcommand{\kc}{k_{\mathrm{c}}}                   % capacitance correction
+\newcommand{\Rey}{\mathrm{Re}}                     % Reynolds number
+\newcommand{\vect}[1]{\mathbf{#1}}                 % vector notation
+\DeclareMathOperator{\diag}{diag}
+
+% ----- Document metadata -----
+\title{%
+  \vspace{-1cm}
+  \textbf{Mathematical Methodology} \\[0.5em]
+  \Large KBA--HRM Pipeline Simulator \\[0.3em]
+  \large 1D Transient Compressible Gas Flow --- Digital Twin
+}
+\author{In Salah Gas --- Pipeline Simulation Group}
+\date{\today}
+
+% ================================================================
+\begin{document}
+
+\maketitle
+\thispagestyle{empty}
+
+\tableofcontents
+\clearpage
+
+% ----- Chapters -----
+\input{chapters/ch01_introduction}
+\input{chapters/ch02_governing_equations}
+\input{chapters/ch03_geometry}
+\input{chapters/ch04_pvt_model}
+\input{chapters/ch05_friction}
+\input{chapters/ch06_temperature}
+\input{chapters/ch07_discretization}
+\input{chapters/ch08_boundary_conditions}
+\input{chapters/ch09_numerical_solution}
+\input{chapters/ch10_calibration}
+\input{chapters/ch11_postprocessing}
+
+% ----- Appendices -----
+\appendix
+\input{appendices/appendix_a_nomenclature}
+\input{appendices/appendix_b_heos}
+\input{appendices/appendix_c_colebrook}
+\input{appendices/appendix_d_pchip}
+
+\end{document}

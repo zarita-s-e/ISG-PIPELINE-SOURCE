@@ -1,0 +1,41 @@
+\chapter{Post-Processing and Diagnostics}
+
+\section{Line Pack (Gas Inventory)}
+The total gas mass stored in the pipeline, commonly referred to as the line pack, is calculated by integrating the non-isothermal density profile across the nodes:
+\begin{equation}
+    M(t) = \kc \sum_{i=1}^N \rho_i(t) \cdot V_i
+\end{equation}
+The density $\rho_i(t)$ depends on the local pressure $P_i(t)$ and temperature $T_i(t)$.
+
+\section{Mass Conservation Verification}
+To ensure numerical stability and correct implementation, global mass conservation is continuously tracked. The total integrated net inflow is:
+\begin{equation}
+    \Delta M_{\mathrm{flow}}(t) = \int_0^t \left[ \mdot_{\mathrm{in}}(\tau) - \mdot_{\mathrm{out}}(\tau) \right] \dd \tau
+\end{equation}
+The change in stored mass is:
+\begin{equation}
+    \Delta M_{\mathrm{storage}}(t) = M(t) - M(0)
+\end{equation}
+The absolute mass conservation error is defined as:
+\begin{equation}
+    \varepsilon(t) = \left| \Delta M_{\mathrm{flow}}(t) - \Delta M_{\mathrm{storage}}(t) \right|
+\end{equation}
+The relative error normalizes this against the initial inventory:
+\begin{equation}
+    \varepsilon_{\mathrm{rel}}(t) = \frac{\varepsilon(t)}{M(0)}
+\end{equation}
+This metric quantifies the accuracy of the RK45 integration scheme. For stable simulations, $\varepsilon_{\mathrm{rel}}(t) < 10^{-4}$.
+
+\section{Velocity Profile}
+The local bulk gas velocity at staggered segment $j$ is computed as:
+\begin{equation}
+    v_j = \frac{\mdot_j}{\rho_j \cdot A}
+\end{equation}
+where $\rho_j$ is the gas density interpolated at the segment midpoint between pressure nodes $j$ and $j+1$.
+
+\section{Pressure Gradient and Hydraulic Analysis}
+The local pressure gradient along the pipeline is numerically approximated by finite differences:
+\begin{equation}
+    \left( \frac{\dd P}{\dd x} \right)_j \approx \frac{P_j - P_{j+1}}{\Delta x}
+\end{equation}
+This gradient decomposes into frictional and gravitational components, allowing diagnostic isolation of localized hydraulic bottlenecks.

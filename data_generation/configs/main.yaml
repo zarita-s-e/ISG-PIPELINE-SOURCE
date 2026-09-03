@@ -1,0 +1,9 @@
+# main.yaml
+includes:
+  - envelope.yaml
+  - events.yaml
+  - windows.yaml
+
+# We can override anything here if we want:
+# simulator:
+#   n_nodes: 40

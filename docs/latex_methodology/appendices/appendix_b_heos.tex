@@ -1,0 +1,24 @@
+\chapter{Helmholtz Energy Equation of State}
+
+The Helmholtz Energy Equation of State (HEOS) expresses the dimensionless Helmholtz free energy as the sum of ideal and residual contributions:
+\begin{equation}
+    \alpha(\delta, \tau) = \alpha^0(\delta, \tau) + \alpha^r(\delta, \tau)
+\end{equation}
+where $\delta = \rho/\rho_c$ is the reduced density and $\tau = T_c/T$ is the inverse reduced temperature.
+
+The term $\alpha^0$ represents the ideal-gas contribution, obtained by integrating the ideal-gas heat capacity. The term $\alpha^r$ is the residual (real-gas) contribution, typically expressed as an empirical sum of exponential and polynomial terms fitted to high-precision experimental data.
+
+All macroscopic thermodynamic properties can be derived from partial derivatives of $\alpha$. For instance, pressure and isochoric heat capacity are:
+\begin{align}
+    P &= \rho R T \left( 1 + \delta \pp{\alpha^r}{\delta} \right) \\
+    c_v &= -R \tau^2 \pp{^2\alpha}{\tau^2}
+\end{align}
+
+For natural gas mixtures (e.g., GERG-2008), reducing parameters are composition-dependent:
+\begin{align}
+    \rho_r(\vect{x}) &= \left[ \sum_i \sum_j x_i x_j \beta_{ij}^2 \gamma_{ij} \frac{\left( \rho_{c,i}^{-1/3} + \rho_{c,j}^{-1/3} \right)^3}{8} \right]^{-1} \\
+    T_r(\vect{x}) &= \sum_i \sum_j x_i x_j \beta_{T,ij} \gamma_{T,ij} \left( T_{c,i} T_{c,j} \right)^{1/2}
+\end{align}
+The departure function for mixtures incorporates complex cross-interaction terms between species.
+
+The simulator relies on the external CoolProp library to evaluate the HEOS and its derivatives; direct implementation of the GERG-2008 functional form is beyond the internal scope of the codebase. This appendix is for reference.

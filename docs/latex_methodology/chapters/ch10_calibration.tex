@@ -1,0 +1,76 @@
+\chapter{Capacitance Calibration}
+
+\section{Problem Statement}
+The nominal geometric volume $V_{\mathrm{nom}} = A \cdot L$ of a pipeline often differs from its effective hydraulic volume due to bends, fittings, instrument taps, and manufacturing tolerances. The capacitance correction factor $\kc$ scales the effective volume:
+\begin{equation}
+    V_{\mathrm{eff}} = \kc \cdot V_{\mathrm{nom}}
+\end{equation}
+Estimating $\kc$ directly from the instantaneous pressure derivative $\ddt{P}$ is problematic because during steady-state operation, $\ddt{P} \to 0$, which causes division by zero and extreme sensitivity to measurement noise.
+
+\section{Cumulative Mass Integration}
+Instead of using instantaneous derivatives, cumulative integrals provide robust estimation. The DCS integrated mass change from boundary flow meters is:
+\begin{equation}
+    \Delta M_{\mathrm{DCS}}(t) = \int_0^t \left[ \mdot_{\mathrm{in}}(\tau) - \mdot_{\mathrm{out}}(\tau) \right] \dd \tau
+\end{equation}
+The theoretical mass change based on PVT equations of state and local densities is:
+\begin{equation}
+    \Delta M_{\mathrm{th}}(t) = \sum_{i=1}^N \left[ \rho_i(t) - \rho_i(0) \right] V_i
+\end{equation}
+If the geometric volume is exact and flow meters are perfectly accurate, $\Delta M_{\mathrm{DCS}}(t) = \Delta M_{\mathrm{th}}(t)$. In practice, discrepancies arise due to volume uncertainty ($\kc \neq 1$), flow meter drift, and spatial averaging errors inherent in lumped-parameter schemes.
+
+\section{Regression Model 1: Constant Capacitance Correction}
+The simplest calibration model assumes a constant scale factor:
+\begin{equation}
+    \Delta M_{\mathrm{DCS}}(t) = \kc \cdot \Delta M_{\mathrm{th}}(t)
+\end{equation}
+The single-parameter Ordinary Least Squares (OLS) solution minimizes the sum of squared errors:
+\begin{equation}
+    \kc = \frac{\sum \Delta M_{\mathrm{th}} \cdot \Delta M_{\mathrm{DCS}}}{\sum \Delta M_{\mathrm{th}}^2}
+\end{equation}
+Applying this model to typical pipeline data yields a biased estimate $\kc \approx 0.73$ with $R^2 \approx 0.77$, primarily because unmodeled flow meter drift is improperly absorbed into the $\kc$ parameter.
+
+\section{Regression Model 2: Constant Capacitance and Linear Drift}
+To isolate physical volume scaling from meter bias, we introduce a linear drift term $b$ representing the systematic offset in the net mass flow measurement:
+\begin{equation}
+    \Delta M_{\mathrm{DCS}}(t) = \kc \cdot \Delta M_{\mathrm{th}}(t) + b \cdot t
+\end{equation}
+This two-parameter OLS problem yields the normal equations:
+\begin{equation}
+    \begin{bmatrix}
+        \sum \Delta M_{\mathrm{th}}^2 & \sum (\Delta M_{\mathrm{th}} \cdot t) \\
+        \sum (\Delta M_{\mathrm{th}} \cdot t) & \sum t^2
+    \end{bmatrix}
+    \begin{bmatrix}
+        \kc \\
+        b
+    \end{bmatrix}
+    =
+    \begin{bmatrix}
+        \sum (\Delta M_{\mathrm{th}} \cdot \Delta M_{\mathrm{DCS}}) \\
+        \sum (t \cdot \Delta M_{\mathrm{DCS}})
+    \end{bmatrix}
+\end{equation}
+In matrix notation, the solution is:
+\begin{equation}
+    \vect{\beta} = (\vect{X}^T \vect{X})^{-1} \vect{X}^T \vect{y}
+\end{equation}
+where $\vect{X} = [\Delta M_{\mathrm{th}}, \vect{t}]$ and $\vect{y} = \Delta M_{\mathrm{DCS}}$. The parameter $b$ has units of $\mathrm{kg/s}$ and represents the average meter bias. A typical calibration yields $\kc \approx 1.001$, $b \approx 1.45 \, \mathrm{kg/s}$ ($\approx 125 \, \mathrm{tonnes/day}$), and $R^2 \approx 0.986$, indicating a physically realistic volume correction and quantifying the boundary drift.
+
+\section{Regression Model 3: Adaptive Capacitance Correction}
+The correction factor can vary dynamically with operating conditions. We propose a linear dependence on standardized state variables:
+\begin{equation}
+    \kc(t) = k_0 + k_P \cdot \tilde{P}(t) + k_T \cdot \tilde{T}(t) + k_{dP} \cdot \left| \tilde{\ddt{P}} \right|(t)
+\end{equation}
+where the tilde denotes standardization $\tilde{x} = (x - \mu_x)/\sigma_x$. 
+Substituting this into Model 2 yields a 5-parameter model with design matrix:
+\begin{equation}
+    \vect{X} = \begin{bmatrix} \Delta M_{\mathrm{th}} & \Delta M_{\mathrm{th}} \cdot \tilde{P} & \Delta M_{\mathrm{th}} \cdot \tilde{T} & \Delta M_{\mathrm{th}} \cdot \left| \tilde{\ddt{P}} \right| & \vect{t} \end{bmatrix}
+\end{equation}
+Solving $\vect{\beta} = (\vect{X}^T \vect{X})^{-1} \vect{X}^T \vect{y}$ isolates the influences of mean pressure, temperature, and transient severity on the effective pipeline volume. Typical calibrations yield $R^2 \approx 0.996$.
+
+\section{Application in the Simulator}
+The calibrated time-varying correction $\kc(t)$ modifies the effective capacitance at every integration step:
+\begin{equation}
+    C_i(t) = \kc(t) \cdot A \cdot \Delta x \cdot \left(\pp{\rho}{P}\right)_T
+\end{equation}
+The derived mass flow drift bias $b$ is subtracted directly from the raw boundary flow rates prior to simulation, ensuring mass conservation over long horizons.

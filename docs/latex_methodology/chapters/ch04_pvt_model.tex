@@ -1,0 +1,55 @@
+\chapter{Thermophysical Gas Properties}
+\label{ch:pvt}
+
+\section{Equation of State}
+The simulator uses the Helmholtz Energy Equation of State (HEOS) as implemented in CoolProp. All thermodynamic properties are derived from the dimensionless Helmholtz free energy $\alpha(\delta, \tau)$, where $\delta = \rho/\rho_c$ and $\tau = T_c/T$. For multicomponent mixtures, the HEOS backend is evaluated with specified mole fractions. Mixing rules are internal to the CoolProp implementation, typically following GERG-2008 formulations. Detailed formulations of the HEOS framework are provided in Appendix B.
+
+\section{Density}
+Density is obtained from the equation of state by solving for the density root at a given pressure and temperature, yielding $\rho = \rho(P, T)$. For multicomponent mixtures, the internal \texttt{AbstractState} object handles the density root-finding algorithm.
+
+\section{Compressibility Factor}
+We derive the compressibility factor $Z$ from the real gas law. Starting from the molar formulation:
+\begin{align}
+P v &= Z R_u T
+\end{align}
+where $v$ is the molar volume and $R_u = 8.31446 \, \mathrm{J/(mol\cdot K)}$ is the universal gas constant. We rewrite this in terms of mass density $\rho = M/v$, where $M$ is the molar mass of the mixture:
+\begin{align}
+P &= Z \rho R_{\mathrm{specific}} T
+\end{align}
+where $R_{\mathrm{specific}} = R_u / M$. Rearranging yields the compressibility factor:
+\begin{align}
+\boxed{Z = \frac{P}{\rho R_{\mathrm{specific}} T}}
+\end{align}
+
+\section{Viscosity}
+Dynamic viscosity $\mu = \mu(P, T)$ is obtained from CoolProp reference correlations. For mixtures, extended corresponding states or similar internal mixing rules are applied by the backend.
+
+\section{Isothermal Compressibility and Density Derivative}
+The isothermal compressibility $\kappa_T$ is defined as the fractional change in volume with respect to pressure at constant temperature:
+\begin{align}
+\kappa_T &= -\frac{1}{V} \left( \pp{V}{P} \right)_T
+\end{align}
+Since mass $m$ is constant, volume is inversely proportional to density ($V = m/\rho$). Differentiating with respect to pressure:
+\begin{align}
+\left( \pp{V}{P} \right)_T &= \pp{}{P}\left(\frac{m}{\rho}\right)_T = -\frac{m}{\rho^2} \left( \pp{\rho}{P} \right)_T = -\frac{V}{\rho} \left( \pp{\rho}{P} \right)_T
+\end{align}
+Substituting this into the definition of isothermal compressibility:
+\begin{align}
+\kappa_T &= \frac{1}{\rho} \left( \pp{\rho}{P} \right)_T
+\end{align}
+Rearranging yields the partial derivative of density with respect to pressure:
+\begin{align}
+\boxed{\left( \pp{\rho}{P} \right)_T = \rho \kappa_T}
+\end{align}
+For multicomponent mixtures, this derivative is computed as a direct first partial derivative from the \texttt{AbstractState} object. This term appears in the capacitance term of the mass conservation ODE.
+
+\section{Lookup Table Construction}
+To eliminate repetitive CoolProp API calls during integration, a uniform Cartesian grid is generated spanning $P \in [P_{\min}, P_{\max}]$ with $n_P$ points, and $T \in [T_{\min}, T_{\max}]$ with $n_T$ points. At each grid point $(P_k, T_l)$, the variables $\rho$, $\mu$, $(\partial\rho/\partial P)_T$, and $Z$ are evaluated from the EOS.
+
+Points falling inside the phase boundary or causing solver failures evaluate to NaN. NaN infilling is performed via nearest-neighbour extrapolation using a Euclidean distance transform. For a NaN point at indices $(i,j)$, the assigned value is that of the nearest valid point $(i',j')$ minimizing the $L^2$ distance in the $(P,T)$ index space.
+
+\section{Runtime Interpolation}
+Properties are queried continuously during integration via bilinear interpolation on the regular grid using \texttt{RegularGridInterpolator}. For a function $f$ known on a regular grid, with normalized local coordinates $u, v \in [0, 1]$ between grid points $(i,j)$ and $(i+1, j+1)$, the interpolated value is:
+\begin{align}
+f(u,v) &= (1-u)(1-v)f_{i,j} + u(1-v)f_{i+1,j} + (1-u)vf_{i,j+1} + uvf_{i+1,j+1}
+\end{align}

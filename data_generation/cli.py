@@ -1,0 +1,222 @@
+import argparse
+import sys
+from pathlib import Path
+import numpy as np
+
+from .config import load_generation_config, validate_config
+from .scenario import Scenario
+from .distributions import sample_operating_point
+from .history import generate_history
+from .events import generate_event, event_to_schedule
+from .parallel import run_parallel
+from .manifest import ManifestManager, compute_config_hash
+from .serialization import save_metadata, compute_and_save_normalization
+from .coverage import compute_coverage_report, save_coverage_report
+
+def _sample_scenarios(config, n_scenarios, seed, args=None):
+    """Internal helper to sample scenarios based on config."""
+    rng = np.random.default_rng(seed)
+    scenarios = []
+    
+    if args.split:
+        splits = [args.split] * n_scenarios
+    else:
+        # Pre-calculate splits
+        splits = []
+        n_train = int(n_scenarios * config.splitting.train)
+        n_val = int(n_scenarios * config.splitting.validation)
+        n_test = n_scenarios - n_train - n_val
+        splits.extend(["train"] * n_train)
+        splits.extend(["validation"] * n_val)
+        splits.extend(["test"] * n_test)
+        rng.shuffle(splits)
+        
+    if args.scenario_family:
+        families = [args.scenario_family]
+        family_weights = [1.0]
+    else:
+        families = list(config.events.weights.keys())
+        family_weights = list(config.events.weights.values())
+    
+    patterns = list(config.history.patterns.keys())
+    pattern_weights = list(config.history.patterns.values())
+    
+    for i in range(n_scenarios):
+        scenario_id = f"S{i:06d}"
+        s_seed = int(rng.integers(0, 2**32 - 1))
+        s_rng = np.random.default_rng(s_seed)
+        
+        scenario_class = "A" if s_rng.random() < config.class_a_ratio else "B"
+        family = s_rng.choice(families, p=family_weights)
+        pattern = s_rng.choice(patterns, p=pattern_weights)
+        
+        steady_hold_dur_hr = config.steady_hold.duration_minutes / 60.0
+        
+        if scenario_class == "A":
+            dyn_hist_dur_hr = 0.0
+            pattern = "stable"  # No dynamic history
+        else:
+            dyn_hist_dur_hr = s_rng.choice(config.history.duration_minutes) / 60.0
+            
+        total_pre_incident_hr = steady_hold_dur_hr + dyn_hist_dur_hr
+        
+        sim_end = total_pre_incident_hr * 3600 + 12 * 3600 # 12 hours post-event
+        
+        ic = sample_operating_point(s_rng, config.envelope)
+        
+        pre_times, pre_vals, pre_trans = generate_history(
+            s_rng, pattern, dyn_hist_dur_hr, steady_hold_dur_hr,
+            ic['mass_flow'], config.envelope.kba_flow_kg_s
+        )
+        pre_sched = {
+            'times_hr': pre_times,
+            'values': pre_vals,
+            'transition_time': pre_trans
+        }
+        
+        event = generate_event(
+            s_rng, family, ic['mass_flow'], config.envelope.kba_flow_kg_s,
+            total_pre_incident_hr, sim_end / 3600.0
+        )
+        
+        event_sched = event_to_schedule(event, sim_end / 3600.0)
+        
+        s = Scenario(
+            scenario_id=scenario_id,
+            seed=s_seed,
+            scenario_family=family,
+            history_pattern=pattern,
+            initial_conditions=ic,
+            pre_event_schedule=pre_sched,
+            event_schedule=event_sched,
+            post_event_schedule=event_sched, # Handled by event_to_schedule
+            simulation_start=0.0,
+            event_time=total_pre_incident_hr * 3600.0,
+            simulation_end=sim_end,
+            output_sampling_interval=config.windows.ml_sampling_dt_seconds,
+            scenario_class=scenario_class,
+            steady_hold_duration=steady_hold_dur_hr * 3600.0,
+            dynamic_history_duration=dyn_hist_dur_hr * 3600.0,
+            total_pre_incident_duration=total_pre_incident_hr * 3600.0,
+            split=splits[i]
+        )
+        scenarios.append(s)
+        
+    return scenarios
+
+def cmd_generate(args):
+    config = load_generation_config(args.config)
+    validate_config(config)
+    
+    output_dir = Path(args.output)
+    if args.overwrite and output_dir.exists():
+        import shutil
+        shutil.rmtree(output_dir)
+        
+    output_dir.mkdir(parents=True, exist_ok=True)
+    
+    # Save yaml dict
+    import yaml
+    with open(args.config, 'r') as f:
+        raw_config_dict = yaml.safe_load(f)
+        
+    save_metadata(raw_config_dict, output_dir)
+    config_hash = compute_config_hash(raw_config_dict)
+    
+    manifest = ManifestManager(
+        output_dir, 
+        generator_version="1.0.0", 
+        simulator_version="ISG_1.0",
+        config_hash=config_hash
+    )
+    
+    # If args.scenario_file is provided, we would load scenarios from it here
+    scenarios = _sample_scenarios(config, args.n_scenarios, args.seed, args)
+    
+    if args.dry_run:
+        print(f"DRY RUN: Sampled {len(scenarios)} scenarios.")
+        print("First 3 scenarios:")
+        for s in scenarios[:3]:
+            print(f"  {s.scenario_id}: {s.scenario_family} | {s.history_pattern} | {s.split}")
+        return
+        
+    # Resume is natively handled inside run_parallel via manifest.is_completed
+    run_parallel(scenarios, config, manifest, output_dir, args.workers)
+    
+    # Post-generation steps
+    print("Computing normalization statistics for train split...")
+    compute_and_save_normalization(output_dir)
+
+def cmd_coverage(args):
+    output_dir = Path(args.dataset)
+    manifest = ManifestManager(output_dir)
+    report = compute_coverage_report(manifest)
+    
+    save_coverage_report(report, output_dir / "metadata" / "coverage.json")
+    print("Coverage report generated:")
+    import pprint
+    pprint.pprint(report)
+
+def cmd_validate(args):
+    output_dir = Path(args.dataset)
+    manifest = ManifestManager(output_dir)
+    df = manifest._load()
+    print(f"Validating dataset at {args.dataset}...")
+    print(f"Total scenarios in manifest: {len(df)}")
+    print(f"Accepted: {len(df[df['status'] == 'ACCEPTED'])}")
+    print(f"Rejected: {len(df[df['status'] == 'REJECTED'])}")
+    
+    # Check if files exist
+    missing_files = 0
+    for p in df['output_path']:
+        path = Path(p)
+        if not path.is_absolute():
+            path = output_dir / path
+        if not path.exists():
+            missing_files += 1
+    
+    print(f"Missing parquet files: {missing_files}")
+    if missing_files == 0:
+        print("Dataset validation passed!")
+
+def main():
+    parser = argparse.ArgumentParser(description="KBA-HRM Synthetic Training Data Generator")
+    subparsers = parser.add_subparsers(dest="command", help="Command to run")
+    
+    # Generate command
+    parser_gen = subparsers.add_parser("generate", help="Generate synthetic dataset")
+    parser_gen.add_argument("--config", type=str, required=True, help="Path to config YAML")
+    parser_gen.add_argument("--output", type=str, required=True, help="Output directory")
+    parser_gen.add_argument("--n-scenarios", type=int, default=100, help="Number of scenarios")
+    parser_gen.add_argument("--seed", type=int, default=42, help="Master random seed")
+    parser_gen.add_argument("--workers", type=int, default=1, help="Number of parallel workers")
+    parser_gen.add_argument("--dry-run", action="store_true", help="Sample scenarios without simulating")
+    parser_gen.add_argument("--resume", action="store_true", help="Resume from existing manifest")
+    parser_gen.add_argument("--scenario-family", type=str, help="Filter to specific family")
+    parser_gen.add_argument("--split", type=str, help="Force a specific split (train, validation, test)")
+    parser_gen.add_argument("--max-failures", type=int, default=0, help="Abort if failures exceed this number")
+    parser_gen.add_argument("--overwrite", action="store_true", help="Overwrite existing dataset directory")
+    parser_gen.add_argument("--scenario-file", type=str, help="Load scenarios from YAML")
+    parser_gen.add_argument("--save-full-state", action="store_true", help="Save full simulator state")
+    
+    # Coverage command
+    parser_cov = subparsers.add_parser("coverage", help="Generate coverage report")
+    parser_cov.add_argument("--dataset", type=str, required=True, help="Dataset directory")
+    
+    # Validate command
+    parser_val = subparsers.add_parser("validate", help="Validate dataset integrity")
+    parser_val.add_argument("--dataset", type=str, required=True, help="Dataset directory")
+    
+    args = parser.parse_args()
+    
+    if args.command == "generate":
+        cmd_generate(args)
+    elif args.command == "coverage":
+        cmd_coverage(args)
+    elif args.command == "validate":
+        cmd_validate(args)
+    else:
+        parser.print_help()
+
+if __name__ == "__main__":
+    main()

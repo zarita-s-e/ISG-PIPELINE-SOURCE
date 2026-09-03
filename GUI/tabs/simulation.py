@@ -1,0 +1,187 @@
+import sys
+import numpy as np
+from PyQt6.QtWidgets import *
+from PyQt6.QtCore import *
+from PyQt6.QtGui import *
+import os
+import io
+import contextlib
+import pandas as pd
+from pathlib import Path
+import json
+import webbrowser
+import glob
+from datetime import datetime, timedelta
+import matplotlib.pyplot as plt
+from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
+from matplotlib.figure import Figure
+from scipy.optimize import minimize_scalar
+import engine as ISG
+from engine.utils import normalize_composition, NumpyEncoder
+
+class SimulationTabMixin:
+    def create_simulation_tab(self):
+        """Create simulation settings tab (Merged with Initial Steady State Conditions)."""
+        widget = QWidget()
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(15, 15, 15, 15)  # Add margins
+        layout.setSpacing(15)  # Add spacing between groups
+        
+        # 1. Initial Steady State Conditions (formerly Operating Conditions)
+        op_group = QGroupBox("Initial Steady State Conditions")
+        op_form_layout = QVBoxLayout()
+
+        # Mass flow (initial guess)
+        self.mass_flow_input = self.create_input_row(
+            "Mass Flow (kg/s):", 160.0, 0.1, 1000.0, 2,
+            "Initial guess for steady-state mass flow"
+        )
+        op_form_layout.addLayout(self.mass_flow_input['layout'])
+
+        # Inlet pressure (barg)
+        self.p_inlet_input = self.create_input_row(
+            "Inlet Pressure (barg):", 69.0, -50.0, 200.0, 2,
+            "Inlet pressure (gauge) in bar. Will be converted to absolute Pa when running the sim."
+        )
+        op_form_layout.addLayout(self.p_inlet_input['layout'])
+
+        # Outlet pressure (barg)
+        self.p_outlet_input = self.create_input_row(
+            "Outlet Pressure (barg):", 62.0, -50.0, 200.0, 2,
+            "Outlet pressure (gauge) in bar. Will be converted to absolute Pa when running the sim."
+        )
+        op_form_layout.addLayout(self.p_outlet_input['layout'])
+
+        # Initial Inlet Temperature (°C)
+        self.t_inlet_input = self.create_input_row(
+            "Initial Inlet Temp (°C):", 25.0, -100.0, 500.0, 2,
+            "Inlet temperature at t=0 in °C. Will be converted to K when running the sim."
+        )
+        op_form_layout.addLayout(self.t_inlet_input['layout'])
+
+        # Initial Outlet Temperature (°C)
+        self.t_outlet_input = self.create_input_row(
+            "Initial Outlet Temp (°C):", 15.0, -100.0, 500.0, 2,
+            "Outlet temperature at t=0 in °C. Will be converted to K when running the sim."
+        )
+        op_form_layout.addLayout(self.t_outlet_input['layout'])
+
+        op_group.setLayout(op_form_layout)
+        layout.addWidget(op_group)
+
+        # 2. Time settings group
+        time_group = QGroupBox("Time Settings")
+        time_layout = QVBoxLayout()
+        
+        # Simulation start date/time - use consistent layout with other inputs
+        start_layout = QHBoxLayout()
+        start_layout.setSpacing(15)  # Match spacing of other inputs
+        start_label = QLabel("Simulation Start Date/Time:")
+        start_label.setMinimumWidth(200)  # Match width of other labels
+        start_label.setStyleSheet("color: #ffffff;")
+        self.start_datetime = QDateTimeEdit()
+        self.start_datetime.setDateTime(QDateTime.currentDateTime())
+        self.start_datetime.setCalendarPopup(True)
+        self.start_datetime.setDisplayFormat("yyyy-MM-dd HH:mm:ss")
+        self.start_datetime.setToolTip("Starting date and time for the simulation")
+        self.start_datetime.dateTimeChanged.connect(self.on_datetime_changed)
+        self.start_datetime.setFixedWidth(150)  # Match spinbox width
+        self.start_datetime.setAlignment(Qt.AlignmentFlag.AlignRight)  # Match spinbox alignment
+        start_layout.addWidget(start_label)
+        start_layout.addWidget(self.start_datetime)
+        start_layout.addStretch()  # Push to left like other inputs
+        time_layout.addLayout(start_layout)
+        
+        # Simulation end date/time - use consistent layout
+        end_layout = QHBoxLayout()
+        end_layout.setSpacing(15)  # Match spacing of other inputs
+        end_label = QLabel("Simulation End Date/Time:")
+        end_label.setMinimumWidth(200)  # Match width of other labels
+        end_label.setStyleSheet("color: #ffffff;")
+        self.end_datetime = QDateTimeEdit()
+        # Default: 9 hours from now
+        default_end = QDateTime.currentDateTime().addSecs(9 * 3600)
+        self.end_datetime.setDateTime(default_end)
+        self.end_datetime.setCalendarPopup(True)
+        self.end_datetime.setDisplayFormat("yyyy-MM-dd HH:mm:ss")
+        self.end_datetime.setToolTip("Ending date and time for the simulation")
+        self.end_datetime.dateTimeChanged.connect(self.on_datetime_changed)
+        self.end_datetime.setFixedWidth(150)  # Match spinbox width
+        self.end_datetime.setAlignment(Qt.AlignmentFlag.AlignRight)  # Match spinbox alignment
+        end_layout.addWidget(end_label)
+        end_layout.addWidget(self.end_datetime)
+        end_layout.addStretch()  # Push to left like other inputs
+        time_layout.addLayout(end_layout)
+        
+        # Display total simulation time - calculate initial value
+        initial_duration = 9.0  # Default 9 hours
+        self.simulation_duration_label = QLabel(f"Total Duration: {initial_duration:.2f} hours")
+        self.simulation_duration_label.setStyleSheet("color: #00ff00; font-weight: bold; padding: 5px;")
+        self.simulation_duration_label.setToolTip("Total simulation duration calculated from start and end date/time")
+        time_layout.addWidget(self.simulation_duration_label)
+        
+        # Update duration label immediately
+        self.on_datetime_changed()
+        
+        self.max_step_input = self.create_input_row(
+            "Max Time Step (s):", 120.0, 1.0, 3600.0, 1,
+            "Maximum time step for ODE solver"
+        )
+        time_layout.addLayout(self.max_step_input['layout'])
+        
+        time_group.setLayout(time_layout)
+        layout.addWidget(time_group)
+        
+        # 3. Safety & Simulation Limits (New Section)
+        safety_group = QGroupBox("Safety & Simulation Limits")
+        safety_layout = QVBoxLayout()
+
+        # Outlet Min Trip Pressure (formerly HRM Trip Pressure)
+        self.hrm_trip_pressure_input = self.create_input_row(
+            "Outlet Min Trip Pressure (barg):", 40.0, 0.0, 200.0, 2,
+            "Minimum pressure allowed at outlet before HRM trip occurs (gauge pressure in bar)"
+        )
+        safety_layout.addLayout(self.hrm_trip_pressure_input['layout'])
+        
+        safety_group.setLayout(safety_layout)
+        layout.addWidget(safety_group)
+
+        # 4. Tolerance settings group
+        tol_group = QGroupBox("Solver Tolerances")
+        tol_layout = QVBoxLayout()
+        
+        # Create tolerance inputs using helper for consistent styling
+        rtol_row = self.create_input_row(
+            "Relative Tolerance:", 1e-5, 1e-8, 1e-2, 8,
+            "Relative tolerance for ODE solver"
+        )
+        self.rtol_input = rtol_row['spinbox']
+        self.rtol_input.setSingleStep(1e-6)
+        tol_layout.addLayout(rtol_row['layout'])
+        
+        atol_row = self.create_input_row(
+            "Absolute Tolerance:", 1e-5, 1e-8, 1e-2, 8,
+            "Absolute tolerance for ODE solver"
+        )
+        self.atol_input = atol_row['spinbox']
+        self.atol_input.setSingleStep(1e-6)
+        tol_layout.addLayout(atol_row['layout'])
+        
+        tol_group.setLayout(tol_layout)
+        layout.addWidget(tol_group)
+        
+        # 5. Optimization settings group
+        opt_group = QGroupBox("Performance Optimizations")
+        opt_layout = QVBoxLayout()
+        
+        self.use_cache_check = QCheckBox("Use LRU Cache for Friction Factor")
+        self.use_cache_check.setChecked(True)
+        self.use_cache_check.setToolTip("Cache friction factor calculations (faster)")
+        opt_layout.addWidget(self.use_cache_check)
+        
+        opt_group.setLayout(opt_layout)
+        layout.addWidget(opt_group)
+        
+        layout.addStretch()
+        return widget
+

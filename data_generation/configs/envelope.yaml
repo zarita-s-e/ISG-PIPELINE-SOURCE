@@ -1,0 +1,9 @@
+# envelope.yaml
+envelope:
+  kba_flow_kg_s: {nominal: 114, min: 0.0, max: 140}
+  kba_pressure_Pa: {nominal: 6800000, min: 5000000, max: 7500000}
+  kba_temperature_K: {nominal: 319.15, min: 313.0, max: 325.0}
+  hrm_flow_kg_s: {nominal: 114, min: 110, max: 120}
+  hrm_pressure_Pa: {nominal: 6078325, min: 4000000, max: 6800000}
+  hrm_temperature_K: {nominal: 291.01, min: 288.0, max: 295.0}
+  hrm_trip_pressure_barg: 40.0

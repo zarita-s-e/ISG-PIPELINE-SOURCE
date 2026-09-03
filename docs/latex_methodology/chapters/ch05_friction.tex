@@ -1,0 +1,67 @@
+\chapter{Friction Factor}
+\label{ch:friction}
+
+\section{Darcy-Weisbach Framework}
+The pressure gradient due to wall friction is quantified using the Darcy-Weisbach framework:
+\begin{align}
+\left. \frac{\dd P}{\dd x} \right|_{\mathrm{fric}} &= \frac{f \rho v^2}{2D}
+\end{align}
+Expressing velocity $v$ in terms of mass flow rate $\mdot = \rho v A$, we obtain:
+\begin{align}
+\left. \frac{\dd P}{\dd x} \right|_{\mathrm{fric}} &= \frac{f \mdot |\mdot|}{2 D \rho A^2}
+\end{align}
+Here, $f$ is the Darcy friction factor. It accounts for shear stress at the pipe wall.
+
+\section{Reynolds Number}
+The Reynolds number $\Rey$ defines the flow regime and is the ratio of inertial to viscous forces:
+\begin{align}
+\Rey &= \frac{\rho v D}{\mu} = \frac{|\mdot| D}{\mu A}
+\end{align}
+The flow is classified as laminar for $\Rey < 2300$ and turbulent for $\Rey \ge 2300$.
+
+\section{Laminar Flow}
+For fully developed laminar flow in a circular pipe, the exact solution is derived from the Hagen-Poiseuille equation. We begin with the parabolic velocity profile:
+\begin{align}
+u(r) &= \frac{1}{4\mu} \frac{\dd P}{\dd x} (R^2 - r^2)
+\end{align}
+Integrating this profile over the cross-sectional area yields the volumetric flow rate $Q$:
+\begin{align}
+Q &= \int_0^R u(r) 2\pi r \dd r = \frac{\pi R^4}{8\mu} \frac{\dd P}{\dd x}
+\end{align}
+Substituting $R = D/2$ and isolating the pressure gradient over a length $L$:
+\begin{align}
+\Delta P &= \frac{128 \mu L Q}{\pi D^4}
+\end{align}
+We rewrite $Q = v \pi D^2 / 4$ to introduce average velocity:
+\begin{align}
+\frac{\Delta P}{L} &= \frac{32 \mu v}{D^2}
+\end{align}
+Equating this pressure gradient to the Darcy-Weisbach formulation:
+\begin{align}
+\frac{32 \mu v}{D^2} &= \frac{f \rho v^2}{2D}
+\end{align}
+Rearranging for $f$:
+\begin{align}
+f &= \frac{64 \mu}{\rho v D} = \frac{64}{\Rey}
+\end{align}
+\begin{align}
+\boxed{f = \frac{64}{\Rey}}
+\end{align}
+
+\section{Turbulent Flow — Colebrook-White Equation}
+For turbulent flow, the friction factor is given by the implicit Colebrook-White equation:
+\begin{align}
+\frac{1}{\sqrt{f}} &= -2 \log_{10}\left( \frac{\varepsilon}{3.7D} + \frac{2.51}{\Rey \sqrt{f}} \right)
+\end{align}
+This formulation is implicit because $f$ appears on both sides of the equation. Solving it requires iterative numerical methods, which introduces unwanted computational overhead in transient simulations.
+
+\section{Haaland Approximation}
+To avoid iterative procedures, the simulator employs the explicit Haaland approximation:
+\begin{align}
+\boxed{\frac{1}{\sqrt{f}} = -1.8 \log_{10}\left[ \left(\frac{\varepsilon/D}{3.7}\right)^{1.11} + \frac{6.9}{\Rey} \right]}
+\end{align}
+This explicit expression approximates the Colebrook-White equation. The relative error is defined as:
+\begin{align}
+E_{\mathrm{rel}} &= \frac{f_{\mathrm{Haaland}} - f_{\mathrm{CW}}}{f_{\mathrm{CW}}}
+\end{align}
+The Haaland equation yields a maximum deviation of $\pm 1.5\%$ from the Colebrook-White root over standard operational ranges. A detailed comparison and error analysis are provided in Appendix C.

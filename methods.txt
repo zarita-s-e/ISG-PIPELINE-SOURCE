@@ -1,0 +1,111 @@
+50:    def __init__(self, config):
+54:    def run(self):
+105:    def __init__(self, config):
+109:    def run(self):
+162:    def __init__(self, config_dict):
+167:    def run(self):
+247:                    def make_absolute_bc(times_hr, values, transition):
+368:    def detect_hrm_trips(self, results, hrm_trip_pressure_pa):
+484:    def __init__(self, data_rows, config_dict, opt_settings=None):
+495:    def run(self):
+556:            def objective(roughness_m):
+689:    def __init__(self, data_df, config_dict):
+694:    def run(self):
+698:            def callback(msg):
+722:    def __init__(self, parent=None, initial_composition=None):
+764:    def apply_dark_theme(self):
+869:    def init_ui(self):
+980:    def update_sum(self):
+999:    def validate_and_save(self):
+1024:    def get_composition(self):
+1035:    def __init__(self):
+1041:    def init_ui(self):
+1073:    def initialize_boundary_tables(self):
+1093:    def apply_dark_theme(self):
+1200:    def load_logo_pixmap(self, filename="In-Salah-Gas.png"):
+1224:    def get_repo_path(self, subfolder=None):
+1237:    def update_logo_size(self, coef: float):
+1247:    def create_input_panel(self):
+1379:    def create_pipeline_tab(self):
+1486:    def create_fluid_tab(self):
+1756:    def create_simulation_tab(self):
+1921:    def create_boundary_tab(self):
+2085:    def create_steady_state_matching_tab(self):
+2221:    def run_steady_state_matching(self):
+2296:    def on_ss_optimization_finished(self, results):
+2327:    def on_ss_optimization_error(self, err_msg):
+2334:    def create_transient_matching_tab(self):
+2487:    def load_transient_csv(self):
+2518:    def clear_transient_data(self):
+2525:    def run_transient_matching(self):
+2549:    def on_tm_finished(self, res):
+2581:    def on_tm_error(self, err):
+2587:    def update_kc_state(self):
+2591:    def on_kc_enable_changed(self, state):
+2599:    def view_kc_plots(self):
+2606:    def export_kc_model(self):
+2631:    def import_kc_model(self):
+2675:    def create_results_tab(self):
+2803:    def select_all_plots(self):
+2808:    def deselect_all_plots(self):
+2813:    def create_export_tab(self):
+2951:    def select_all_exports(self):
+2956:    def deselect_all_exports(self):
+2961:    def export_selected_data(self):
+3061:    def _export_times_data(self, filepath, separator, include_headers, include_timestamps, start_dt):
+3079:    def _export_pressures_data(self, filepath, separator, include_headers, include_timestamps, start_dt, convert_units=True):
+3124:    def _export_mass_flows_data(self, filepath, separator, include_headers, include_timestamps, start_dt, convert_units=True):
+3168:    def _export_line_pack_data(self, filepath, separator, include_headers, include_timestamps, start_dt):
+3190:    def _export_temperatures_data(self, filepath, separator, include_headers, include_timestamps, start_dt, convert_units=True):
+3225:    def _export_densities_data(self, filepath, separator, include_headers, include_timestamps, start_dt):
+3245:    def _export_viscosities_data(self, filepath, separator, include_headers, include_timestamps, start_dt):
+3265:    def _export_conservation_data(self, filepath, separator, include_headers):
+3287:    def _export_config_data(self, filepath, separator, include_headers):
+3320:    def _export_trip_events_data(self, filepath, separator, include_headers, include_timestamps, start_dt):
+3357:    def _export_summary_data(self, filepath, separator, include_headers, convert_units=True):
+3481:    def set_datetime_cell(self, table, row, col, datetime_value):
+3497:    def get_datetime_from_cell(self, table, row, col):
+3517:    def add_table_row(self, table):
+3564:    def on_individual_transition_changed(self, checked, table, global_input_row):
+3591:    def import_boundary_csv(self, table):
+3662:    def remove_table_row(self, table):
+3689:    def clear_table(self, table):
+3701:    def sort_table_by_time(self, table):
+3727:    def on_datetime_changed(self):
+3751:    def validate_boundary_table(self, table, table_name):
+3826:    def create_output_panel(self):
+3848:    def create_input_row(self, label_text, default_value, min_val, max_val, decimals, tooltip=""):
+3869:    def create_spinbox_row(self, label_text, default_value, min_val, max_val, tooltip=""):
+3889:    def on_bc_mode_changed(self, index):
+3908:    def load_elevation_file(self):
+3969:    def load_pvt_file(self):
+4055:    def open_composition_dialog(self):
+4082:    def add_elevation_row(self):
+4102:    def clear_elevation_table(self):
+4117:    def save_elevation_to_temp_csv(self) -> str:
+4142:    def validate_elevation_data(self):
+4179:    def reset_to_defaults(self):
+4252:    def import_configuration(self, file_path=None):
+4457:    def export_configuration(self):
+4489:    def get_config_dict(self):
+4666:    def run_simulation(self):
+4755:    def on_simulation_log(self, log_text):
+4762:    def on_simulation_finished(self, results):
+4784:    def on_simulation_error(self, error_msg):
+4797:    def display_results_summary(self, results):
+4830:    def generate_plots(self):
+4853:    def generate_pvt_lookup(self):
+4945:    def on_pvt_progress(self, message):
+4949:    def on_pvt_finished(self, output_file, validation_stats):
+4987:    def on_pvt_error(self, error_message):
+4997:    def view_pvt_plot(self):
+5047:    def view_selected_plots(self):
+5139:    def view_all_plots(self):
+5161:    def get_config_dict_for_export(self):
+5263:    def get_table_data(self, table):
+5274:    def set_table_data(self, table, data):
+5281:    def populate_boundary_table(self, table, times_hr, values):
+5292:    def read_boundary_table(self, table):
+5312:    def load_pvt_file_direct(self, file_path):
+5329:    def load_elevation_file_direct(self, file_path):
+5348:def main():
