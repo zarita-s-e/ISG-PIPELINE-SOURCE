@@ -20,8 +20,26 @@ def save_trajectory(
         'hrm_pressure_Pa': result.hrm_pressure,
         'hrm_flow_kg_s': result.hrm_flow,
         'hrm_temperature_K': result.hrm_temperature,
+        'inlet_target_kg_s': result.inlet_target_kg_s,
+        'outlet_target_kg_s': result.outlet_target_kg_s,
         'linepack_kg': result.linepack
     })
+    
+    extra_cols = {}
+    if result.full_pressures is not None:
+        for i in range(result.full_pressures.shape[0]):
+            extra_cols[f'P_node_{i}'] = result.full_pressures[i, :]
+    if result.full_mass_flows is not None:
+        for i in range(result.full_mass_flows.shape[0]):
+            extra_cols[f'F_seg_{i}'] = result.full_mass_flows[i, :]
+    if result.full_temperatures is not None:
+        for i in range(result.full_temperatures.shape[0]):
+            extra_cols[f'T_node_{i}'] = result.full_temperatures[i, :]
+
+    if extra_cols:
+        extra_df = pd.DataFrame(extra_cols)
+        df = pd.concat([df, extra_df], axis=1)
+
     
     # Store scenario metadata in the Parquet file's custom metadata
     metadata = {

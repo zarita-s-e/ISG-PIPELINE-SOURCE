@@ -36,9 +36,14 @@ def generate_windows(
     
     # Interpolate to the exact regular grid
     resampled_df = pd.DataFrame({'time_s': target_times})
+    extra_cols = {}
     for col in df.columns:
         if col != 'time_s':
-            resampled_df[col] = np.interp(target_times, df['time_s'], df[col])
+            extra_cols[col] = np.interp(target_times, df['time_s'], df[col])
+            
+    if extra_cols:
+        interp_df = pd.DataFrame(extra_cols)
+        resampled_df = pd.concat([resampled_df, interp_df], axis=1)
             
     resampled_df.set_index('time_s', inplace=True)
     

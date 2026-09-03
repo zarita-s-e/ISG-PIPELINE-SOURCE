@@ -5,13 +5,14 @@ import numpy as np
 
 from .config import load_generation_config, validate_config
 from .scenario import Scenario
-from .distributions import sample_operating_point
+from .distributions import sample_operating_point, _get_steady_state_flow_bounds
 from .history import generate_history
 from .events import generate_event, event_to_schedule
 from .parallel import run_parallel
 from .manifest import ManifestManager, compute_config_hash
 from .serialization import save_metadata, compute_and_save_normalization
 from .coverage import compute_coverage_report, save_coverage_report
+from .windows import generate_windows, save_windows
 
 def _sample_scenarios(config, n_scenarios, seed, args=None):
     """Internal helper to sample scenarios based on config."""
@@ -64,9 +65,13 @@ def _sample_scenarios(config, n_scenarios, seed, args=None):
         
         ic = sample_operating_point(s_rng, config.envelope)
         
+        # For history generation, we use the intersection of KBA and HRM bounds 
+        # so that neither envelope is violated during pre-event dynamic periods.
+        steady_state_bounds = _get_steady_state_flow_bounds(config.envelope)
+        
         pre_times, pre_vals, pre_trans = generate_history(
             s_rng, pattern, dyn_hist_dur_hr, steady_hold_dur_hr,
-            ic['mass_flow'], config.envelope.kba_flow_kg_s
+            ic['mass_flow'], steady_state_bounds
         )
         pre_sched = {
             'times_hr': pre_times,
@@ -75,7 +80,7 @@ def _sample_scenarios(config, n_scenarios, seed, args=None):
         }
         
         event = generate_event(
-            s_rng, family, ic['mass_flow'], config.envelope.kba_flow_kg_s,
+            s_rng, family, ic['mass_flow'], config.envelope,
             total_pre_incident_hr, sim_end / 3600.0,
             parameters=config.events.parameters
         )
@@ -107,6 +112,7 @@ def _sample_scenarios(config, n_scenarios, seed, args=None):
 
 def cmd_generate(args):
     config = load_generation_config(args.config)
+    config.save_full_state = args.save_full_state
     validate_config(config)
     
     output_dir = Path(args.output)
@@ -147,6 +153,32 @@ def cmd_generate(args):
     # Post-generation steps
     print("Computing normalization statistics for train split...")
     compute_and_save_normalization(output_dir)
+    
+    print("Generating ML sliding windows...")
+    manifest_df = manifest._load()
+    accepted_cases = manifest_df[manifest_df['status'] == 'ACCEPTED']
+    
+    windows_created = 0
+    for _, row in accepted_cases.iterrows():
+        sid = row['scenario_id']
+        split = row['split']
+        out_path = row['output_path']
+        
+        p = Path(out_path)
+        if not p.exists():
+            # Fallback if out_path was saved as truly relative to output_dir
+            p = output_dir / p
+            
+        if p.exists():
+            import pandas as pd
+            traj_df = pd.read_parquet(p)
+            windows = generate_windows(traj_df, sid, config.windows)
+            if windows:
+                win_path = output_dir / split / "windows" / f"{sid}_windows.parquet"
+                save_windows(windows, str(win_path))
+                windows_created += len(windows)
+                
+    print(f"Successfully generated {windows_created} ML sliding windows.")
 
 def cmd_coverage(args):
     output_dir = Path(args.dataset)

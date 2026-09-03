@@ -17,7 +17,7 @@ def generate_event(
     rng: np.random.Generator,
     family: str,
     baseline: float,
-    envelope_bounds,
+    envelope: 'OperatingEnvelope',
     event_time_hr: float,
     t_end_hr: float,
     parameters: Optional[Dict[str, Any]] = None
@@ -31,6 +31,22 @@ def generate_event(
     
     # Calculate the absolute maximum ramp allowed by the simulation time remaining
     abs_max_ramp = min(1.0, (t_end_hr - event_time_hr) * 0.5)
+    
+    # Select the correct bounds based on the event family
+    if family.startswith("hrm_"):
+        envelope_bounds = envelope.hrm_flow_kg_s
+    elif family.startswith("kba_"):
+        envelope_bounds = envelope.kba_flow_kg_s
+    elif family == "combined_disturbance":
+        # For combined disturbances, we should bind target to the intersection of both limits
+        # so neither KBA nor HRM violates its envelope.
+        from data_generation.config import VariableBounds
+        min_f = max(envelope.kba_flow_kg_s.min, envelope.hrm_flow_kg_s.min)
+        max_f = min(envelope.kba_flow_kg_s.max, envelope.hrm_flow_kg_s.max)
+        envelope_bounds = VariableBounds(nominal=baseline, min=min_f, max=max_f)
+    else:
+        # Default to KBA bounds for maintenance, etc.
+        envelope_bounds = envelope.kba_flow_kg_s
     
     if family == "kba_shutdown":
         # E1 Flow -> 0

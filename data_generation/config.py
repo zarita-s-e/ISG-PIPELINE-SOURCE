@@ -102,6 +102,7 @@ class GenerationConfig:
     class_a_ratio: float = 0.5
     noise: Dict[str, bool] = field(default_factory=lambda: {'enabled': False})
     units: Dict[str, str] = field(default_factory=dict)
+    save_full_state: bool = False
 
 def _parse_variable_bounds(data: dict) -> VariableBounds:
     return VariableBounds(

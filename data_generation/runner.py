@@ -18,6 +18,11 @@ class SimulationResult:
     hrm_pressure: Optional[np.ndarray] = None
     hrm_flow: Optional[np.ndarray] = None
     hrm_temperature: Optional[np.ndarray] = None
+    inlet_target_kg_s: Optional[np.ndarray] = None
+    outlet_target_kg_s: Optional[np.ndarray] = None
+    full_pressures: Optional[np.ndarray] = None
+    full_mass_flows: Optional[np.ndarray] = None
+    full_temperatures: Optional[np.ndarray] = None
     linepack: Optional[np.ndarray] = None
     mass_conservation_error: Optional[float] = None
     solver_metadata: Optional[Dict[str, Any]] = None
@@ -182,6 +187,15 @@ def run_single_scenario(scenario: Scenario, config: GenerationConfig) -> Simulat
         linepack = results.get('line_pack', np.zeros_like(times))
         mass_error = results.get('conservation', {}).get('norm_mean_abs_error', 0.0)
         
+        # Evaluate boundary condition targets
+        inlet_target = np.array([bc.inlet_flow_func(t) for t in times])
+        outlet_target = np.array([bc.outlet_flow_func(t) for t in times])
+        
+        # Extract full matrices if requested
+        full_p = results['pressures'] if config.save_full_state else None
+        full_m = results['mass_flows'] if config.save_full_state else None
+        full_t = results.get('temperatures') if config.save_full_state else None
+        
         # Add noise if enabled
         if config.noise.get('enabled', False):
             rng = np.random.default_rng(scenario.seed)
@@ -203,6 +217,11 @@ def run_single_scenario(scenario: Scenario, config: GenerationConfig) -> Simulat
             hrm_pressure=hrm_p,
             hrm_flow=hrm_m,
             hrm_temperature=hrm_t,
+            inlet_target_kg_s=inlet_target,
+            outlet_target_kg_s=outlet_target,
+            full_pressures=full_p,
+            full_mass_flows=full_m,
+            full_temperatures=full_t,
             linepack=linepack,
             mass_conservation_error=mass_error,
             solver_metadata=results.get('solver_info', {})

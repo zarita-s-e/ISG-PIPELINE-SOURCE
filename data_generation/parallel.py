@@ -25,12 +25,27 @@ def _worker_run(args: Tuple[Scenario, GenerationConfig, Path]) -> Tuple[Scenario
     # Validate the result
     val_result = validate_result(sim_result, scenario, config)
     
+    labels = None
     # Save if accepted
     if val_result.status == "ACCEPTED":
         out_path = output_dir / scenario.split / "trajectories" / f"{scenario.scenario_id}.parquet"
         save_trajectory(sim_result, scenario, out_path)
+        
+        import pandas as pd
+        from .derived_labels import compute_critical_pressure_time, compute_linepack_recovery_time
+        df = pd.DataFrame({
+            'time_s': sim_result.times,
+            'hrm_pressure_Pa': sim_result.hrm_pressure,
+            'linepack_kg': sim_result.linepack
+        })
+        crit_t = compute_critical_pressure_time(df)
+        rec_t = compute_linepack_recovery_time(df, sim_result.linepack[0])
+        labels = {
+            'critical_pressure_time_s': crit_t,
+            'linepack_recovery_time_s': rec_t
+        }
     
-    return scenario, sim_result, val_result
+    return scenario, sim_result, val_result, labels
 
 def run_parallel(
     scenarios: List[Scenario], 
@@ -62,7 +77,7 @@ def run_parallel(
         
         completed = 0
         total = len(pending_scenarios)
-        for scenario, sim_result, val_result in pool.imap_unordered(_worker_run, worker_args):
+        for scenario, sim_result, val_result, labels in pool.imap_unordered(_worker_run, worker_args):
             completed += 1
             print(f"[{completed}/{total}] Completed scenario {scenario.scenario_id} ({val_result.status})")
                 
@@ -70,4 +85,4 @@ def run_parallel(
             if val_result.status != "ACCEPTED":
                 out_path = ""
                 
-            manifest.append(scenario, val_result, str(out_path))
+            manifest.append(scenario, val_result, str(out_path), labels)

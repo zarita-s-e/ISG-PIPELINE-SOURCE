@@ -37,7 +37,7 @@ class ManifestManager:
             
         return self._cache
         
-    def append(self, scenario: Scenario, val_result: ValidationResult, output_file: str):
+    def append(self, scenario: Scenario, val_result: ValidationResult, output_file: str, labels: Dict[str, Any] = None):
         """Append a new record to the manifest."""
         
         record = {
@@ -58,6 +58,8 @@ class ManifestManager:
             'output_path': str(output_file),
             'split': scenario.split
         }
+        if labels:
+            record.update(labels)
         
         df = self._load()
         # Create a new DataFrame for the single record
