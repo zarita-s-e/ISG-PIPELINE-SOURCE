@@ -154,49 +154,48 @@ def generate_report(output_dir: str):
     
     # 1. Pressures
     print("Generating Pressure plot...")
-    fig, ax = plt.subplots(figsize=(12, 6))
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(12, 10), sharex=True)
     for df in all_data:
-        ax.plot(df['time_s'] / 3600.0, df['kba_pressure_Pa'] / 1e5, color='deepskyblue', alpha=alpha, linewidth=1.5)
-        ax.plot(df['time_s'] / 3600.0, df['hrm_pressure_Pa'] / 1e5, color='#FF9800', alpha=alpha, linewidth=1.5)
+        ax1.plot(df['time_s'] / 3600.0, df['kba_pressure_Pa'] / 1e5, color='deepskyblue', alpha=alpha, linewidth=1.5)
+        ax2.plot(df['time_s'] / 3600.0, df['hrm_pressure_Pa'] / 1e5, color='#FF9800', alpha=alpha, linewidth=1.5)
     
-    # One unified legend instead of hundreds of scenario labels
-    ax.legend(custom_lines, ['KBA Inlet', 'HRM Outlet'], loc='upper right', frameon=False, labelcolor='white')
-    format_plot(ax, f"Pipeline Pressures ({n_scenarios} scenarios)", "Pressure (bar)")
+    format_plot(ax1, f"KBA Inlet Pressures ({n_scenarios} scenarios)", "Pressure (bar)")
+    format_plot(ax2, f"HRM Outlet Pressures ({n_scenarios} scenarios)", "Pressure (bar)")
     plt.tight_layout()
     plt.savefig(base_dir / "plot_pressures.png", dpi=300, facecolor=fig.get_facecolor(), edgecolor='none')
     plt.close()
     
     # 2. Flows
     print("Generating Flows plot...")
-    fig, ax = plt.subplots(figsize=(12, 6))
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(12, 10), sharex=True)
     for df in all_data:
-        ax.plot(df['time_s'] / 3600.0, df['kba_flow_kg_s'], color='deepskyblue', alpha=alpha, linewidth=1.5)
-        ax.plot(df['time_s'] / 3600.0, df['hrm_flow_kg_s'], color='#FF9800', alpha=alpha, linewidth=1.5)
+        ax1.plot(df['time_s'] / 3600.0, df['kba_flow_kg_s'], color='deepskyblue', alpha=alpha, linewidth=1.5)
+        ax2.plot(df['time_s'] / 3600.0, df['hrm_flow_kg_s'], color='#FF9800', alpha=alpha, linewidth=1.5)
     
-    ax.legend(custom_lines, ['KBA Inlet', 'HRM Outlet'], loc='upper right', frameon=False, labelcolor='white')
-    format_plot(ax, f"Pipeline Mass Flows ({n_scenarios} scenarios)", "Mass Flow (kg/s)")
+    format_plot(ax1, f"KBA Inlet Mass Flows ({n_scenarios} scenarios)", "Mass Flow (kg/s)")
+    format_plot(ax2, f"HRM Outlet Mass Flows ({n_scenarios} scenarios)", "Mass Flow (kg/s)")
     plt.tight_layout()
     plt.savefig(base_dir / "plot_flows.png", dpi=300, facecolor=fig.get_facecolor(), edgecolor='none')
     plt.close()
     
     # 3. Temperatures
     print("Generating Temperatures plot...")
-    fig, ax = plt.subplots(figsize=(12, 6))
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(12, 10), sharex=True)
     has_temp = False
     for df in all_data:
         if 'kba_temperature_K' in df.columns:
             has_temp = True
-            ax.plot(df['time_s'] / 3600.0, df['kba_temperature_K'] - 273.15, color='deepskyblue', alpha=alpha, linewidth=1.5)
-            ax.plot(df['time_s'] / 3600.0, df['hrm_temperature_K'] - 273.15, color='#FF9800', alpha=alpha, linewidth=1.5)
+            ax1.plot(df['time_s'] / 3600.0, df['kba_temperature_K'] - 273.15, color='deepskyblue', alpha=alpha, linewidth=1.5)
+            ax2.plot(df['time_s'] / 3600.0, df['hrm_temperature_K'] - 273.15, color='#FF9800', alpha=alpha, linewidth=1.5)
             
     if has_temp:
-        ax.legend(custom_lines, ['KBA Inlet', 'HRM Outlet'], loc='upper right', frameon=False, labelcolor='white')
-        format_plot(ax, f"Pipeline Temperatures ({n_scenarios} scenarios)", "Temperature (°C)")
+        format_plot(ax1, f"KBA Inlet Temperatures ({n_scenarios} scenarios)", "Temperature (°C)")
+        format_plot(ax2, f"HRM Outlet Temperatures ({n_scenarios} scenarios)", "Temperature (°C)")
         plt.tight_layout()
         plt.savefig(base_dir / "plot_temperatures.png", dpi=300, facecolor=fig.get_facecolor(), edgecolor='none')
     plt.close()
     
-    # 4. Linepack
+    # 4. Linepack (Linepack is a global value, doesn't need separation)
     print("Generating Linepack plot...")
     fig, ax = plt.subplots(figsize=(12, 6))
     has_linepack = False
@@ -210,44 +209,54 @@ def generate_report(output_dir: str):
         plt.tight_layout()
         plt.savefig(base_dir / "plot_linepack.png", dpi=300, facecolor=fig.get_facecolor(), edgecolor='none')
     plt.close()
+
     # 5. Histograms
     print("Generating Histograms...")
     try:
         initial_states = pd.DataFrame([df.iloc[0] for df in all_data])
         
         # Initial Pressures
-        fig, ax = plt.subplots(figsize=(10, 6))
-        sns.histplot(initial_states['kba_pressure_Pa'] / 1e5, color='deepskyblue', label='KBA Inlet', kde=True, ax=ax, alpha=0.6)
-        sns.histplot(initial_states['hrm_pressure_Pa'] / 1e5, color='#FF9800', label='HRM Outlet', kde=True, ax=ax, alpha=0.6)
-        ax.legend(frameon=False, labelcolor='white')
-        ax.set_title(f"Initial Steady-State Pressures ({n_scenarios} scenarios)", fontweight='bold', color='white', pad=15)
-        ax.set_xlabel("Pressure (bar)", fontweight='bold', color='white')
-        ax.set_ylabel("Count", fontweight='bold', color='white')
+        fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 10), sharex=True)
+        sns.histplot(initial_states['kba_pressure_Pa'] / 1e5, color='deepskyblue', kde=True, ax=ax1, alpha=0.6)
+        sns.histplot(initial_states['hrm_pressure_Pa'] / 1e5, color='#FF9800', kde=True, ax=ax2, alpha=0.6)
+        
+        ax1.set_title(f"KBA Inlet Steady-State Pressures ({n_scenarios} scenarios)", fontweight='bold', color='white', pad=15)
+        ax1.set_ylabel("Count", fontweight='bold', color='white')
+        
+        ax2.set_title(f"HRM Outlet Steady-State Pressures ({n_scenarios} scenarios)", fontweight='bold', color='white', pad=15)
+        ax2.set_xlabel("Pressure (bar)", fontweight='bold', color='white')
+        ax2.set_ylabel("Count", fontweight='bold', color='white')
         plt.tight_layout()
         plt.savefig(base_dir / "hist_initial_pressures.png", dpi=300, facecolor=fig.get_facecolor(), edgecolor='none')
         plt.close()
         
         # Initial Flows
-        fig, ax = plt.subplots(figsize=(10, 6))
-        sns.histplot(initial_states['kba_flow_kg_s'], color='deepskyblue', label='KBA Inlet', kde=True, ax=ax, alpha=0.6)
-        sns.histplot(initial_states['hrm_flow_kg_s'], color='#FF9800', label='HRM Outlet', kde=True, ax=ax, alpha=0.6)
-        ax.legend(frameon=False, labelcolor='white')
-        ax.set_title(f"Initial Steady-State Mass Flows ({n_scenarios} scenarios)", fontweight='bold', color='white', pad=15)
-        ax.set_xlabel("Mass Flow (kg/s)", fontweight='bold', color='white')
-        ax.set_ylabel("Count", fontweight='bold', color='white')
+        fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 10), sharex=True)
+        sns.histplot(initial_states['kba_flow_kg_s'], color='deepskyblue', kde=True, ax=ax1, alpha=0.6)
+        sns.histplot(initial_states['hrm_flow_kg_s'], color='#FF9800', kde=True, ax=ax2, alpha=0.6)
+        
+        ax1.set_title(f"KBA Inlet Steady-State Mass Flows ({n_scenarios} scenarios)", fontweight='bold', color='white', pad=15)
+        ax1.set_ylabel("Count", fontweight='bold', color='white')
+        
+        ax2.set_title(f"HRM Outlet Steady-State Mass Flows ({n_scenarios} scenarios)", fontweight='bold', color='white', pad=15)
+        ax2.set_xlabel("Mass Flow (kg/s)", fontweight='bold', color='white')
+        ax2.set_ylabel("Count", fontweight='bold', color='white')
         plt.tight_layout()
         plt.savefig(base_dir / "hist_initial_flows.png", dpi=300, facecolor=fig.get_facecolor(), edgecolor='none')
         plt.close()
         
         # Global Pressure Distribution (Downsampled)
         combined_df = pd.concat([df.sample(min(100, len(df))) if len(df) > 100 else df for df in all_data], ignore_index=True)
-        fig, ax = plt.subplots(figsize=(10, 6))
-        sns.histplot(combined_df['kba_pressure_Pa'] / 1e5, color='deepskyblue', label='KBA Inlet', kde=True, ax=ax, alpha=0.5, stat='density')
-        sns.histplot(combined_df['hrm_pressure_Pa'] / 1e5, color='#FF9800', label='HRM Outlet', kde=True, ax=ax, alpha=0.5, stat='density')
-        ax.legend(frameon=False, labelcolor='white')
-        ax.set_title("Global Pressure Distribution (Time & Scenario Aggregated)", fontweight='bold', color='white', pad=15)
-        ax.set_xlabel("Pressure (bar)", fontweight='bold', color='white')
-        ax.set_ylabel("Density", fontweight='bold', color='white')
+        fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 10), sharex=True)
+        sns.histplot(combined_df['kba_pressure_Pa'] / 1e5, color='deepskyblue', kde=True, ax=ax1, alpha=0.5, stat='density')
+        sns.histplot(combined_df['hrm_pressure_Pa'] / 1e5, color='#FF9800', kde=True, ax=ax2, alpha=0.5, stat='density')
+        
+        ax1.set_title("KBA Inlet Global Pressure Distribution (Time & Scenario Aggregated)", fontweight='bold', color='white', pad=15)
+        ax1.set_ylabel("Density", fontweight='bold', color='white')
+        
+        ax2.set_title("HRM Outlet Global Pressure Distribution (Time & Scenario Aggregated)", fontweight='bold', color='white', pad=15)
+        ax2.set_xlabel("Pressure (bar)", fontweight='bold', color='white')
+        ax2.set_ylabel("Density", fontweight='bold', color='white')
         plt.tight_layout()
         plt.savefig(base_dir / "hist_global_pressures.png", dpi=300, facecolor=fig.get_facecolor(), edgecolor='none')
         plt.close()

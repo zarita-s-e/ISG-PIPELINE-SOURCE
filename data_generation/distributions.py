@@ -9,10 +9,28 @@ def sample_variable(rng: np.random.Generator, bounds: VariableBounds) -> float:
         return bounds.nominal
     return float(rng.uniform(bounds.min, bounds.max))
 
+def _get_steady_state_flow_bounds(envelope: OperatingEnvelope) -> VariableBounds:
+    """Get the valid intersection of KBA and HRM flow bounds for steady-state."""
+    min_flow = max(envelope.kba_flow_kg_s.min, envelope.hrm_flow_kg_s.min)
+    max_flow = min(envelope.kba_flow_kg_s.max, envelope.hrm_flow_kg_s.max)
+    
+    if min_flow > max_flow:
+        raise ValueError(f"KBA flow bounds [{envelope.kba_flow_kg_s.min}, {envelope.kba_flow_kg_s.max}] "
+                         f"and HRM flow bounds [{envelope.hrm_flow_kg_s.min}, {envelope.hrm_flow_kg_s.max}] "
+                         f"do not intersect. A valid steady-state initial flow cannot be sampled.")
+                         
+    return VariableBounds(
+        nominal=envelope.kba_flow_kg_s.nominal,
+        min=min_flow,
+        max=max_flow
+    )
+
 def sample_operating_point(rng: np.random.Generator, envelope: OperatingEnvelope) -> Dict[str, float]:
     """Sample initial steady-state operating point within the envelope."""
+    flow_bounds = _get_steady_state_flow_bounds(envelope)
+    
     return {
-        "mass_flow": sample_variable(rng, envelope.kba_flow_kg_s),
+        "mass_flow": sample_variable(rng, flow_bounds),
         "p_inlet": sample_variable(rng, envelope.kba_pressure_Pa),
         "p_outlet": sample_variable(rng, envelope.hrm_pressure_Pa),
         "T_inlet": sample_variable(rng, envelope.kba_temperature_K),
@@ -42,8 +60,10 @@ def generate_lhs_operating_points(n_samples: int, envelope: OperatingEnvelope, s
     sampler = qmc.LatinHypercube(d=5, seed=seed)
     sample_grid = sampler.random(n=n_samples)
     
+    flow_bounds = _get_steady_state_flow_bounds(envelope)
+    
     variables = [
-        ("mass_flow", envelope.kba_flow_kg_s),
+        ("mass_flow", flow_bounds),
         ("p_inlet", envelope.kba_pressure_Pa),
         ("p_outlet", envelope.hrm_pressure_Pa),
         ("T_inlet", envelope.kba_temperature_K),
@@ -65,8 +85,10 @@ def generate_lhs_operating_points(n_samples: int, envelope: OperatingEnvelope, s
 
 def generate_grid_sweep_operating_points(envelope: OperatingEnvelope, points_per_dim: int = 3) -> List[Dict[str, float]]:
     """Generate a structured grid sweep of operating points."""
+    flow_bounds = _get_steady_state_flow_bounds(envelope)
+    
     variables = [
-        ("mass_flow", envelope.kba_flow_kg_s),
+        ("mass_flow", flow_bounds),
         ("p_inlet", envelope.kba_pressure_Pa),
         ("p_outlet", envelope.hrm_pressure_Pa),
         ("T_inlet", envelope.kba_temperature_K),

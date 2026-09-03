@@ -14,6 +14,7 @@ __pycache__/
 # User specific or generated directories
 data_out/
 scratch/
+data_generation/event_showcase/
 
 # IDEs
 .idea/

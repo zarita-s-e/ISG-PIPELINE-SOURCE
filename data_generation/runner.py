@@ -143,22 +143,23 @@ def run_single_scenario(scenario: Scenario, config: GenerationConfig) -> Simulat
         # Override specific behavior for synthetic data
         # No drift correction, use 1.0 kc multiplier
         import builtins
+        import contextlib
+        import os
         # Temporarily suppress print to avoid spamming logs
-        # with builtins.open('os.devnull', 'w') as f, contextlib.redirect_stdout(f):
-        
-        results = ISG.run_pipeline_simulation(
-            pipeline_config=pipeline,
-            fluid_config=fluid,
-            operating_cond=operating,
-            sim_config=simulation,
-            data_files_config=data_files,
-            boundary_conditions_override=bc,
-            kc_multiplier=config.simulator.kc_multiplier,
-            kc_model=None, # Disable kc model
-            drift_info={'enabled': False}, # Disable static drift correction
-            verbose=False,
-            fixed_mass_flow=True
-        )
+        with builtins.open(os.devnull, 'w') as f, contextlib.redirect_stdout(f):
+            results = ISG.run_pipeline_simulation(
+                pipeline_config=pipeline,
+                fluid_config=fluid,
+                operating_cond=operating,
+                sim_config=simulation,
+                data_files_config=data_files,
+                boundary_conditions_override=bc,
+                kc_multiplier=config.simulator.kc_multiplier,
+                kc_model=None, # Disable kc model
+                drift_info={'enabled': False}, # Disable static drift correction
+                verbose=False,
+                fixed_mass_flow=True
+            )
         
         # Extract data
         times = results['times']
