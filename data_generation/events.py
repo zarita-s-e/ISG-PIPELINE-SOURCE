@@ -28,13 +28,15 @@ def generate_event(
         parameters = {}
         
     family_params = parameters.get(family, {})
-    max_ramp = min(1.0, (t_end_hr - event_time_hr) * 0.5)
+    
+    # Calculate the absolute maximum ramp allowed by the simulation time remaining
+    abs_max_ramp = min(1.0, (t_end_hr - event_time_hr) * 0.5)
     
     if family == "kba_shutdown":
         # E1 Flow -> 0
         target = float(family_params.get('target_value', 0.0))
         min_ramp = float(family_params.get('min_ramp_hr', 0.01))
-        max_r = float(family_params.get('max_ramp_hr', 0.2))
+        max_r = min(abs_max_ramp, float(family_params.get('max_ramp_hr', 0.2)))
         return EventDefinition(
             event_type="kba_flow",
             event_time_hr=event_time_hr,
@@ -47,32 +49,41 @@ def generate_event(
         # E2 Flow -> reduced
         max_frac = float(family_params.get('max_target_fraction', 0.8))
         min_ramp = float(family_params.get('min_ramp_hr', 0.05))
+        max_r = min(abs_max_ramp, float(family_params.get('max_ramp_hr', abs_max_ramp)))
         target = float(rng.uniform(envelope_bounds.min, baseline * max_frac))
         return EventDefinition(
             event_type="kba_flow",
             event_time_hr=event_time_hr,
             initial_value=baseline,
             target_value=target,
-            ramp_duration_hr=float(rng.uniform(min_ramp, max_ramp))
+            ramp_duration_hr=float(rng.uniform(min_ramp, max_r))
         )
         
     elif family == "kba_recovery":
         # E3 Flow -> increased (assumes baseline was low)
         min_frac = float(family_params.get('min_target_fraction', 1.2))
+        max_frac = float(family_params.get('max_target_fraction', 5.0)) # 5.0 as safe arbitrary upper multiplier if not bounded by envelope
         min_ramp = float(family_params.get('min_ramp_hr', 0.10))
+        max_r = min(abs_max_ramp, float(family_params.get('max_ramp_hr', abs_max_ramp)))
+        
         target_min = min(baseline * min_frac, envelope_bounds.max * 0.99)
-        target = float(rng.uniform(target_min, envelope_bounds.max))
+        target_max = min(baseline * max_frac, envelope_bounds.max)
+        # Ensure target_max >= target_min
+        target_max = max(target_min, target_max)
+        
+        target = float(rng.uniform(target_min, target_max))
         return EventDefinition(
             event_type="kba_flow",
             event_time_hr=event_time_hr,
             initial_value=baseline,
             target_value=target,
-            ramp_duration_hr=float(rng.uniform(min_ramp, max_ramp))
+            ramp_duration_hr=float(rng.uniform(min_ramp, max_r))
         )
         
     elif family == "hrm_withdrawal_change":
         # E4 Outlet flow change
         min_ramp = float(family_params.get('min_ramp_hr', 0.01))
+        max_r = min(abs_max_ramp, float(family_params.get('max_ramp_hr', abs_max_ramp)))
         high_frac = float(family_params.get('high_baseline_target_fraction', 0.9))
         low_frac = float(family_params.get('low_baseline_target_fraction', 1.1))
         
@@ -88,13 +99,14 @@ def generate_event(
             event_time_hr=event_time_hr,
             initial_value=baseline,
             target_value=target,
-            ramp_duration_hr=float(rng.uniform(min_ramp, max_ramp))
+            ramp_duration_hr=float(rng.uniform(min_ramp, max_r))
         )
         
     elif family == "combined_disturbance":
         # E5 Simultaneous changes
         max_frac = float(family_params.get('max_target_fraction', 0.85))
         min_ramp = float(family_params.get('min_ramp_hr', 0.05))
+        max_r = min(abs_max_ramp, float(family_params.get('max_ramp_hr', abs_max_ramp)))
         target_max = max(envelope_bounds.min * 1.01, baseline * max_frac)
         target = float(rng.uniform(envelope_bounds.min, target_max))
         return EventDefinition(
@@ -102,13 +114,13 @@ def generate_event(
             event_time_hr=event_time_hr,
             initial_value=baseline,
             target_value=target,
-            ramp_duration_hr=float(rng.uniform(min_ramp, max_ramp))
+            ramp_duration_hr=float(rng.uniform(min_ramp, max_r))
         )
         
     elif family == "maintenance_intervention":
         # E6 Event -> wait -> recovery
         min_ramp = float(family_params.get('min_ramp_hr', 0.1))
-        max_r = float(family_params.get('max_ramp_hr', 0.5))
+        max_r = min(abs_max_ramp, float(family_params.get('max_ramp_hr', 0.5)))
         min_hold = float(family_params.get('min_hold_hr', 1.0))
         max_hold = float(family_params.get('max_hold_hr', 4.0))
         
