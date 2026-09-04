@@ -1,13 +1,4 @@
-"""
-===============================================================================
-      ____  _      _    ____  ____  _____  ____  
-     / ___|| |    / \  / ___|/ ___|| ____|/ ___| 
-     \___ \| |   / _ \ \___ \\___ \|  _|  \___ \ 
-      ___) | |__/ ___ \ ___) |___) | |___  ___) |
-     |____/|____/_/   \_\____/|____/|_____||____/ 
-                                                 
-             PIPELINE CONFIGURATION DATA STRUCTURES          
-===============================================================================
+r"""
 
 This module defines the strictly typed structural backbone of the simulator.
 It uses Python Dataclasses to encapsulate the geometric, thermodynamic, and 

@@ -1,13 +1,4 @@
 """
-===============================================================================
-      ____  _   _  __  __  __  __     _     ____  __   __
-     / ___|| | | ||  \/  ||  \/  |   / \   |  _ \ \ \ / /
-     \___ \| | | || |\/| || |\/| |  / _ \  | |_) | \ V / 
-      ___) | |_| || |  | || |  | | / ___ \ |  _ <   | |  
-     |____/ \___/ |_|  |_||_|  |_|/_/   \_\|_| \_\  |_|  
-                                                         
-                     SIMULATION SUMMARY GENERATOR        
-===============================================================================
 
 This module is responsible for synthesizing raw transient simulation results 
 into a comprehensive, human-readable statistical summary. It calculates overall 

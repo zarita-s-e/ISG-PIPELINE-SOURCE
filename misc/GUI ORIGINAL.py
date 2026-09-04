@@ -1,7 +1,4 @@
 """
-==================================================================================
-PIPELINE TRANSIENT SIMULATION - GUI APPLICATION
-==================================================================================
 A PyQt6 GUI for controlling and visualizing the pipeline flow simulator.
 
 AUTHOR: ISG HRM TECH-PUITS ZARITA Salah Eddine

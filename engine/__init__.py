@@ -1,13 +1,4 @@
-"""
-===============================================================================
-       _  __ ____    _      _   _  ____  __  __ 
-      | |/ /| __ )  / \    | | | ||  _ \|  \/  |
-      | ' / |  _ \ / _ \   | |_| || |_) | |\/| |
-      | . \ | |_) / ___ \  |  _  ||  _ <| |  | |
-      |_|\_\|____/_/   \_\ |_| |_||_| \_\_|  |_|
-                                                
-              PIPELINE SIMULATION ENGINE        
-===============================================================================
+r"""
 
 This package contains the core numerical engine for the KBA-HRM pipeline 
 digital twin. It provides a lumped-parameter, method-of-lines implementation

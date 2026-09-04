@@ -1,13 +1,4 @@
-"""
-===============================================================================
-      ____   ___  _   _  _   _  ____    _    ____ __   __
-     | __ ) / _ \| | | || \ | ||  _ \  / \  |  _ \\ \ / /
-     |  _ \| | | || | | ||  \| || | | |/ _ \ | |_) |\ V / 
-     | |_) | |_| || |_| || |\  || |_| / ___ \|  _ <  | |  
-     |____/ \___/  \___/ |_| \_||____/_/   \_\_| \_\ |_|  
-                                                          
-                    TIME-DEPENDENT BOUNDARY CONDITIONS        
-===============================================================================
+r"""
 
 This module acts as the translation layer between discrete user-defined schedules 
 in the UI and the continuous differential functions required by the ODE solver.

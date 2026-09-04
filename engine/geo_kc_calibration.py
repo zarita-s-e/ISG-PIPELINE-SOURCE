@@ -1,13 +1,4 @@
 """
-===============================================================================
-      ____  _____  ___    _  __    ____    ____    _    _     
-     / ___|| ____|/ _ \  | |/ /_  / ___|  / ___|  / \  | |    
-    | |  _ |  _| | | | | | ' /(_) | |    | |     / _ \ | |    
-    | |_| || |___| |_| | | . \ _  | |___ | |___ / ___ \| |___ 
-     \____||_____|\___/  |_|\_(_)  \____| \____/_/   \_\_____|
-                                                              
-        GLOBAL EVENT OPTIMIZATION (GEO) — CAPACITANCE MULTIPLIER (k_c)
-===============================================================================
 
 This module determines the optimal capacitance multiplier (k_c) by calibrating 
 theoretical linepack changes against measured Distributed Control System (DCS) data.

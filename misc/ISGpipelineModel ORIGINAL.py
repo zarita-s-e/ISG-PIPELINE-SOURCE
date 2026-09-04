@@ -1,7 +1,4 @@
 """
-==================================================================================
-TRANSIENT GAS PIPELINE FLOW SIMULATOR (NON-ISOTHERMAL)
-==================================================================================
 
 This module simulates transient (time-dependent) flow of natural gas through
 a pipeline. It solves the fundamental conservation equations of mass and momentum

@@ -1,13 +1,4 @@
 """
-==================================================================================
-      __  __  _   _  _  _____  ___         ____ __     __ _____ 
-     |  \/  || | | || ||_   _||_ _|       |  _ \\ \   / /|_   _|
-     | |\/| || | | || |  | |   | |  ____  | |_) |\ \ / /   | |  
-     | |  | || |_| || |__| |   | | |____| |  __/  \ V /    | |  
-     |_|  |_| \___/ |_____|   |___|       |_|      \_/     |_|  
-                                                                
-        MULTI-COMPONENT GAS PROPERTY LOOKUP TABLE GENERATOR
-==================================================================================
 
 Standalone script to pre-compute thermophysical property grids (density, viscosity, 
 Z-factor) for complex natural gas mixtures using multi-processing.

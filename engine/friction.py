@@ -1,13 +1,4 @@
 """
-===============================================================================
-      _____  ____   ___  ____  _____  ___  ___   _   _ 
-     |  ___||  _ \ |_ _|/ ___||_   _||_ _|/ _ \ | \ | |
-     | |_   | |_) | | || |      | |   | || | | ||  \| |
-     |  _|  |  _ <  | || |___   | |   | || |_| || |\  |
-     |_|    |_| \_\|___|\____|  |_|  |___|\___/ |_| \_|
-                                                       
-                HAALAND FRICTION FACTOR CALCULATIONS           
-===============================================================================
 
 This module determines the Darcy friction factor for fluid flow inside the 
 pipeline. Friction is the primary dissipative mechanism in the momentum 
