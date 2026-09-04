@@ -180,6 +180,17 @@ def cmd_generate(args):
     with open(sim_json_path, 'r') as f:
         sim_data = json.load(f)
         
+    # Remove boundary conditions from the base simulator config as they are 
+    # dynamically overridden during synthetic generation.
+    bc_keys = [
+        'mass_flow', 'p_inlet', 'p_outlet', 'T_inlet', 'T_outlet', 
+        'bc_mode', 'inlet_times_hr', 'inlet_abs_values', 'inlet_transition',
+        'outlet_times_hr', 'outlet_abs_values', 'outlet_transition',
+        'inlet_file', 'outlet_file', 'tm_file', 'ss_file', 'ss_matching_data'
+    ]
+    for k in bc_keys:
+        sim_data.pop(k, None)
+        
     full_metadata = {
         'generation_time_seconds': None,  # Will be updated at the end
         'generator_config': full_yaml_dict,
