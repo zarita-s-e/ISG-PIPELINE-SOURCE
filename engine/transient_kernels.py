@@ -19,10 +19,7 @@
 #   - This staggered approach prevents checkerboard pressure oscillations and
 #     naturally aligns with upwind flow directionality.
 # 
-# Adaptive Capacitance (k_c):
-#   - The engine supports a dynamic capacitance multiplier (k_c) calibrated via
-#     historical operational data to correct for unmodeled physical volumes 
-#     (e.g., station piping, scrubbers) or thermodynamic lag.
+
 # ==============================================================================
 from typing import Tuple, Callable, Dict, Any, List, Optional
 
@@ -398,8 +395,7 @@ def compute_line_pack_kernel(
 def create_capacitance_function(
     pipeline_config: PipelineConfig,
     drho_dp_func: Callable,
-    kc_multiplier: float = 1.0,
-    kc_model: Optional[dict] = None
+    kc_multiplier: float = 1.0
 ) -> Callable:
     """
     Create capacitance function for mass conservation equation.
@@ -423,42 +419,12 @@ def create_capacitance_function(
     A = pipeline_config.area
     dx = pipeline_config.dx
 
-    def capacitance_func(p, T, kc_override=None):
+    def capacitance_func(p, T):
         """
-        Vectorized capacitance function.
-        Supports both scalar and array inputs.
+        Computes C_i = k_c * A * dx * (dρ/dP)
         """
         # Standard scalar multiplier
         k_val = kc_multiplier
-        
-        # Override with adaptive model if provided
-        if kc_model and 'normalization' in kc_model:
-            try:
-                # 1. Extract feature values (System-wide averages)
-                features = {}
-                features['pressure'] = np.mean(p) / 1e5  # Model expected bar
-                features['temperature'] = np.mean(T) - 273.15 # Model expected degC
-                features['net_flow'] = 0.0 # Will be updated in RHS if available
-                # Note: dp_dt and net_flow are more robustly handled in RHS wrapper
-                
-                # 2. Evaluate model: kc = k0 + Σ beta_i * norm(f_i)
-                norm = kc_model['normalization']
-                coeffs = kc_model['coefficients']
-                k_adaptive = kc_model.get('k0_base', 1.0)
-                
-                for fname, beta in coeffs.items():
-                    if fname in features:
-                        f_val = features[fname]
-                        f_mean = norm.get(f"{fname}_mean", 0.0)
-                        f_std = norm.get(f"{fname}_std", 1.0)
-                        f_norm = (f_val - f_mean) / f_std if f_std > 0 else 0.0
-                        k_adaptive += beta * f_norm
-                
-                # Apply result if valid
-                if np.isfinite(k_adaptive) and k_adaptive > 0.01:
-                    k_val = k_adaptive
-            except Exception:
-                pass # Fallback to scalar
         
         drho_dp = drho_dp_func(p, T)
         
@@ -468,9 +434,6 @@ def create_capacitance_function(
         # Replace non-finite or non-positive values
         drho_dp = np.where((np.isfinite(drho_dp) & (drho_dp > 0)), drho_dp, 1e-10)
         
-        # Immediate override from RHS if provided (highest priority)
-        if kc_override is not None:
-            k_val = kc_override
                 
         result = k_val * A * dx * drho_dp
         
@@ -489,7 +452,6 @@ def create_rhs_function(
     friction_func: Callable,
     capacitance_func: Callable,
     kc_multiplier: float = 1.0,
-    kc_model: Optional[dict] = None,
     g: float = 9.80665
 ) -> Callable:
     """
@@ -545,12 +507,6 @@ def create_rhs_function(
     # Pre-calculate node positions
     x_nodes = np.linspace(0, L, N)
 
-    # Track time for periodic logging
-    last_log_time = {'t': -1e10}
-    log_interval = 7200.0 # Log every 2 hours of simulation time
-
-    # Cache previous step values for dp_dt feature extraction
-    prev_state = {'t': None, 'p_avg_barg': None, 'dp_dt_barg_per_h': 0.0}
     
     def rhs(t: float, y: np.ndarray) -> np.ndarray:
         """
@@ -585,8 +541,7 @@ def create_rhs_function(
         5. Calculate dm/dt from momentum conservation (N-1 equations)
         6. Pack results back into a single derivative vector
         
-        SUPPORT FOR ADAPTIVE KC:
-        If kc_model is provided, we re-evaluate the multiplier at each step.
+
         """
         
         # ═════════════════════════════════════════════════════════════════════
@@ -653,71 +608,6 @@ def create_rhs_function(
         m_out = m_out_func(t)  # Outlet mass flow [kg/s] at current time
 
         # ═════════════════════════════════════════════════════════════════════
-        # PRE-STEP: Evaluate Adaptive k_c if model provided (calibration-consistent)
-        # ═════════════════════════════════════════════════════════════════════
-        kc_dynamic = kc_multiplier
-        if kc_model and 'coefficients' in kc_model and 'normalization' in kc_model:
-            try:
-                # Feature units must match calibration: barg, °C, kg/s, barg/h
-                p_avg_barg = float(np.mean(p) - 101325.0) / 1e5
-                t_avg_degC = float(np.mean(T_nodes) - 273.15)
-                net_flow_kg_s = float(m_in - m_out)
-
-                # dP/dt in barg/h computed directly from simulated state
-                dp_dt_barg_per_h = float(prev_state.get('dp_dt_barg_per_h', 0.0) or 0.0)
-                t_prev = prev_state.get('t')
-                p_prev = prev_state.get('p_avg_barg')
-                if t_prev is not None and p_prev is not None:
-                    dt_s = float(t - t_prev)
-                    if dt_s > 0.0:
-                        dp_dt_barg_per_h = (p_avg_barg - float(p_prev)) / (dt_s / 3600.0)
-
-                prev_state['t'] = float(t)
-                prev_state['p_avg_barg'] = float(p_avg_barg)
-                prev_state['dp_dt_barg_per_h'] = float(dp_dt_barg_per_h)
-
-                norm = kc_model['normalization']
-                coeffs = kc_model['coefficients']
-                k_val = float(kc_model.get('k0_base', 1.0))
-
-                for fname, beta in coeffs.items():
-                    if fname == 'pressure':
-                        f_val = p_avg_barg
-                    elif fname == 'temperature':
-                        f_val = t_avg_degC
-                    elif fname == 'net_flow':
-                        f_val = net_flow_kg_s
-                    elif fname == 'flow_in':
-                        f_val = float(m_in)
-                    elif fname == 'flow_out':
-                        f_val = float(m_out)
-                    elif fname == 'dp_dt':
-                        f_val = dp_dt_barg_per_h
-                    else:
-                        f_val = 0.0
-
-                    f_mean = float(norm.get(f"{fname}_mean", 0.0))
-                    f_std = float(norm.get(f"{fname}_std", 1.0))
-                    f_norm = (f_val - f_mean) / f_std if f_std > 0.0 else 0.0
-                    k_val += float(beta) * float(f_norm)
-
-                if np.isfinite(k_val):
-                    kc_dynamic = max(0.01, float(k_val))
-
-                if t - last_log_time['t'] >= log_interval:
-                    feat_str = ", ".join([f"{k}={v:.3f}" for k, v in {
-                        'P_barg': p_avg_barg,
-                        'T_C': t_avg_degC,
-                        'net_kg_s': net_flow_kg_s,
-                        'dpdt_barg_h': dp_dt_barg_per_h,
-                    }.items()])
-                    print(f"  [SIM] t={t/3600:.1f}h | kc_eff={kc_dynamic:.6f} | {feat_str}")
-                    last_log_time['t'] = t
-
-            except Exception:
-                kc_dynamic = kc_multiplier
-
-        # ═════════════════════════════════════════════════════════════════════
         # PART 1: COMPUTE dP/dt FROM MASS CONSERVATION
         # ═════════════════════════════════════════════════════════════════════
         # Mass conservation tells us how pressure changes due to flow imbalances.
@@ -740,8 +630,7 @@ def create_rhs_function(
         #   C[i] = (dρ/dP)[P[i], T[i]] * V_node
         #
         # We compute all N capacitance values at once (vectorized).
-        # We pass kc_dynamic (calculated above) as an override.
-        capacitance_values = capacitance_func(p, T_nodes, kc_override=kc_dynamic)
+        capacitance_values = capacitance_func(p, T_nodes)
         # Result: array of length N, one capacitance per node [kg/Pa]
         
         # STEP 1.2: Call JIT-compiled mass conservation kernel

@@ -125,8 +125,7 @@ def compute_line_pack(
     fluid_config: FluidConfig,
     rho_func: Callable,
     boundary_conditions: BoundaryConditions,
-    kc_multiplier: float = 1.0,
-    kc_model: Optional[dict] = None
+    kc_multiplier: float = 1.0
 ) -> np.ndarray:
     """
     Compute total gas inventory (line pack) in pipeline over time.
@@ -204,74 +203,6 @@ def compute_line_pack(
 
     # Apply capacitance multiplier to inventory to remain consistent with GEO methodology.
     # Scalar k_c: pack_scaled(t) = k_c * pack(t)
-    # Adaptive k_c model: pack_scaled(t) = k_c(t) * pack(t)
-    if kc_model and isinstance(kc_model, dict) and kc_model.get('coefficients') and kc_model.get('normalization'):
-        try:
-            norm = kc_model['normalization']
-            coeffs = kc_model['coefficients']
-            k0 = float(kc_model.get('k0_base', 1.0))
-
-            # Boundary flows for features (drift-corrected if drift was enabled upstream)
-            m_in_series = np.array([float(boundary_conditions.inlet_flow_func(t)) for t in times], dtype=float)
-            m_out_series = np.array([float(boundary_conditions.outlet_flow_func(t)) for t in times], dtype=float)
-            net_flow_series = m_in_series - m_out_series
-
-            # Pressure and temperature features (use system-wide averages)
-            p_avg_barg_series = (np.mean(p_solution, axis=0) - 101325.0) / 1e5
-
-            # Temperature profile average at each time (consistent with solver temperature model)
-            t_avg_degC_series = np.empty_like(times, dtype=float)
-            for j, t_j in enumerate(times):
-                T_in_j = float(T_in_func(t_j))
-                T_out_j = float(T_out_func(t_j))
-                T_nodes_j = temperature_profile(x_nodes, 0, L, T_in_j, T_out_j)
-                t_avg_degC_series[j] = float(np.mean(T_nodes_j) - 273.15)
-
-            # dp/dt feature in barg/h from simulated pressure state
-            try:
-                dp_dt_barg_per_h_series = np.abs(np.gradient(p_avg_barg_series, times / 3600.0))
-            except Exception:
-                dp_dt_barg_per_h_series = np.zeros_like(times, dtype=float)
-
-            kc_series = np.full_like(times, k0, dtype=float)
-            for fname, beta in coeffs.items():
-                beta_f = float(beta)
-                if fname == 'pressure':
-                    f_series = p_avg_barg_series
-                elif fname == 'temperature':
-                    f_series = t_avg_degC_series
-                elif fname == 'net_flow':
-                    f_series = net_flow_series
-                elif fname == 'flow_in':
-                    f_series = m_in_series
-                elif fname == 'flow_out':
-                    f_series = m_out_series
-                elif fname == 'dp_dt':
-                    f_series = dp_dt_barg_per_h_series
-                else:
-                    f_series = np.zeros_like(times, dtype=float)
-
-                f_mean = float(norm.get(f"{fname}_mean", 0.0))
-                f_std = float(norm.get(f"{fname}_std", 1.0))
-                if f_std > 0.0:
-                    f_norm = (f_series - f_mean) / f_std
-                else:
-                    f_norm = np.zeros_like(times, dtype=float)
-                kc_series += beta_f * f_norm
-
-            kc_series = np.where(np.isfinite(kc_series), kc_series, float(kc_multiplier))
-            kc_series = np.maximum(kc_series, 0.01)
-
-            # DEBUG: Compare k_c series with expected range
-            print(f"  [LINEPACK_KC_DEBUG] k0={k0:.4f}, kc_series range: [{np.min(kc_series):.4f}, {np.max(kc_series):.4f}], mean={np.mean(kc_series):.4f}")
-            print(f"  [LINEPACK_KC_DEBUG] pack unscaled: [{np.min(pack):.1f}, {np.max(pack):.1f}] kg")
-            print(f"  [LINEPACK_KC_DEBUG] pack scaled: [{np.min(pack*kc_series):.1f}, {np.max(pack*kc_series):.1f}] kg")
-
-            return pack * kc_series
-        except Exception as e:
-            print(f"  [LINEPACK_KC_DEBUG] Exception in adaptive kc: {e}, using scalar {kc_multiplier}")
-            return pack * float(kc_multiplier)
-
     return pack * float(kc_multiplier)
 
 def compute_mass_conservation_error(
@@ -388,7 +319,6 @@ def run_pipeline_simulation(
     outlet_temp_schedule_override: Optional[dict] = None,
     boundary_conditions_override: Optional[BoundaryConditions] = None,
     kc_multiplier: float = 1.0,
-    kc_model: Optional[dict] = None,
     drift_info: Optional[dict] = None,
     verbose: bool = True,
     progress_callback: Optional[Callable[[float], None]] = None,
@@ -583,13 +513,10 @@ def run_pipeline_simulation(
     # =========================================================================
     # STEP 6: Create ODE system functions
     # =========================================================================
-    capacitance_func = create_capacitance_function(pipeline_config, drho_dp_func, kc_multiplier, kc_model)
+    capacitance_func = create_capacitance_function(pipeline_config, drho_dp_func, kc_multiplier)
     
     if verbose:
-        if kc_model:
-            print(f"  > Applying Adaptive k_c model (Features: {list(kc_model.get('coefficients', {}).keys())})")
-            print(f"  > Initial/Base k_c: {kc_model.get('k0_base', 1.0):.4f}")
-        elif kc_multiplier != 1.0:
+        if kc_multiplier != 1.0:
             print(f"  > Applying scalar k_c multiplier: {kc_multiplier:.4f}")
 
     # DEBUG: Verify boundary conditions passed to RHS
@@ -598,8 +525,7 @@ def run_pipeline_simulation(
     rhs_func = create_rhs_function(
         pipeline_config, fluid_config, boundary_conditions,
         rho_func, friction_func, capacitance_func,
-        kc_multiplier=kc_multiplier,
-        kc_model=kc_model
+        kc_multiplier=kc_multiplier
     )
 
     # =========================================================================
@@ -632,8 +558,7 @@ def run_pipeline_simulation(
     pack = compute_line_pack(
         p_solution, sol.t, pipeline_config,
         fluid_config, rho_func, boundary_conditions,
-        kc_multiplier=kc_multiplier,
-        kc_model=kc_model
+        kc_multiplier=kc_multiplier
     )
 
     # Compute conservation error

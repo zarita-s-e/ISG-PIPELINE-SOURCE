@@ -111,7 +111,7 @@ def fit_calibrated_model(delta_M_dcs, delta_M_th, time_hours):
 # API EXPOSED FOR GUI
 # ==================================================================================
 
-def run_geo_calibration_gui(df, pipeline_config, npz_path, selected_features=None, callback=None):
+def run_geo_calibration_gui(df, pipeline_config, npz_path, callback=None):
     """
     Executes the full pipeline capacitance calibration workflow from a raw dataset.
 
@@ -129,8 +129,7 @@ def run_geo_calibration_gui(df, pipeline_config, npz_path, selected_features=Non
         Pipeline physical parameters (length, diameter).
     npz_path : str or Path
         Path to the `.npz` file containing the PVT lookup tables.
-    selected_features : list, optional
-        Future expansion for Model 3 (adaptive k_c based on multivariate features).
+
     callback : callable, optional
         A function to pipe string logs back to the GUI thread.
 
