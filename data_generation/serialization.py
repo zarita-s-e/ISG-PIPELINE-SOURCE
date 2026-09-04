@@ -37,6 +37,9 @@ def save_trajectory(
         'linepack_kg': result.linepack
     })
     
+    # Calculate instantaneous delta linepack from boundary flows
+    df['delta_linepack_kg_s'] = df['kba_flow_kg_s'] - df['hrm_flow_kg_s']
+    
     # 2. Append internal spatial nodes if they were saved in the result
     extra_cols = {}
     if result.full_pressures is not None:

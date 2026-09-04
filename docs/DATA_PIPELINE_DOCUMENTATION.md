@@ -118,6 +118,7 @@ The actual generated `.parquet` files for trajectories contain a flat, columnar 
 - **HRM Boundary**: `hrm_pressure_Pa`, `hrm_flow_kg_s`, `hrm_temperature_K` (Floats)
 - **Control Targets**: `inlet_target_kg_s`, `outlet_target_kg_s` (Floats)
 - **Global States**: `linepack_kg` (Float)
+- **Derived Flow**: `delta_linepack_kg_s` (Float)
 - **Internal Spatial Nodes (Pressures)**: `P_node_0` through `P_node_79` (Floats)
 - **Internal Spatial Segments (Flows)**: `F_seg_0` through `F_seg_78` (Floats)
 
