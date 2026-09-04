@@ -155,6 +155,9 @@ def cmd_generate(args):
     Orchestrates the entire end-to-end dataset creation process.
     """
     
+    import time
+    start_time = time.time()
+
     # 1. Bootstrapping and Config Validation
     config = load_generation_config(args.config)
     config.save_full_state = args.save_full_state
@@ -168,12 +171,24 @@ def cmd_generate(args):
     output_dir.mkdir(parents=True, exist_ok=True)
     
     # 2. Metadata Archiving for Reproducibility
-    import yaml
-    with open(args.config, 'r') as f:
-        raw_config_dict = yaml.safe_load(f)
+    from .config import _load_yaml_with_includes
+    import json
+    
+    full_yaml_dict = _load_yaml_with_includes(Path(args.config))
+    project_root = Path(__file__).parent.parent
+    sim_json_path = project_root / full_yaml_dict.get('simulation_config_path', 'configs/simulation_config.json')
+    with open(sim_json_path, 'r') as f:
+        sim_data = json.load(f)
         
-    save_metadata(raw_config_dict, output_dir)
-    config_hash = compute_config_hash(raw_config_dict)
+    full_metadata = {
+        'generation_time_seconds': None,  # Will be updated at the end
+        'generator_config': full_yaml_dict,
+        'simulator_config': sim_data
+    }
+    
+    # Initial save of metadata before running (in case of crash)
+    save_metadata(full_metadata, output_dir)
+    config_hash = compute_config_hash(full_metadata)
     
     # Initialize the ledger tracking simulation successes/failures
     manifest = ManifestManager(
@@ -231,6 +246,14 @@ def cmd_generate(args):
                 windows_created += len(windows)
                 
     print(f"Successfully generated {windows_created} ML sliding windows.")
+    
+    end_time = time.time()
+    generation_time = end_time - start_time
+    print(f"Total generation time: {generation_time:.2f} seconds.")
+    
+    # Update metadata with final timing
+    full_metadata['generation_time_seconds'] = generation_time
+    save_metadata(full_metadata, output_dir)
 
 def cmd_coverage(args):
     """Handler for 'coverage' command: Outputs statistical distribution of dataset."""
