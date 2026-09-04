@@ -1,3 +1,11 @@
+# ==============================================================================
+# BOUNDARY CONDITIONS TAB MIXIN
+# ------------------------------------------------------------------------------
+# Injects the complex UI components required for defining transient boundary 
+# conditions. This includes dynamic QTableWidgets for scheduling time-dependent 
+# mass flow multipliers or absolute setpoints at the KBA and HRM nodes.
+# ==============================================================================
+
 import sys
 import numpy as np
 from PyQt6.QtWidgets import *
@@ -20,6 +28,11 @@ import engine as ISG
 from engine.utils import normalize_composition, NumpyEncoder
 
 class BoundaryTabMixin:
+    """
+    A GUI mixin class providing layout and event logic for the boundary conditions tab.
+    Allows the user to orchestrate time-dependent disturbances (e.g., compressor trips).
+    """
+    
     def create_boundary_tab(self):
         """Create boundary conditions tab with dynamic table management."""
         widget = QWidget()
@@ -185,7 +198,7 @@ class BoundaryTabMixin:
         return widget
 
     def import_boundary_csv(self, table):
-        """Import boundary condition data from CSV file."""
+        """Open file dialog to import a .csv of telemetry datetimes and setpoint values."""
         file_path, _ = QFileDialog.getOpenFileName(
             self, "Import Boundary Conditions CSV", "", "CSV Files (*.csv);;All Files (*)"
         )
@@ -195,7 +208,10 @@ class BoundaryTabMixin:
         self.load_boundary_from_file_direct(file_path, table)
 
     def load_boundary_from_file_direct(self, file_path, table):
-        """Load boundary data directly from a file path."""
+        """
+        Parse the imported CSV and inject it into the QTableWidget, converting raw
+        strings to native QDateTime widgets.
+        """
         try:
             import pandas as pd
             df = pd.read_csv(file_path)
@@ -266,7 +282,11 @@ class BoundaryTabMixin:
             self.output_text.append(f"❌ CSV Import failed: {str(e)}")
 
     def validate_boundary_table(self, table, table_name):
-        """Validate boundary condition table data and convert datetime to hours."""
+        """
+        Sanitize the user's tabular input. 
+        Ensures temporal chronology (no time-traveling) and checks that events 
+        don't extend beyond the global simulation temporal envelope.
+        """
         if table.rowCount() == 0:
             raise ValueError(f"{table_name} table is empty. At least one time point is required.")
         
@@ -341,7 +361,7 @@ class BoundaryTabMixin:
         return np.array(times_hr), np.array(values), None
 
     def set_datetime_cell(self, table, row, col, datetime_value):
-        """Set a QDateTimeEdit widget in a table cell."""
+        """Helper to embed an interactive QDateTimeEdit widget inside a generic table cell."""
         datetime_widget = QDateTimeEdit()
         datetime_widget.setDateTime(datetime_value)
         datetime_widget.setCalendarPopup(True)
@@ -357,7 +377,7 @@ class BoundaryTabMixin:
         table.setCellWidget(row, col, datetime_widget)
 
     def get_datetime_from_cell(self, table, row, col):
-        """Get datetime from a table cell (either widget or item)."""
+        """Helper to safely extract the PyDateTime object from the table cell widget."""
         widget = table.cellWidget(row, col)
         if isinstance(widget, QDateTimeEdit):
             return widget.dateTime().toPyDateTime()
@@ -375,4 +395,3 @@ class BoundaryTabMixin:
                     start_dt = self.start_datetime.dateTime().toPyDateTime()
                     return start_dt + timedelta(hours=hours)
         return None
-

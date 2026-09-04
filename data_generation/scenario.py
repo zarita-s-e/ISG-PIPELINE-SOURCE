@@ -1,28 +1,79 @@
+# ==============================================================================
+# SCENARIO DATACLASS DEFINITION
+# ------------------------------------------------------------------------------
+# This module defines the core `Scenario` dataclass, which serves as the fundamental
+# atomic unit of data generation. A Scenario encapsulates everything needed to 
+# reproduce a specific simulation: random seeds, physical initial conditions, 
+# dynamic boundary schedules (pre-event, event, post-event), and metadata.
+# ==============================================================================
+
 from dataclasses import dataclass, field
 from typing import Dict, Any
 
 @dataclass
 class Scenario:
-    scenario_id: str           # e.g., "S000001"
-    seed: int                  # Derived from master_seed + scenario_id
-    scenario_family: str       # "kba_shutdown", "kba_reduction", etc.
-    history_pattern: str       # "stable", "slow_drift", "ramp", etc.
-    initial_conditions: Dict[str, float]   # {p_inlet, p_outlet, T_inlet, T_outlet, mass_flow}
-    pre_event_schedule: Dict[str, Any]       # Piecewise schedule definition
-    event_schedule: Dict[str, Any]           # Event parameters
-    post_event_schedule: Dict[str, Any]      # Recovery/future schedule
-    simulation_start: float    # typically 0.0
-    event_time: float          # seconds from start
-    simulation_end: float      # seconds (t_end)
-    output_sampling_interval: float  # ML sampling dt
-    scenario_class: str = "A"  # "A" (baseline) or "B" (dynamic history)
+    """
+    A comprehensive definition of a single pipeline simulation run.
+    This class is purely structural (state holding) and contains all the metadata 
+    required by the `runner.py` to configure and execute the mathematical engine.
+    """
+    
+    # Unique identifier for the scenario (e.g., "S000001")
+    scenario_id: str           
+    
+    # Master random seed specific to this scenario to guarantee 100% reproducibility
+    seed: int                  
+    
+    # The primary transient event type (e.g., "kba_shutdown", "hrm_withdrawal_change")
+    scenario_family: str       
+    
+    # The pre-event operational pattern (e.g., "stable", "slow_drift", "near_boundary")
+    history_pattern: str       
+    
+    # Dictionary of physical parameters at t=0: {p_inlet, p_outlet, T_inlet, T_outlet, mass_flow}
+    initial_conditions: Dict[str, float]   
+    
+    # Piecewise schedule governing the pipeline before the main event strikes
+    pre_event_schedule: Dict[str, Any]       
+    
+    # Piecewise schedule defining the main transient event itself
+    event_schedule: Dict[str, Any]           
+    
+    # Piecewise schedule defining the recovery or static hold after the event concludes
+    post_event_schedule: Dict[str, Any]      
+    
+    # Absolute simulation start time (usually 0.0 seconds)
+    simulation_start: float    
+    
+    # The exact time (in seconds from start) when the main event initiates
+    event_time: float          
+    
+    # Total simulation duration (t_end) in seconds
+    simulation_end: float      
+    
+    # Data sampling frequency required for downstream Machine Learning models (in seconds)
+    output_sampling_interval: float  
+    
+    # Classification for ML tasks: "A" = Clean Control/Baseline, "B" = Complex Dynamic History
+    scenario_class: str = "A"  
+    
+    # Mandatory flat steady-state period at the very beginning to let initial transients die out
     steady_hold_duration: float = 1800.0
+    
+    # Length of the pre-event historical drift/noise (seconds)
     dynamic_history_duration: float = 0.0
+    
+    # Total time before the event (steady_hold_duration + dynamic_history_duration)
     total_pre_incident_duration: float = 1800.0
+    
+    # Free-form dictionary for tracking custom flags or ML specific targets
     metadata: Dict[str, Any] = field(default_factory=dict)
-    split: str = "unassigned"  # "train", "validation", "test"
+    
+    # Train/Val/Test designation assigned during dataset splitting
+    split: str = "unassigned"  
 
     def to_dict(self) -> Dict[str, Any]:
+        """Serialize the Scenario object into a standard Python dictionary."""
         return {
             "scenario_id": self.scenario_id,
             "seed": self.seed,
@@ -46,12 +97,17 @@ class Scenario:
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Scenario":
+        """Deserialize a dictionary back into a Scenario object."""
         return cls(**data)
 
     def to_boundary_conditions(self):
-        """Translates the scenario schedules into the simulator's BoundaryConditions interface."""
-        # This will be implemented fully once history and event schedules are defined
-        # It relies on Engine/boundary_conditions.py factories
+        """
+        Translates the abstract dictionary schedules (pre_event, event, post_event)
+        into the concrete `BoundaryConditions` objects expected by the transient engine.
+        
+        Note: The actual heavy lifting of this translation is handled by the execution
+        logic in `runner.py` right before simulation launch.
+        """
+        # Placeholder for architectural reference.
         from engine.boundary_conditions import BoundaryConditions
-        # Placeholder implementation for now - runner.py will do the heavy lifting
         pass

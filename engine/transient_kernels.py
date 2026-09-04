@@ -1,3 +1,29 @@
+# ==============================================================================
+# HIGH-PERFORMANCE TRANSIENT SOLVER KERNELS (NUMBA JIT)
+# ------------------------------------------------------------------------------
+# This module contains the performance-critical computational kernels for the
+# transient pipeline simulation. To achieve real-time or faster-than-real-time
+# performance, these functions are compiled via Numba (`@njit`), which translates
+# Python bytecode to optimized machine code using LLVM.
+# 
+# Mathematical Formulation (1D Non-Isothermal Staggered Grid):
+#   - Mass Conservation: dP/dt = (ṁ_in - ṁ_out) / C
+#     Where C = V * (dρ/dP) is the fluid capacitance.
+#   - Momentum Conservation: dm/dt = (A/dx) * [ΔP - ΔP_fric - ΔP_grav]
+#     Where ΔP_fric is the frictional loss (Haaland/Colebrook) and ΔP_grav
+#     is the gravitational head (ρ * g * Δz).
+# 
+# Staggered Grid Topology:
+#   - Pressures (P) and Temperatures (T) are evaluated at N nodes.
+#   - Mass flows (m) are evaluated at N-1 segment centers.
+#   - This staggered approach prevents checkerboard pressure oscillations and
+#     naturally aligns with upwind flow directionality.
+# 
+# Adaptive Capacitance (k_c):
+#   - The engine supports a dynamic capacitance multiplier (k_c) calibrated via
+#     historical operational data to correct for unmodeled physical volumes 
+#     (e.g., station piping, scrubbers) or thermodynamic lag.
+# ==============================================================================
 from typing import Tuple, Callable, Dict, Any, List, Optional
 
 from engine.data_structures import *

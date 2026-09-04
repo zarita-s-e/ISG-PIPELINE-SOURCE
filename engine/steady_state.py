@@ -1,3 +1,30 @@
+"""
+===============================================================================
+      ____  _____  _____   _    ____  __   __     ____  _____  _  _____  ____ 
+     / ___||_   _|| ____| / \  |  _ \ \ \ / /    / ___||_   _|/ \|_   _|| ____|
+     \___ \  | |  |  _|  / _ \ | | | | \ V /     \___ \  | | / _ \ | |  |  _|  
+      ___) | | |  | |___/ ___ \| |_| |  | |       ___) | | |/ ___ \| |  | |___ 
+     |____/  |_|  |_____/_/   \_\____/   |_|      |____/  |_|/_/   \_\_|  |_____|
+                                                                             
+                  INITIAL CONDITIONS & STEADY STATE SOLVER           
+===============================================================================
+
+This module determines the equilibrium pressure profile and mass flow rate 
+prior to the start of a transient simulation (t = 0).
+
+Context:
+A transient ODE solver requires an initial state vector perfectly balanced 
+according to the governing physics. If the initial conditions violate momentum 
+conservation, the ODE solver will experience a violent, non-physical numerical 
+"shockwave" on the first time step. 
+
+We solve a Boundary Value Problem (BVP) where the inlet pressure and outlet 
+pressure are known, but the mass flow rate is unknown. We guess a mass flow, 
+integrate the pressure drop forward using the Method of Lines (marching), and 
+evaluate the residual at the outlet. We use robust bracketing and Brent's 
+method to drive this residual to zero.
+===============================================================================
+"""
 from numba import njit
 
 from typing import Tuple, Callable, Dict, Any, List, Optional
@@ -17,33 +44,53 @@ def compute_pressure_profile_marching(
     m_try: float,
     T_nodes_ss: np.ndarray,
     dz_array: np.ndarray,
-    rho_values: np.ndarray,  # Pre-computed for efficiency
-    f_values: np.ndarray,    # Pre-computed friction factors
+    rho_values: np.ndarray,
+    f_values: np.ndarray,
     A: float,
     D: float,
     dx: float,
     g: float = 9.80665
 ) -> np.ndarray:
     """
-    JIT-compiled pressure marching for steady-state solver.
+    JIT-compiled spatial marching algorithm to compute the steady-state pressure profile.
     
-    This is the computational kernel extracted from steady-state solver
-    for Numba acceleration.
+    This function acts as the computational kernel inside the root-finding loop. 
+    Because it is called repeatedly by `scipy.optimize.brentq`, it is compiled 
+    via Numba to execute at near-C speeds.
+
+    Context:
+    At steady state (∂/∂t = 0), the momentum equation simplifies to a spatial 
+    balance of pressure, friction, and gravity forces. We march node-by-node 
+    from the inlet to the outlet:
+        P_{i} = P_{i-1} - ΔP_friction - ΔP_gravity
     
-    Args:
-        p_in: Inlet pressure [Pa]
-        m_try: Trial mass flow rate [kg/s]
-        T_nodes_ss: Temperature at each node [K]
-        dz_array: Elevation change per segment [m]
-        rho_values: Pre-computed density at each segment [kg/m³]
-        f_values: Pre-computed friction factor at each segment [-]
-        A: Pipe cross-sectional area [m²]
-        D: Pipe diameter [m]
-        dx: Segment length [m]
-        g: Gravitational acceleration [m/s²]
-    
-    Returns:
-        p_profile: Pressure at each node [Pa]
+    Parameters
+    ----------
+    p_in : float
+        Boundary inlet pressure [Pa].
+    m_try : float
+        The trial mass flow rate [kg/s].
+    T_nodes_ss : np.ndarray
+        Temperature at each node [K].
+    dz_array : np.ndarray
+        Elevation change per segment [m].
+    rho_values : np.ndarray
+        Pre-computed density at each segment [kg/m³].
+    f_values : np.ndarray
+        Pre-computed friction factor at each segment [-].
+    A : float
+        Pipe cross-sectional area [m²].
+    D : float
+        Pipe internal diameter [m].
+    dx : float
+        Segment length [m].
+    g : float, optional
+        Gravitational acceleration constant (default 9.80665 m/s²).
+
+    Returns
+    -------
+    np.ndarray
+        The resulting pressure profile array of length N [Pa].
     """
     N = len(T_nodes_ss)
     p_profile = np.zeros(N)
@@ -54,13 +101,14 @@ def compute_pressure_profile_marching(
         f = f_values[i - 1]
         dz_i = dz_array[i - 1]
         
+        # Safeguard against unphysical densities causing mathematical domain errors
         if rho_avg <= 0 or not np.isfinite(rho_avg):
             p_profile[i] = np.nan
             continue
         
         v = m_try / (rho_avg * A) if rho_avg * A != 0 else 0.0
         
-        # Frictional and gravitational pressure drops
+        # Convective pressure losses (friction and gravity)
         dp_friction = -f / (2.0 * D) * rho_avg * v**2 * dx
         dp_gravity = -rho_avg * g * dz_i
         
@@ -78,50 +126,88 @@ def solve_steady_state(
     fixed_mass_flow: bool = False
 ) -> np.ndarray:
     """
-    Robust steady-state solver (improved bracketing + fallback optimizer).
-    Replaces earlier implementation to avoid brentq ValueError when residuals
-    at bracket endpoints have the same sign.
+    Robust non-linear root finder to solve the boundary value problem for 
+    steady-state initialization.
+    
+    Context:
+    We know P_inlet and P_outlet, but not the mass flow rate (ṁ) that connects 
+    them under the current friction and elevation profile. Since friction and 
+    density depend non-linearly on pressure, we cannot solve for ṁ analytically.
+    We define a residual function R(ṁ) = Computed_P_outlet(ṁ) - Target_P_outlet.
+    We seek the root where R(ṁ) = 0.
+    
+    Numerical Methodology:
+    1. A grid search establishes a rigorous bracket where the residual changes sign.
+    2. Brent's method (brentq) rapidly converges to the root within the bracket.
+    3. An inner fixed-point iteration updates density and friction locally 
+       during the pressure march to ensure tight coupling.
+    4. A fallback bounded minimizer handles pathological elevation profiles 
+       where standard sign-change bracketing fails.
+
+    Parameters
+    ----------
+    pipeline_config : PipelineConfig
+        Geometry of the pipeline.
+    fluid_config : FluidConfig
+        Thermodynamic fluid properties.
+    operating_cond : OperatingConditions
+        Target boundary conditions containing P_inlet, P_outlet, and initial ṁ guess.
+    rho_func : Callable
+        Function to compute density.
+    friction_func : Callable
+        Function to compute friction factor.
+    g : float, optional
+        Gravity.
+    fixed_mass_flow : bool, optional
+        If True, skip root finding, use the guessed mass flow, and accept 
+        whatever outlet pressure results (used for flow-controlled operations).
+
+    Returns
+    -------
+    np.ndarray
+        The fully resolved steady-state pressure profile [Pa].
+        
+    Raises
+    ------
+    RuntimeError
+        If the solver cannot find a mass flow rate that reaches the target 
+        outlet pressure (often implying an unphysical target or extreme terrain).
     """
 
-    from scipy.optimize import brentq, minimize_scalar  # local imports to avoid changing module top imports
+    from scipy.optimize import brentq, minimize_scalar
 
     N = pipeline_config.n_nodes
     A = pipeline_config.area
     dx = pipeline_config.dx
-    dz = pipeline_config.dz  # array (n_nodes-1) or scalar fallback
+    dz = pipeline_config.dz
     D = pipeline_config.diameter
     L = pipeline_config.length
 
-    # Get steady-state boundary conditions
     m_flow_guess = operating_cond.mass_flow
     p_in = operating_cond.p_inlet
     p_out_target = operating_cond.p_outlet
     T_in = operating_cond.T_inlet
     T_out = operating_cond.T_outlet
 
-    # Temperature profile at nodes (steady-state)
     x_nodes = np.linspace(0, L, N)
     T_nodes_ss = temperature_profile(x_nodes, 0, L, T_in, T_out)
 
-    # -------------------------------------------------------------------------
-    # INNER SOLVER: marching to compute pressure profile for a given mass flow
-    # -------------------------------------------------------------------------
     def pressure_profile_for_mass(m_try: float) -> np.ndarray:
-        # Enforce non-negative (mass flow magnitude)
+        """Inner spatial marching logic with localized fixed-point iteration."""
         if not np.isfinite(m_try) or m_try < 0:
             return np.full(N, np.nan)
 
         p_profile = np.zeros(N)
-        p_profile[0] = p_in  # inlet BC
+        p_profile[0] = p_in
 
         for i in range(1, N):
             p_prev = p_profile[i - 1]
             T_avg = 0.5 * (T_nodes_ss[i - 1] + T_nodes_ss[i])
 
-            # initial guess for average pressure on the segment
             p_avg_guess = p_prev
 
-            # small fixed-point iteration to get consistent rho/f
+            # Fixed-point iteration to resolve the tight coupling between 
+            # pressure, density, and friction over the spatial step.
             for _ in range(4):
                 try:
                     rho_avg = rho_func(p_avg_guess, T_avg)
@@ -137,26 +223,21 @@ def solve_steady_state(
                 f = friction_func(m_try, p_avg_guess, T_avg)
                 v = m_try / (rho_avg * A) if rho_avg * A != 0 else 0.0
 
-                # frictional and gravitational pressure drops (signed)
                 dp_friction = -f / (2.0 * D) * rho_avg * v**2 * dx_i
                 dp_gravity = -rho_avg * g * dz_i
 
                 p_current = p_prev + dp_friction + dp_gravity
 
-                # update average guess
                 p_avg_guess = 0.5 * (p_prev + p_current)
 
             p_profile[i] = p_current
 
         return p_profile
 
-    # -------------------------------------------------------------------------
-    # Residual: outlet pressure difference for a given mass flow
-    # -------------------------------------------------------------------------
     def downstream_pressure_residual(m_try: float) -> float:
+        """Evaluates how far the computed outlet pressure is from the target."""
         p_profile = pressure_profile_for_mass(m_try)
         if not np.all(np.isfinite(p_profile)):
-            # Return large signed residual so bracketing logic can act
             return 1e8 if m_try > 0 else -1e8
         return p_profile[-1] - p_out_target
 
@@ -169,16 +250,10 @@ def solve_steady_state(
         print(f"  ✓ Steady-state (fixed flow): ṁ = {float(m_solution):.2f} kg/s | P: {p_steady[0]/1e5:.1f}→{p_steady[-1]/1e5:.1f} bar")
         return p_steady
 
-
-    # -------------------------------------------------------------------------
-    # Robust bracketing strategy
-    # -------------------------------------------------------------------------
-    # sensible lower bound (avoid zero which can cause divisions)
     m_min_candidate = max(1e-6, 0.001 * max(1.0, abs(m_flow_guess)))
-    # expand upper bound relative to guess, but cap to a very large number to avoid runaway
     m_max_candidate = max(1e3, max(10.0, abs(m_flow_guess) * 100.0))
 
-    # sample a grid to search for sign changes
+    # Grid search for robust bracketing
     m_grid = np.linspace(m_min_candidate, m_max_candidate, 300)
     resid_grid = []
     for mm in m_grid:
@@ -187,7 +262,6 @@ def solve_steady_state(
         except Exception:
             resid_grid.append(np.nan)
 
-    # search for an interval where residual changes sign
     bracket_found = False
     for i in range(len(m_grid) - 1):
         r1 = resid_grid[i]
@@ -204,23 +278,18 @@ def solve_steady_state(
             bracket_found = True
             break
 
-    # If bracket found, use brentq on that bracket
     if bracket_found:
         try:
             m_solution = brentq(downstream_pressure_residual, m_low, m_high, xtol=1e-6, maxiter=200)
-        except ValueError as e:
-            # rare: brentq still failed despite sign change; fall back to minimizer
+        except ValueError:
             bracket_found = False
 
-    # If no bracket or brentq failed, fall back to minimize absolute residual
     if not bracket_found:
-        # find the candidate with smallest absolute residual and try local bracketing around it
+        # Fallback to bounded scalar minimization if bracketing fails
         abs_res = np.array([np.abs(rr) if np.isfinite(rr) else np.inf for rr in resid_grid])
         idx_min = int(np.nanargmin(abs_res))
         m_best_guess = float(m_grid[idx_min])
-        r_best = float(resid_grid[idx_min]) if np.isfinite(resid_grid[idx_min]) else np.inf
-
-        # Try a bounded scalar minimization to get the best mass_flow
+        
         try:
             res = minimize_scalar(
                 lambda mm: abs(downstream_pressure_residual(mm)),
@@ -230,30 +299,22 @@ def solve_steady_state(
             )
             m_solution = float(res.x)
             r_at_solution = downstream_pressure_residual(m_solution)
-            # tolerance for outlet residual (Pa). Accept if residual small enough.
-            tol_pa = max(1e2, 1e-4 * abs(p_out_target))  # e.g., at least 100 Pa or 0.01% of p_out
+            
+            # Tolerance mapping: require < 100 Pa error for convergence
+            tol_pa = max(1e2, 1e-4 * abs(p_out_target))
             if abs(r_at_solution) > tol_pa:
-                # If minimizer couldn't reach acceptable residual, raise informative error
-                min_res_val = float(res.fun)
                 raise RuntimeError(
                     "Steady-state root not found by bracketing. "
-                    f"Minimum achievable outlet residual = {min_res_val:.2e} Pa (at m={m_solution:.6g} kg/s). "
+                    f"Minimum achievable outlet residual = {float(res.fun):.2e} Pa (at m={m_solution:.6g} kg/s). "
                     "Please check elevation profile, boundary pressures, or initial mass_flow guess."
                 )
         except Exception as e:
-            # Give a helpful diagnostic if everything fails
-            # compute endpoints residuals for user diagnostics
-            r_low = downstream_pressure_residual(m_min_candidate)
-            r_high = downstream_pressure_residual(m_max_candidate)
             raise RuntimeError(
                 "Steady-state solver failed to find a root. "
-                f"Scanned m in [{m_min_candidate:.6g}, {m_max_candidate:.6g}]. "
-                f"Residuals: r({m_min_candidate:.6g})={r_low:.2e}, r({m_max_candidate:.6g})={r_high:.2e}. "
                 "This usually means the outlet pressure cannot be reached with any reasonable flow given the elevation or BCs. "
                 "Check elevation data and pressure boundary conditions."
             ) from e
 
-    # Final pressure profile at solution mass flow
     p_steady = pressure_profile_for_mass(m_solution)
     if not np.all(np.isfinite(p_steady)):
         raise RuntimeError("Steady-state solver returned non-finite pressures at the computed mass flow.")

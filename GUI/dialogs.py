@@ -1,21 +1,39 @@
+# ==============================================================================
+# INTERACTIVE DIALOG WINDOWS
+# ------------------------------------------------------------------------------
+# This module defines modal dialog windows that interrupt the main application 
+# flow to gather specific, structured input from the user. 
+# 
+# Currently implements `CompositionDialog`, which strictly manages the input of 
+# complex natural gas molar fractions, ensuring mathematical validity (sum <= 1.0) 
+# before passing the data to the CoolProp thermodynamic backend.
+# ==============================================================================
+
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QGroupBox, QLabel, 
     QDoubleSpinBox, QPushButton, QScrollArea, QWidget, QMessageBox
 )
 
 class CompositionDialog(QDialog):
-    """Dialog for inputting gas composition mole fractions."""
+    """
+    Modal Dialog for inputting and validating gas composition mole fractions.
+    
+    Context:
+    The thermodynamic engine (CoolProp) requires precise molar fractions of 
+    gas constituents (Methane, Ethane, etc.) to calculate the Equation of State (EOS).
+    This dialog enforces that user inputs are physically valid and correctly formatted.
+    """
     
     def __init__(self, parent=None, initial_composition=None):
         super().__init__(parent)
         self.setWindowTitle("Define Gas Composition")
         self.setGeometry(200, 200, 800, 650)
-        self.setModal(True)
+        self.setModal(True) # Block interaction with main window until closed
         
         # Apply dark theme matching main GUI
         self.apply_dark_theme()
         
-        # Available components (CoolProp names) - FIXED LIST
+        # Available components supported by the CoolProp HEOS backend
         self.components = [
             "Methane", "Ethane", "Propane", "n-Butane", "IsoButane",
             "n-Pentane", "Isopentane", "Neopentane", "n-Hexane", "n-Heptane", 
@@ -24,7 +42,7 @@ class CompositionDialog(QDialog):
             "Water", "Helium", "Argon", "Oxygen"
         ]
         
-        # Default composition (natural gas example)
+        # Default composition representing a typical pipeline-quality natural gas
         default_composition = {
             "Nitrogen": 0.021844,
             "CarbonDioxide": 0.000156,
@@ -49,7 +67,7 @@ class CompositionDialog(QDialog):
         self.init_ui()
     
     def apply_dark_theme(self):
-        """Apply dark theme matching main GUI - solid, no transparency."""
+        """Apply strict CSS styling to ensure a consistent dark mode aesthetic."""
         self.setStyleSheet("""
             QDialog {
                 background-color: #1e1e1e;
@@ -154,7 +172,7 @@ class CompositionDialog(QDialog):
         """)
     
     def init_ui(self):
-        """Initialize the dialog UI."""
+        """Construct and layout the dialog's widgets."""
         layout = QVBoxLayout(self)
         layout.setContentsMargins(15, 15, 15, 15)
         layout.setSpacing(10)
@@ -176,7 +194,7 @@ class CompositionDialog(QDialog):
         comp_layout.setSpacing(10)
         comp_layout.setContentsMargins(15, 15, 15, 15)
         
-        # Scroll area for components
+        # Scroll area for components (accommodates 21 components without breaking layout)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll_widget = QWidget()
@@ -184,7 +202,7 @@ class CompositionDialog(QDialog):
         scroll_layout.setSpacing(8)
         scroll_layout.setContentsMargins(5, 5, 5, 5)
         
-        # Create spinbox for each component
+        # Create input spinner for each CoolProp component
         for component in self.components:
             row_layout = QHBoxLayout()
             
@@ -193,16 +211,13 @@ class CompositionDialog(QDialog):
             label.setStyleSheet("color: #dcdcdc; font-size: 10pt;")
             row_layout.addWidget(label)
             
-            # Use QDoubleSpinBox instead of QLineEdit
+            # Using QDoubleSpinBox enforces strict numeric input, preventing string parsing errors downstream
             spinbox = QDoubleSpinBox()
             spinbox.setMinimum(0.0)
             spinbox.setMaximum(1.0)
-            spinbox.setDecimals(8)  # High precision
+            spinbox.setDecimals(8)  # Require high precision for trace elements
             spinbox.setSingleStep(0.001)
             spinbox.setFixedWidth(150)
-            
-            # Disable scientific notation - use fixed decimal notation
-            spinbox.setDecimals(8)
             
             # Set initial value if available
             if component in self.composition:
@@ -210,7 +225,7 @@ class CompositionDialog(QDialog):
             else:
                 spinbox.setValue(0.0)
             
-            # Connect to sum update
+            # Dynamically recalculate the total sum whenever any value is altered
             spinbox.valueChanged.connect(self.update_sum)
             
             row_layout.addWidget(spinbox)
@@ -265,14 +280,17 @@ class CompositionDialog(QDialog):
         self.update_sum()
     
     def update_sum(self):
-        """Update the sum of all mole fractions."""
+        """
+        Dynamically calculate and color-code the sum of all mole fractions to give 
+        the user instant visual feedback on physical validity.
+        """
         total = 0.0
         for spinbox in self.input_fields.values():
             total += spinbox.value()
         
         self.sum_label.setText(f"Sum: {total:.8f}")
         
-        # Color code the sum
+        # Color code the sum indicator
         if 0.0 < total <= 1.0:
             # Valid range - green
             self.sum_label.setStyleSheet("font-size: 12pt; font-weight: bold; color: #00ff00;")
@@ -280,11 +298,15 @@ class CompositionDialog(QDialog):
             # Empty - orange
             self.sum_label.setStyleSheet("font-size: 12pt; font-weight: bold; color: #ffaa00;")
         else:
-            # Invalid (> 1.0) - red
+            # Invalid (> 1.0) - red (unphysical mass fraction)
             self.sum_label.setStyleSheet("font-size: 12pt; font-weight: bold; color: #ff0000;")
     
     def validate_and_save(self):
-        """Validate composition and save (will be normalized later)."""
+        """
+        Ensure composition is physically possible before closing the dialog.
+        Note: The actual normalization (forcing sum strictly == 1.0) is handled 
+        by the fluid manager backend, as long as this sum is <= 1.0.
+        """
         composition = {}
         total = 0.0
         
@@ -304,11 +326,10 @@ class CompositionDialog(QDialog):
                               "Please enter at least one component with a non-zero value")
             return
         
-        # Store composition (will be normalized before use)
+        # Store composition (will be normalized by FluidManager later)
         self.composition = composition
-        self.accept()  # Use accept() instead of close() for QDialog
+        self.accept()
     
     def get_composition(self):
-        """Return the validated composition."""
+        """Return the validated composition dictionary to the caller."""
         return self.composition
-

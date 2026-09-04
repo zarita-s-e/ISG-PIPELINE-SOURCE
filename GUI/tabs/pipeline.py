@@ -1,3 +1,11 @@
+# ==============================================================================
+# PIPELINE TAB MIXIN
+# ------------------------------------------------------------------------------
+# Defines the geometric and mechanical parameters of the transmission pipeline. 
+# Loads complex 3D elevation maps from CSV files to correctly compute hydrostatic 
+# head effects during the numerical PDE integration.
+# ==============================================================================
+
 import sys
 import numpy as np
 from PyQt6.QtWidgets import *
@@ -20,6 +28,11 @@ import engine as ISG
 from engine.utils import normalize_composition, NumpyEncoder
 
 class PipelineTabMixin:
+    """
+    A GUI mixin class for pipeline physical parameters (Diameter, Roughness, Nodes)
+    and arbitrary spatial elevation profiles.
+    """
+    
     def create_pipeline_tab(self):
         """Create pipeline configuration tab with elevation file upload."""
         widget = QWidget()
@@ -126,7 +139,7 @@ class PipelineTabMixin:
         return widget
 
     def load_elevation_file(self):
-        """Load elevation profile from CSV file."""
+        """Load and validate a CSV containing (x, z) coordinates for hydrostatic terms."""
         file_path, _ = QFileDialog.getOpenFileName(
             self,
             "Select Elevation Profile CSV",
@@ -187,7 +200,7 @@ class PipelineTabMixin:
                 self.elevation_file_label.setStyleSheet("color: #ff5555;")
 
     def add_elevation_row(self):
-        """Add a new row to elevation table."""
+        """Helper to append a manual elevation coordinate pair."""
         row_count = self.elevation_table.rowCount()
         self.elevation_table.insertRow(row_count)
         
@@ -207,7 +220,7 @@ class PipelineTabMixin:
         self.elevation_table.selectRow(row_count)
 
     def clear_elevation_table(self):
-        """Clear elevation table with confirmation."""
+        """Purge the elevation matrix from the GUI state."""
         if self.elevation_table.rowCount() > 0:
             reply = QMessageBox.question(
                 self, 'Clear Confirmation',
@@ -220,4 +233,3 @@ class PipelineTabMixin:
                 self.elevation_file_path = None
                 self.elevation_file_label.setText("No file loaded")
                 self.elevation_file_label.setStyleSheet("color: #aaa; font-style: italic;")
-

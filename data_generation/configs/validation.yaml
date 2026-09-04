@@ -1,56 +1,85 @@
-# Validation configuration for scenario acceptance/rejection
+# ==============================================================================
+#      _   _    _    _     ___ ____    _  _____ ___ ___  _   _ 
+#     | | | |  / \  | |   |_ _|  _ \  / \|_   _|_ _/ _ \| \ | |
+#     | | | | / _ \ | |    | || | | |/ _ \ | |  | | | | |  \| |
+#     | |_| |/ ___ \| |___ | || |_| / ___ \| |  | | |_| | |\  |
+#      \___//_/   \_\_____|___|____/_/   \_\_| |___\___/|_| \_|
+#                                                              
+# ==============================================================================
+# DATASET VALIDATION CONFIGURATION
+# ------------------------------------------------------------------------------
+# This file defines the strict acceptance criteria for generated scenarios.
+# Pipeline fluid dynamics simulations can occasionally become numerically unstable 
+# or reach unphysical states due to extreme boundary conditions. 
+# Any generated scenario that violates these bounds is rejected and re-simulated.
+# This ensures high data quality for downstream Machine Learning models.
+# ==============================================================================
 
+# Reject scenario if it contains NaNs or infinite values.
 finite_values:
   enabled: true
 
+# Physical absolute bounds for pressure across the entire pipeline.
 pressure_bounds:
-  min_Pa: 1000000.0  # 10 bar
-  max_Pa: 10000000.0 # 100 bar
+  min_Pa: 1000000.0  # 10 bar (Absolute minimum acceptable pressure)
+  max_Pa: 10000000.0 # 100 bar (Absolute maximum acceptable pressure)
 
+# Absolute bound for mass flow to prevent physically impossible velocities.
 flow_bounds:
   max_absolute_kg_s: 500.0
 
+# Physical absolute bounds for gas temperature across the pipeline.
 temperature_bounds:
   min_K: 200.0
   max_K: 400.0
 
+# Maximum allowable error in the mass balance equation (Line Pack derivative vs. Net Boundary Flow).
 mass_conservation:
   max_error_percent: 5.0
 
+# Ensures the interior solver boundaries match the prescribed boundary conditions.
 boundary_consistency:
-  # Tolerance is max(min_tolerance_kg_s, percent_tolerance * expected_flow)
+  # Tolerance is calculated as max(min_tolerance_kg_s, percent_tolerance * expected_flow)
   min_tolerance_kg_s: 1.0
   percent_tolerance: 0.05
 
+# Maximum allowable rate of change of pressure to filter out numerical shockwaves.
 state_continuity_pressure:
-  max_dP_dt_Pa_s: 1000000.0 # 10 bar/s
+  max_dP_dt_Pa_s: 1000000.0 # 10 bar/s maximum instantaneous change
 
 # --- New Criteria ---
 
+# Physical bounds for total pipeline gas inventory (Line Pack).
 linepack_bounds:
   enabled: true
   min_tonnes: 5000.0
   max_tonnes: 50000.0
 
+# Maximum allowable acceleration of flow (filtering numerical spikes).
 flow_continuity:
   enabled: true
   max_dq_dt_kg_s2: 50.0
 
+# Maximum allowable rate of change for temperature.
 temperature_continuity:
   enabled: true
   max_dT_dt_K_s: 1.0
 
+# Reverse flow criteria (allowing gas to flow backwards if dynamics demand it).
 flow_reversal:
   allow_reversal: true
   max_reverse_flow_kg_s: -100.0
 
+# Maximum allowable spatial pressure drop between inlet and outlet.
 max_pressure_drop:
   enabled: true
-  max_drop_Pa: 4000000.0 # 40 bar
+  max_drop_Pa: 4000000.0 # 40 bar max differential
 
+# Minimum allowable pressure at the delivery point (HRM).
 min_delivery_pressure:
   enabled: true
   min_Pa: 3000000.0 # 30 bar
 
+# Ensures the simulation successfully reached the target end time.
 full_duration:
   require_full_duration: true

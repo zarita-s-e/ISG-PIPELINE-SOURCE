@@ -1,3 +1,13 @@
+# ==============================================================================
+# COMMAND LINE INTERFACE (CLI)
+# ------------------------------------------------------------------------------
+# This module acts as the user-facing entry point for the synthetic data 
+# generation pipeline. It parses terminal arguments, constructs the root 
+# configuration, coordinates the randomized sampling of physical scenarios, 
+# manages directory structures, and orchestrates the massive parallel 
+# simulation processes via the multiprocessing pool.
+# ==============================================================================
+
 import argparse
 import sys
 from pathlib import Path
@@ -15,14 +25,26 @@ from .coverage import compute_coverage_report, save_coverage_report
 from .windows import generate_windows, save_windows
 
 def _sample_scenarios(config, n_scenarios, seed, args=None):
-    """Internal helper to sample scenarios based on config."""
+    """
+    Procedurally generate the definitions for N distinct pipeline scenarios.
+    
+    Context:
+    Before any heavy simulations are run, we first pre-generate all the lightweight
+    `Scenario` dataclasses. This involves sampling initial conditions from the physical 
+    envelope, selecting an event family, and synthesizing the dynamic historical boundary 
+    schedules. The master seed ensures this entire dataset definition is 100% deterministic.
+    """
     rng = np.random.default_rng(seed)
     scenarios = []
     
+    # ---------------------------------------------------------
+    # 1. Dataset Splitting Assignment
+    # ---------------------------------------------------------
     if args.split:
+        # Force all generated scenarios into a single split (useful for isolated generation)
         splits = [args.split] * n_scenarios
     else:
-        # Pre-calculate splits
+        # Pre-calculate proportionate splits based on config ratios
         splits = []
         n_train = int(n_scenarios * config.splitting.train)
         n_val = int(n_scenarios * config.splitting.validation)
@@ -30,8 +52,13 @@ def _sample_scenarios(config, n_scenarios, seed, args=None):
         splits.extend(["train"] * n_train)
         splits.extend(["validation"] * n_val)
         splits.extend(["test"] * n_test)
+        
+        # Shuffle the splits so that sequential simulation isn't biased towards Train
         rng.shuffle(splits)
         
+    # ---------------------------------------------------------
+    # 2. Probability Distribution Setup
+    # ---------------------------------------------------------
     if args.scenario_family:
         families = [args.scenario_family]
         family_weights = [1.0]
@@ -42,33 +69,43 @@ def _sample_scenarios(config, n_scenarios, seed, args=None):
     patterns = list(config.history.patterns.keys())
     pattern_weights = list(config.history.patterns.values())
     
+    # ---------------------------------------------------------
+    # 3. Procedural Generation Loop
+    # ---------------------------------------------------------
     for i in range(n_scenarios):
         scenario_id = f"S{i:06d}"
+        
+        # Give each scenario its own deterministic seed isolated from the master RNG
         s_seed = int(rng.integers(0, 2**32 - 1))
         s_rng = np.random.default_rng(s_seed)
         
+        # Determine dataset class (A: Clean baseline, B: Complex dynamic history)
         scenario_class = "A" if s_rng.random() < config.class_a_ratio else "B"
         family = s_rng.choice(families, p=family_weights)
         pattern = s_rng.choice(patterns, p=pattern_weights)
         
+        # Convert user-configured minutes into solver-required hours
         steady_hold_dur_hr = config.steady_hold.duration_minutes / 60.0
         
         if scenario_class == "A":
             dyn_hist_dur_hr = 0.0
-            pattern = "stable"  # No dynamic history
+            pattern = "stable"  # Override to prevent dynamic drift
         else:
             dyn_hist_dur_hr = s_rng.choice(config.history.duration_minutes) / 60.0
             
         total_pre_incident_hr = steady_hold_dur_hr + dyn_hist_dur_hr
         
-        sim_end = total_pre_incident_hr * 3600 + 12 * 3600 # 12 hours post-event
+        # Hardcoded to 12 hours of simulation *after* the event begins to observe the full transient
+        sim_end = total_pre_incident_hr * 3600 + 12 * 3600 
         
+        # Sample physical thermodynamics (P, T, Mass Flow)
         ic = sample_operating_point(s_rng, config.envelope)
         
         # For history generation, we use the intersection of KBA and HRM bounds 
         # so that neither envelope is violated during pre-event dynamic periods.
         steady_state_bounds = _get_steady_state_flow_bounds(config.envelope)
         
+        # Build the pre-event historical drift/noise schedule
         pre_times, pre_vals, pre_trans = generate_history(
             s_rng, pattern, dyn_hist_dur_hr, steady_hold_dur_hr,
             ic['mass_flow'], steady_state_bounds
@@ -79,6 +116,7 @@ def _sample_scenarios(config, n_scenarios, seed, args=None):
             'transition_time': pre_trans
         }
         
+        # Build the main transient anomaly event schedule
         event = generate_event(
             s_rng, family, ic['mass_flow'], config.envelope,
             total_pre_incident_hr, sim_end / 3600.0,
@@ -87,6 +125,7 @@ def _sample_scenarios(config, n_scenarios, seed, args=None):
         
         event_sched = event_to_schedule(event, sim_end / 3600.0)
         
+        # Compile all generated logic into the final structural dataclass
         s = Scenario(
             scenario_id=scenario_id,
             seed=s_seed,
@@ -95,7 +134,7 @@ def _sample_scenarios(config, n_scenarios, seed, args=None):
             initial_conditions=ic,
             pre_event_schedule=pre_sched,
             event_schedule=event_sched,
-            post_event_schedule=event_sched, # Handled by event_to_schedule
+            post_event_schedule=event_sched, # Future placeholder mapping
             simulation_start=0.0,
             event_time=total_pre_incident_hr * 3600.0,
             simulation_end=sim_end,
@@ -111,6 +150,12 @@ def _sample_scenarios(config, n_scenarios, seed, args=None):
     return scenarios
 
 def cmd_generate(args):
+    """
+    Main handler for the 'generate' CLI command.
+    Orchestrates the entire end-to-end dataset creation process.
+    """
+    
+    # 1. Bootstrapping and Config Validation
     config = load_generation_config(args.config)
     config.save_full_state = args.save_full_state
     validate_config(config)
@@ -122,7 +167,7 @@ def cmd_generate(args):
         
     output_dir.mkdir(parents=True, exist_ok=True)
     
-    # Save yaml dict
+    # 2. Metadata Archiving for Reproducibility
     import yaml
     with open(args.config, 'r') as f:
         raw_config_dict = yaml.safe_load(f)
@@ -130,6 +175,7 @@ def cmd_generate(args):
     save_metadata(raw_config_dict, output_dir)
     config_hash = compute_config_hash(raw_config_dict)
     
+    # Initialize the ledger tracking simulation successes/failures
     manifest = ManifestManager(
         output_dir, 
         generator_version="1.0.0", 
@@ -137,7 +183,7 @@ def cmd_generate(args):
         config_hash=config_hash
     )
     
-    # If args.scenario_file is provided, we would load scenarios from it here
+    # 3. Procedural Scenario Sampling
     scenarios = _sample_scenarios(config, args.n_scenarios, args.seed, args)
     
     if args.dry_run:
@@ -147,11 +193,16 @@ def cmd_generate(args):
             print(f"  {s.scenario_id}: {s.scenario_family} | {s.history_pattern} | {s.split}")
         return
         
+    # 4. Multi-Processing Simulation Execution
     # Resume is natively handled inside run_parallel via manifest.is_completed
     run_parallel(scenarios, config, manifest, output_dir, args.workers)
     
-    # Post-generation steps
+    # -------------------------------------------------------------
+    # 5. POST-PROCESSING (ML Prep)
+    # -------------------------------------------------------------
+    
     print("Computing normalization statistics for train split...")
+    # Computes global mean/std over the training set to prevent data leakage from val/test
     compute_and_save_normalization(output_dir)
     
     print("Generating ML sliding windows...")
@@ -159,6 +210,7 @@ def cmd_generate(args):
     accepted_cases = manifest_df[manifest_df['status'] == 'ACCEPTED']
     
     windows_created = 0
+    # Flatten continuous trajectories into supervised ML sliding windows
     for _, row in accepted_cases.iterrows():
         sid = row['scenario_id']
         split = row['split']
@@ -181,6 +233,7 @@ def cmd_generate(args):
     print(f"Successfully generated {windows_created} ML sliding windows.")
 
 def cmd_coverage(args):
+    """Handler for 'coverage' command: Outputs statistical distribution of dataset."""
     output_dir = Path(args.dataset)
     manifest = ManifestManager(output_dir)
     report = compute_coverage_report(manifest)
@@ -191,6 +244,7 @@ def cmd_coverage(args):
     pprint.pprint(report)
 
 def cmd_validate(args):
+    """Handler for 'validate' command: Checks dataset physical integrity."""
     output_dir = Path(args.dataset)
     manifest = ManifestManager(output_dir)
     df = manifest._load()
@@ -199,7 +253,7 @@ def cmd_validate(args):
     print(f"Accepted: {len(df[df['status'] == 'ACCEPTED'])}")
     print(f"Rejected: {len(df[df['status'] == 'REJECTED'])}")
     
-    # Check if files exist
+    # Check if files exist to catch data corruption or accidental deletions
     missing_files = 0
     for p in df['output_path']:
         path = Path(p)
@@ -213,10 +267,11 @@ def cmd_validate(args):
         print("Dataset validation passed!")
 
 def main():
+    """Main CLI router mapping terminal arguments to internal functions."""
     parser = argparse.ArgumentParser(description="KBA-HRM Synthetic Training Data Generator")
     subparsers = parser.add_subparsers(dest="command", help="Command to run")
     
-    # Generate command
+    # Generate command config
     parser_gen = subparsers.add_parser("generate", help="Generate synthetic dataset")
     parser_gen.add_argument("--config", type=str, required=True, help="Path to config YAML")
     parser_gen.add_argument("--output", type=str, required=True, help="Output directory")
@@ -232,11 +287,11 @@ def main():
     parser_gen.add_argument("--scenario-file", type=str, help="Load scenarios from YAML")
     parser_gen.add_argument("--save-full-state", action="store_true", help="Save full simulator state")
     
-    # Coverage command
+    # Coverage command config
     parser_cov = subparsers.add_parser("coverage", help="Generate coverage report")
     parser_cov.add_argument("--dataset", type=str, required=True, help="Dataset directory")
     
-    # Validate command
+    # Validate command config
     parser_val = subparsers.add_parser("validate", help="Validate dataset integrity")
     parser_val.add_argument("--dataset", type=str, required=True, help="Dataset directory")
     

@@ -1,3 +1,24 @@
+# ==============================================================================
+# PIPELINE SIMULATION VISUALIZATION ENGINE
+# ------------------------------------------------------------------------------
+# This module is responsible for the graphical representation of the simulation
+# results. It translates the raw numerical arrays (pressures, mass flows, 
+# line pack, temperatures) into interactive and static matplotlib visualizations.
+# 
+# Data Visualization Techniques:
+#   - Spatial Profiles: Snapshots of P(x), m(x), T(x), ρ(x) along the pipeline
+#     at specific time intervals, illustrating the propagation of pressure waves.
+#   - Time-Series Analytics: Trendlines of inlet, midpoint, and outlet parameters
+#     over the simulation horizon, critical for operational monitoring.
+#   - Heatmaps (Hovmöller Diagrams): 2D spatiotemporal contours (Time vs. Space)
+#     providing a macro-view of pipeline transients and wave attenuation.
+#   - Conservation Diagnostics: Visual validation of the mass balance (Line Pack
+#     derivatives vs. Net Boundary Flow), essential for numerical stability checks.
+# 
+# The aesthetics are styled with Seaborn (dark theme) for professional reporting.
+# Interactive widgets allow the user to select specific points in time to interrogate
+# the system state accurately.
+# ==============================================================================
 from typing import Tuple, Callable, Dict, Any, List, Optional
 
 from engine.data_structures import *

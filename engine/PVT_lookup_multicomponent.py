@@ -1,13 +1,28 @@
 """
 ==================================================================================
-MULTI-COMPONENT GAS PROPERTY LOOKUP TABLE GENERATOR
+      __  __  _   _  _  _____  ___         ____ __     __ _____ 
+     |  \/  || | | || ||_   _||_ _|       |  _ \\ \   / /|_   _|
+     | |\/| || | | || |  | |   | |  ____  | |_) |\ \ / /   | |  
+     | |  | || |_| || |__| |   | | |____| |  __/  \ V /    | |  
+     |_|  |_| \___/ |_____|   |___|       |_|      \_/     |_|  
+                                                                
+        MULTI-COMPONENT GAS PROPERTY LOOKUP TABLE GENERATOR
 ==================================================================================
 
-Standalone script to pre-compute gas properties (density, viscosity) over
-operational pressure and temperature ranges for multi-component gas mixtures.
-Generates NPZ files that can be loaded by the main pipeline simulation.
+Standalone script to pre-compute thermophysical property grids (density, viscosity, 
+Z-factor) for complex natural gas mixtures using multi-processing.
 
-Uses CoolProp HEOS backend for accurate mixture property calculations.
+Context:
+Real natural gas is not pure methane. It contains heavier hydrocarbons (ethane, 
+propane, butanes), inerts (nitrogen, CO2), and trace elements. The thermodynamic 
+behavior of these mixtures diverges significantly from pure methane, especially 
+near the phase envelope (dew point).
+
+This module utilizes the rigorous CoolProp HEOS (Helmholtz Energy Equation of 
+State) abstract state backend. Because evaluating the HEOS for a 10-component 
+mixture requires complex iterative mixing rules, it is orders of magnitude slower 
+than pure fluids. To make transient simulations viable, we distribute the 
+calculations across multiple CPU cores to generate the offline grid.
 
 AUTHOR: ISG HRM TECH-PUITS ZARITA Salah Eddine
 DATE: November 2025
@@ -30,8 +45,12 @@ from functools import partial
 
 def build_heos_mix_string(comp_dict):
     """
-    Build a valid HEOS mixture string directly from canonical CoolProp component names.
-    Returns: (mix_string, mole_fraction_list)
+    Builds the HEOS mixture identifier string required by CoolProp.
+
+    Mathematical Context:
+    The user-provided mole fractions might not sum exactly to 1.0 due to 
+    truncation or lab chromatography reporting conventions. We must strictly 
+    normalize them before passing them to the Helmholtz mixing rules.
     """
     if not comp_dict:
         raise ValueError("Empty composition dictionary supplied.")
@@ -45,9 +64,13 @@ def build_heos_mix_string(comp_dict):
 
 def compute_props_heos(comp_dict, T, P):
     """
-    Compute density, (∂ρ/∂P)|T, and viscosity using HEOS backend only (no finite diff).
-    - comp_dict: {canonical_name: mole_fraction}
-    - T [K], P [Pa]
+    Extracts thermophysical properties for a mixture state.
+
+    Context:
+    Instead of approximating derivatives using finite differences 
+    (e.g., [ρ(P+ΔP) - ρ(P)] / ΔP), we utilize the exact analytical derivatives 
+    provided by the Helmholtz Energy topology via `first_partial_deriv`. This 
+    guarantees mathematical consistency for the ODE solver's Jacobian.
     """
     mix_string, mole_fracs = build_heos_mix_string(comp_dict)
 
@@ -63,8 +86,9 @@ def compute_props_heos(comp_dict, T, P):
     drhodP = state.first_partial_deriv(CP.iDmass, CP.iP, CP.iT)  # (∂ρ/∂P)|T [kg/m³/Pa]
     mu = state.viscosity()  # [Pa·s]
 
-    # Compressibility factor
-    R = CP.PropsSI('GAS_CONSTANT', 'Methane')  # Universal constant
+    # Compressibility factor (Z = P / (ρ R_spec T))
+    # We use Methane's universal gas constant access method as a proxy for R_u
+    R = CP.PropsSI('GAS_CONSTANT', 'Methane')  
     M = state.molar_mass()  # [kg/mol]
     R_specific = R / M
     z_factor = P / (rho * R_specific * T)
@@ -83,10 +107,11 @@ def compute_props_heos(comp_dict, T, P):
 
 def _compute_pressure_slice(args):
     """
-    Worker function to compute all properties for a single pressure across all temperatures.
-    This is designed to be called in parallel processes.
-    
-    Returns: (i, rho_row, visc_row, drhodp_row, z_row, failed_count)
+    Multiprocessing worker payload computing a single isobaric sweep (constant P).
+
+    By fixing Pressure and sweeping Temperature, we can reuse the identical 
+    `AbstractState` object in memory, avoiding the massive overhead of re-parsing 
+    the mixture string and instantiating mixing rules for every single point.
     """
     i, P, T_grid, comp_dict = args
     
@@ -98,23 +123,20 @@ def _compute_pressure_slice(args):
     failed = 0
     
     try:
-        # Create state ONCE for this pressure
+        # Create state ONCE for this pressure slice
         mix_string, mole_fracs = build_heos_mix_string(comp_dict)
         state = AbstractState("HEOS", mix_string)
         state.set_mole_fractions(mole_fracs)
         
-        # Get universal gas constant and molar mass (constant for mixture)
         R = CP.PropsSI('GAS_CONSTANT', 'Methane')
         M = state.molar_mass()
         R_specific = R / M
         
-        # Loop over all temperatures, reusing the same state object
+        # Sweep all temperatures
         for j, T in enumerate(T_grid):
             try:
-                # Update state to new (P, T)
                 state.update(CP.PT_INPUTS, P, T)
                 
-                # Get properties
                 rho_row[j] = state.rhomass()
                 visc_row[j] = state.viscosity()
                 drhodp_row[j] = state.first_partial_deriv(CP.iDmass, CP.iP, CP.iT)
@@ -122,10 +144,10 @@ def _compute_pressure_slice(args):
                 
             except Exception:
                 failed += 1
-                # Keep as NaN
+                # Point remains NaN, handled later by imputation
                 
     except Exception as e:
-        # If we can't even create the state, all points fail
+        # State creation failed entirely
         failed = nT
     
     return (i, rho_row, visc_row, drhodp_row, z_row, failed)
@@ -133,61 +155,54 @@ def _compute_pressure_slice(args):
 
 @dataclass
 class LookupTableConfig:
-    """Configuration for lookup table generation"""
-    composition: Dict[str, float]  # Component: mole fraction
-    p_min: float          # Minimum pressure [Pa]
-    p_max: float          # Maximum pressure [Pa]  
-    T_min: float          # Minimum temperature [K]
-    T_max: float          # Maximum temperature [K]
-    nP: int               # Number of pressure points
-    nT: int               # Number of temperature points
-    output_dir: str       # Output directory for files
+    """
+    Configuration parameters for mixture lookup table generation.
+    """
+    composition: Dict[str, float]  # CoolProp name : mole fraction
+    p_min: float          
+    p_max: float          
+    T_min: float          
+    T_max: float          
+    nP: int               
+    nT: int               
+    output_dir: str       
 
 
 class MultiComponentGasPropertyTableGenerator:
     """
-    Generates lookup tables for multi-component gas mixture properties using CoolProp HEOS.
+    Orchestrates the parallel evaluation of a multi-component fluid mesh.
     """
     
     def __init__(self, config: LookupTableConfig):
         self.config = config
         self.composition = config.composition
         
-        # Create mixture name for identification
         self.mixture_name = self._create_mixture_name()
-        
-        # Create output directory if it doesn't exist
         os.makedirs(config.output_dir, exist_ok=True)
         
-        # Initialize grids
         self.P_grid = np.linspace(config.p_min, config.p_max, config.nP)
         self.T_grid = np.linspace(config.T_min, config.T_max, config.nT)
         
-        # Initialize property arrays
         self.rho_grid = np.full((config.nP, config.nT), np.nan, dtype=float)
         self.viscosity_grid = np.full((config.nP, config.nT), np.nan, dtype=float)
         self.drho_dp_grid = np.full((config.nP, config.nT), np.nan, dtype=float)
         self.z_factor_grid = np.full((config.nP, config.nT), np.nan, dtype=float)
         
-        # Statistics
         self.computation_time = 0.0
         self.failed_points = 0
         self.total_points = config.nP * config.nT
 
-        # Logo configuration
         self.logo_path = "assets/In-Salah-Gas-Bordered.png"
         self.logo_scale_coef = 0.3
 
     def _create_mixture_name(self) -> str:
-        """Create a descriptive name for the mixture"""
-        # Get top 3 components by mole fraction
+        """Derives a safe filename based on the top 3 dominant chemical species."""
         sorted_comps = sorted(self.composition.items(), key=lambda x: x[1], reverse=True)
         top_comps = sorted_comps[:3]
         name_parts = [f"{comp}_{frac:.1%}" for comp, frac in top_comps]
         return "_".join(name_parts).replace("%", "pct")
 
     def encode_logo_to_base64(self):
-        """Encode logo image to base64 for embedding in Plotly."""
         try:
             with open(self.logo_path, "rb") as image_file:
                 encoded_string = base64.b64encode(image_file.read()).decode()
@@ -199,38 +214,10 @@ class MultiComponentGasPropertyTableGenerator:
             print(f"Warning: Could not load logo: {e}")
             return None
 
-    def compute_properties_at_point(self, P: float, T: float) -> Tuple[float, float, float, float]:
-        """
-        Compute all gas properties at a single (P, T) point using HEOS mixture model.
-        
-        Returns:
-            rho: Density [kg/m³]
-            viscosity: Dynamic viscosity [Pa·s] 
-            drho_dp: Density derivative w.r.t pressure [kg/m³/Pa]
-            z_factor: Compressibility factor [-]
-        """
-        try:
-            props = compute_props_heos(self.composition, T, P)
-            return (props['density_kg_m3'], 
-                    props['viscosity_Pa_s'], 
-                    props['drhodP_kg_m3_per_Pa'],
-                    props['z_factor'])
-            
-        except Exception as e:
-            # Return NaN for failed computations
-            print(f"  Warning: Failed at P={P/1e5:.1f} bar, T={T:.1f} K: {str(e)}")
-            return np.nan, np.nan, np.nan, np.nan
-
     def fill_property_grids(self, use_parallel=True, n_processes=None):
         """
-        Fill all property grids by computing at each (P, T) point.
-        
-        Parameters
-        ----------
-        use_parallel : bool
-            Use parallel processing (default: True)
-        n_processes : int or None
-            Number of processes to use. None = use all available CPUs
+        Dispatches isobaric slices to a multiprocessing pool to parallelize 
+        the dense matrix generation.
         """
         print(f"Computing properties for {self.total_points} points...")
         print(f"Pressure range: {self.config.p_min/1e5:.1f} - {self.config.p_max/1e5:.1f} bar")
@@ -243,27 +230,24 @@ class MultiComponentGasPropertyTableGenerator:
         start_time = time.time()
         
         if use_parallel:
-            # Determine number of processes
             if n_processes is None:
-                n_processes = max(1, cpu_count() - 1)  # Leave one core free
+                # Leave one core free to keep OS responsive
+                n_processes = max(1, cpu_count() - 1)  
             
-            print(f"\nUsing parallel processing with {n_processes} processes...")
+            print(f"\nUsing parallel processing with {n_processes} workers...")
             
-            # Prepare arguments for each pressure level
             args_list = [(i, P, self.T_grid, self.composition) 
                         for i, P in enumerate(self.P_grid)]
             
-            # Process in parallel
             with Pool(processes=n_processes) as pool:
                 results = []
                 for i, result in enumerate(pool.imap(_compute_pressure_slice, args_list)):
                     results.append(result)
-                    # Print progress every 10% or so
                     if (i + 1) % max(1, len(args_list) // 10) == 0:
-                        print(f"Progress: {i+1}/{len(args_list)} pressure levels "
+                        print(f"Progress: {i+1}/{len(args_list)} isobars "
                               f"({(i+1)/len(args_list)*100:.1f}%)")
             
-            # Unpack results
+            # Reconstruct the 2D arrays from the scattered 1D results
             for i, rho_row, visc_row, drhodp_row, z_row, failed in results:
                 self.rho_grid[i, :] = rho_row
                 self.viscosity_grid[i, :] = visc_row
@@ -272,8 +256,7 @@ class MultiComponentGasPropertyTableGenerator:
                 self.failed_points += failed
                 
         else:
-            # Sequential processing (fallback)
-            print("\nUsing sequential processing...")
+            print("\nUsing sequential processing (slow)...")
             for i, P in enumerate(self.P_grid):
                 if (i + 1) % max(1, self.config.nP // 10) == 0:
                     print(f"Progress: {i+1}/{self.config.nP} pressure points "
@@ -293,7 +276,10 @@ class MultiComponentGasPropertyTableGenerator:
         print(f"Average: {self.computation_time/self.total_points*1000:.2f} ms per point")
 
     def handle_invalid_points(self):
-        """Fill NaN points using nearest neighbor interpolation."""
+        """
+        Repairs numerical voids (e.g., points falling into the two-phase regime)
+        via nearest-neighbor interpolation to guarantee solvability.
+        """
         from scipy import ndimage
         
         print(f"Handling {self.failed_points} invalid points...")
@@ -317,13 +303,12 @@ class MultiComponentGasPropertyTableGenerator:
                     raise RuntimeError("No valid points in property grid!")
 
     def save_lookup_table(self, filename: str = None):
-        """Save lookup table to NPZ file with metadata."""
+        """Serializes the multi-component grids into a compressed Numpy archive."""
         if filename is None:
             filename = f"gas_properties_mixture_{self.mixture_name}_table.npz"
         
         filepath = os.path.join(self.config.output_dir, filename)
         
-        # Prepare metadata
         metadata = {
             'fluid_name': 'Multi-Component Mixture',
             'mixture_name': self.mixture_name,
@@ -340,7 +325,6 @@ class MultiComponentGasPropertyTableGenerator:
             'total_points': self.total_points
         }
         
-        # Save data
         np.savez_compressed(
             filepath,
             P_grid=self.P_grid,
@@ -356,7 +340,7 @@ class MultiComponentGasPropertyTableGenerator:
         return filepath
 
     def validate_table(self) -> Dict[str, Any]:
-        """Validate the generated table and return statistics."""
+        """Provides statistical summaries of the generated mesh."""
         validation_stats = {
             'min_density': np.nanmin(self.rho_grid),
             'max_density': np.nanmax(self.rho_grid),
@@ -381,7 +365,7 @@ class MultiComponentGasPropertyTableGenerator:
         return validation_stats
 
     def create_dark_theme_layout(self, title: str, zaxis_title: str):
-        """Create a consistent dark theme layout for all plots."""
+        """Constructs a high-contrast dark layout for Plotly 3D renders."""
         layout = dict(
             title=dict(
                 text=title,
@@ -428,7 +412,6 @@ class MultiComponentGasPropertyTableGenerator:
             colorway=['#00ffff', '#ff00ff', '#ffff00', '#00ff00']
         )
         
-        # Add logo if available
         logo_data = self.encode_logo_to_base64()
         if logo_data:
             logo_y = 0.98 + (self.logo_scale_coef * 0.5)
@@ -447,7 +430,7 @@ class MultiComponentGasPropertyTableGenerator:
         return layout
 
     def plot_property_surfaces_plotly(self, save_plots: bool = True):
-        """Generate 3D surface plots of all properties using Plotly with dark theme."""
+        """Generates 3D surface charts of the mixture properties."""
         print("Generating property visualization with Plotly (Dark Mode)...")
         
         P_mesh, T_mesh = np.meshgrid(self.P_grid/1e5, self.T_grid, indexing='ij')
@@ -494,7 +477,7 @@ class MultiComponentGasPropertyTableGenerator:
                 print(f"3D Plot saved to: {plot_filepath}")
     
     def create_dark_contour_layout(self, title: str):
-        """Create a consistent dark theme layout for contour plots."""
+        """Constructs layout parameters for 2D contour maps."""
         layout = dict(
             title=dict(
                 text=title,
@@ -527,7 +510,6 @@ class MultiComponentGasPropertyTableGenerator:
             plot_bgcolor='rgb(20, 20, 20)'
         )
         
-        # Add logo if available
         logo_data = self.encode_logo_to_base64()
         if logo_data:
             logo_y = 0.98 + (self.logo_scale_coef * 0.3)
@@ -546,10 +528,9 @@ class MultiComponentGasPropertyTableGenerator:
         return layout
     
     def plot_property_contours_plotly(self, save_plots: bool = True):
-        """Generate 2D contour plots of all properties using Plotly with dark theme."""
+        """Generates 2D top-down contours for the mixture."""
         print("Generating contour plots with Plotly (Dark Mode)...")
         
-        # Define properties and their settings
         properties = [
             (self.rho_grid, 'Density', 'kg/m³', 'Viridis'),
             (self.viscosity_grid, 'Viscosity', 'Pa·s', 'Plasma'),
@@ -557,7 +538,6 @@ class MultiComponentGasPropertyTableGenerator:
             (self.z_factor_grid, 'Compressibility Factor', '-', 'RdYlBu')
         ]
         
-        # Create separate figures for each property
         for grid, title, unit, colorscale in properties:
             fig = go.Figure(data=[
                 go.Contour(
@@ -583,7 +563,6 @@ class MultiComponentGasPropertyTableGenerator:
                 )
             ])
             
-            # Apply dark theme layout
             fig.update_layout(
                 **self.create_dark_contour_layout(
                     title=f'{title} Contour - {self.mixture_name}'

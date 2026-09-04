@@ -1,3 +1,13 @@
+# ==============================================================================
+# MANIFEST LEDGER MANAGER
+# ------------------------------------------------------------------------------
+# The Manifest serves as an append-only database (ledger) tracking the outcome 
+# of every single scenario simulation attempt. It provides crucial capabilities:
+# 1. Resume capability: Prevents re-running simulations if a job crashes.
+# 2. Metadata storage: Stores seeds, versions, config hashes for 100% reproducibility.
+# 3. Analytics: Tracks dataset acceptance/rejection rates.
+# ==============================================================================
+
 import pandas as pd
 from pathlib import Path
 import json
@@ -8,7 +18,9 @@ from .validation import ValidationResult
 import os
 
 class ManifestManager:
-    """Manages the generation manifest (append-only ledger of cases)."""
+    """
+    Manages reading and writing to the `manifest.parquet` file.
+    """
     
     def __init__(self, output_dir: Path, generator_version: str = "1.0.0", simulator_version: str = "unknown", config_hash: str = ""):
         self.output_dir = output_dir
@@ -21,6 +33,7 @@ class ManifestManager:
         self.output_dir.mkdir(parents=True, exist_ok=True)
         
     def _load(self) -> pd.DataFrame:
+        """Load the manifest from disk into memory, creating it if it doesn't exist."""
         if self._cache is not None:
             return self._cache
             
@@ -38,8 +51,13 @@ class ManifestManager:
         return self._cache
         
     def append(self, scenario: Scenario, val_result: ValidationResult, output_file: str, labels: Dict[str, Any] = None):
-        """Append a new record to the manifest."""
+        """
+        Append a new simulation outcome record to the manifest.
         
+        Context:
+        Because we run in parallel, this function is called from the main orchestrator 
+        thread sequentially as workers yield results, preventing concurrent write corruption.
+        """
         record = {
             'scenario_id': scenario.scenario_id,
             'seed': scenario.seed,
@@ -50,7 +68,7 @@ class ManifestManager:
             'config_hash': self.config_hash,
             'event_time': scenario.event_time,
             'simulation_end': scenario.simulation_end,
-            'history_duration': scenario.event_time, # By definition in this spec
+            'history_duration': scenario.event_time,
             'forecast_horizon': scenario.simulation_end - scenario.event_time,
             'status': val_result.status,
             'validation_status': "PASS" if val_result.status == "ACCEPTED" else "FAIL",
@@ -58,25 +76,25 @@ class ManifestManager:
             'output_path': str(output_file),
             'split': scenario.split
         }
+        
         if labels:
             record.update(labels)
         
         df = self._load()
         # Create a new DataFrame for the single record
         new_row = pd.DataFrame([record])
-        # Concatenate and handle empty/all-NA cases gracefully
+        
+        # Concatenate gracefully handling empty manifests
         if df.empty or df.isna().all().all():
             self._cache = new_row
         else:
             self._cache = pd.concat([df, new_row], ignore_index=True)
             
-        # For a production system with many workers, this would need a lock or database.
-        # Since we're writing from the main orchestrator process after workers return,
-        # simple pandas write is fine.
+        # Commit back to disk as highly compressed Parquet
         self._cache.to_parquet(self.manifest_path)
         
     def is_completed(self, scenario_id: str) -> bool:
-        """Check if a scenario was already generated and accepted."""
+        """Check if a scenario was already generated AND successfully validated."""
         df = self._load()
         if df.empty:
             return False
@@ -85,6 +103,7 @@ class ManifestManager:
         return mask.any()
         
     def get_statistics(self) -> Dict[str, Any]:
+        """Returns analytical stats regarding generation success rates."""
         df = self._load()
         if df.empty:
             return {"total": 0}
@@ -102,6 +121,9 @@ class ManifestManager:
         return stats
 
 def compute_config_hash(config_dict: Dict[str, Any]) -> str:
-    """Compute a deterministic hash of the generation configuration."""
+    """
+    Compute a deterministic MD5 hash of the entire generation configuration.
+    This guarantees that we know exactly which config generated which datasets.
+    """
     config_str = json.dumps(config_dict, sort_keys=True)
     return hashlib.md5(config_str.encode()).hexdigest()

@@ -1,22 +1,29 @@
 """
-==================================================================================
-GLOBAL EVENT OPTIMIZATION (GEO) — CAPACITANCE MULTIPLIER (k_c) CALIBRATION
-==================================================================================
+===============================================================================
+      ____  _____  ___    _  __    ____    ____    _    _     
+     / ___|| ____|/ _ \  | |/ /_  / ___|  / ___|  / \  | |    
+    | |  _ |  _| | | | | | ' /(_) | |    | |     / _ \ | |    
+    | |_| || |___| |_| | | . \ _  | |___ | |___ / ___ \| |___ 
+     \____||_____|\___/  |_|\_(_)  \____| \____/_/   \_\_____|
+                                                              
+        GLOBAL EVENT OPTIMIZATION (GEO) — CAPACITANCE MULTIPLIER (k_c)
+===============================================================================
 
-This script finds the optimal capacitance multiplier k_c that minimizes the
-residual between DCS-reported linepack change and model-predicted linepack change.
+This module determines the optimal capacitance multiplier (k_c) by calibrating 
+theoretical linepack changes against measured Distributed Control System (DCS) data.
 
-MODELS IMPLEMENTED:
+Context:
+Theoretical linepack (M) calculations rely on integrating the gas density over 
+the pipeline volume. However, geometric uncertainties, dead volumes, sensor drift,
+and simplified temperature profiles cause the theoretical model to diverge from 
+reality over long durations.
 
-  Baseline (Model 1) — Constant k_c (1 parameter)
-    ΔM_model(t) = k_c · ΔM_th(t)
-    Simple but fails during steady draft/storage periods.
-
-  Adaptive k_c (Model 3) — Adaptive k_c(Selected Features) + Drift
-    k_c(t) = k₀ + Σ k_i · Feature_i(t)
-    ΔM_model(t) = k_c(t) · ΔM_th(t) + b · t
-
-All models use ordinary least squares (closed-form solution).
+We define a correction factor, k_c, such that:
+    ΔM_model(t) = k_c * ΔM_th(t) + b * t
+Where 'b' represents a constant drift (e.g., compounding sensor measurement bias).
+By solving this using Ordinary Least Squares (OLS), we anchor the simulation 
+to physical reality, preventing mass-balance violations.
+===============================================================================
 """
 
 import numpy as np
@@ -27,7 +34,6 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 from plotly.offline import plot
 import json
-
 import os
 
 # ==================================================================================
@@ -41,31 +47,56 @@ from engine.pvt_helpers import load_density_interpolator, compute_density
 # ==================================================================================
 
 def fit_calibrated_model(delta_M_dcs, delta_M_th, time_hours):
-    """Fit a single calibrated model (mean k_c only):
-
-    ΔM_th ≈ k_c * ΔM_dcs + b * t
-
-    This treats the theoretical linepack as the more reliable target and uses the
-    cumulative DCS mass balance only as the regressor.
     """
+    Fits a linear model to calibrate the theoretical linepack against DCS data.
+    
+    Mathematical Formulation:
+    We seek coefficients [k_c, b] that minimize the sum of squared residuals:
+        min Σ (ΔM_th,i - (k_c * ΔM_dcs,i + b * t_i))^2
+        
+    This is solved via a closed-form least-squares pseudo-inverse, which is 
+    computationally efficient and robust against local minima.
 
+    Parameters
+    ----------
+    delta_M_dcs : np.ndarray
+        Array of cumulative mass changes integrated from DCS boundary flow meters [kg].
+    delta_M_th : np.ndarray
+        Array of theoretical mass changes derived from DCS pressure/temperature sensors [kg].
+    time_hours : np.ndarray
+        Array of elapsed time for each data point [hours].
+
+    Returns
+    -------
+    dict
+        A dictionary containing the fitted coefficients, statistical metrics (R², RMSE),
+        and the predicted model trajectory.
+    """
+    # Slice from 1 to None to skip the initial t=0 condition (which is strictly 0)
     idx = slice(1, None)
 
+    # Design matrix: [ΔM_dcs, t]
     X = np.column_stack([
         delta_M_dcs[idx],
         time_hours[idx],
     ])
+    
+    # Observation vector: theoretical mass change
     y = delta_M_th[idx]
 
+    # Ordinary Least Squares solver
     beta, _, _, _ = np.linalg.lstsq(X, y, rcond=None)
 
     kc = float(beta[0])
     b_drift_kg_per_h = float(beta[1])
 
+    # Reconstruct the prediction for plotting and metrics
     pred = np.zeros_like(delta_M_th, dtype=float)
     pred[idx] = kc * delta_M_dcs[idx] + b_drift_kg_per_h * time_hours[idx]
 
     drift_tonnes_per_day = b_drift_kg_per_h * 24 / 1e3
+    
+    # eps_inlet represents an equivalent constant flow leak or injection error
     eps_inlet_kg_per_s = -b_drift_kg_per_h / 3600.0
 
     return {
@@ -90,6 +121,33 @@ def fit_calibrated_model(delta_M_dcs, delta_M_th, time_hours):
 # ==================================================================================
 
 def run_geo_calibration_gui(df, pipeline_config, npz_path, selected_features=None, callback=None):
+    """
+    Executes the full pipeline capacitance calibration workflow from a raw dataset.
+
+    This function is designed to be invoked by the graphical user interface. It 
+    calculates theoretical linepack using pre-computed thermodynamic tables, integrates 
+    DCS mass flow to find the observed linepack change, fits the k_c model, and 
+    generates an interactive Plotly HTML report.
+
+    Parameters
+    ----------
+    df : pandas.DataFrame
+        Raw dataset containing chronologically ordered DCS tags:
+        'INLET Q', 'OUTLET Q', 'INLET P', 'OUTLET P', 'INLET T', 'OUTLET T'.
+    pipeline_config : dict
+        Pipeline physical parameters (length, diameter).
+    npz_path : str or Path
+        Path to the `.npz` file containing the PVT lookup tables.
+    selected_features : list, optional
+        Future expansion for Model 3 (adaptive k_c based on multivariate features).
+    callback : callable, optional
+        A function to pipe string logs back to the GUI thread.
+
+    Returns
+    -------
+    dict
+        Dictionary containing the calibration results and the filepath to the HTML report.
+    """
     if callback: callback("Initializing calibration...")
     
     PIPE_AREA = np.pi / 4.0 * pipeline_config['diameter']**2
@@ -115,12 +173,12 @@ def run_geo_calibration_gui(df, pipeline_config, npz_path, selected_features=Non
     if callback: callback("Integrating volume and theoretical mass...")
     rho_interp = load_density_interpolator(npz_path)
     
-    # ΔM_DCS
+    # 1. Integrate the raw flow meters (trapezoidal rule)
     delta_M_dcs = np.zeros(n)
     for i in range(1, n):
         delta_M_dcs[i] = delta_M_dcs[i - 1] + 0.5 * (net_flow[i - 1] + net_flow[i]) * 3600.0
         
-    # ΔM_th
+    # 2. Compute theoretical mass via thermodynamic density
     rho_all = compute_density(rho_interp, P_avg, T_avg)
     rho_0 = rho_all[0]
     delta_M_th = PIPE_VOLUME * (rho_all - rho_0)
@@ -135,6 +193,7 @@ def run_geo_calibration_gui(df, pipeline_config, npz_path, selected_features=Non
 
     if callback: callback("Generating Plotly HTML report...")
 
+    # Generate interactive visualization
     fig = make_subplots(
         rows=3, cols=1,
         row_heights=[0.50, 0.25, 0.25],
@@ -153,16 +212,16 @@ def run_geo_calibration_gui(df, pipeline_config, npz_path, selected_features=Non
 
     num_dates = dates
 
-    # Top panel
+    # Top panel: Linepack comparison
     fig.add_trace(go.Scatter(x=num_dates, y=delta_M_th/1e3, mode='lines', name='ΔM (Theoretical)', line=dict(color=clr_th, width=2)), row=1, col=1)
     fig.add_trace(go.Scatter(x=num_dates, y=delta_M_dcs/1e3, mode='lines', name='ΔM (DCS, raw)', line=dict(color=clr_dcs, width=1, dash='dot')), row=1, col=1)
     fig.add_trace(go.Scatter(x=num_dates, y=model['prediction']/1e3, mode='lines', name=f"Calibrated (R²={model['r2']:.3f})", line=dict(color=clr_cal, width=2.6)), row=1, col=1)
 
-    # Middle panel
+    # Middle panel: Residuals
     fig.add_trace(go.Scatter(x=num_dates, y=(delta_M_th - model['prediction'])/1e3, mode='lines', name='Residual', line=dict(color=clr_cal, width=1.4)), row=2, col=1)
     fig.add_hline(y=0, line_dash='dash', line_color='rgba(255,255,255,0.3)', line_width=1, row=2, col=1)
 
-    # Bottom panel (constant k_c)
+    # Bottom panel: k_c over time
     fig.add_trace(go.Scatter(
         x=num_dates,
         y=np.full_like(time_hours, float(model['kc_mean']), dtype=float),

@@ -1,3 +1,12 @@
+# ==============================================================================
+# CONFIGURATION PARSER AND DATACLASS DEFINITIONS
+# ------------------------------------------------------------------------------
+# This script defines the typed Dataclass structures for all configuration 
+# components (Envelope, Simulator, Events, Windows, Validation). 
+# It provides the `load_generation_config` function which parses the hierarchical
+# YAML files and integrates them with the JSON simulation config, mapping raw 
+# dictionaries into robust Python objects with strict type checking and validation.
+# ==============================================================================
 import yaml
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Any
@@ -88,6 +97,7 @@ class ValidationConfig:
     min_delivery_pressure_enabled: bool
     min_delivery_pressure_Pa: float
     full_duration_required: bool
+    nominal_target_linepack_kg: float
 
 @dataclass
 class GenerationConfig:
@@ -248,7 +258,8 @@ def load_generation_config(yaml_path: str | Path) -> GenerationConfig:
         max_pressure_drop_Pa=float(data.get('max_pressure_drop', {}).get('max_drop_Pa', 4000000.0)),
         min_delivery_pressure_enabled=bool(data.get('min_delivery_pressure', {}).get('enabled', True)),
         min_delivery_pressure_Pa=float(data.get('min_delivery_pressure', {}).get('min_Pa', 3000000.0)),
-        full_duration_required=bool(data.get('full_duration', {}).get('require_full_duration', True))
+        full_duration_required=bool(data.get('full_duration', {}).get('require_full_duration', True)),
+        nominal_target_linepack_kg=float(data.get('linepack_bounds', {}).get('nominal_target_kg', 28300115.6))
     )
 
     return GenerationConfig(

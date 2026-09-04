@@ -63,9 +63,9 @@ class TestSteadyStateMatching(unittest.TestCase):
             self.assertEqual(data_rows[0]['p_out'], 50.0)
             self.assertEqual(data_rows[0]['T_in'], 30.0)
             
-    @patch('Engine.load_elevation_profile')
-    @patch('Engine.create_property_functions_from_npz')
-    @patch('Engine.solve_steady_state')
+    @patch('engine.load_elevation_profile')
+    @patch('engine.create_property_functions_from_npz')
+    @patch('engine.solve_steady_state')
     @patch('GUI.threads.minimize_scalar')
     def test_steady_state_matching_thread(self, mock_minimize, mock_solve_ss, mock_create_props, mock_elev):
         print("\nTesting Steady State Optimization Thread (Mass Flow Residual) ...")

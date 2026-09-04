@@ -1,3 +1,11 @@
+# ==============================================================================
+# VISUALIZATION AND REPORTING ENGINE
+# ------------------------------------------------------------------------------
+# Converts raw generated Parquet datasets into human-readable analytical reports 
+# and comprehensive matplotlib plot grids. This is crucial for verifying the 
+# physical realism of the generated dataset at a glance.
+# ==============================================================================
+
 import pandas as pd
 import matplotlib.pyplot as plt
 import seaborn as sns
@@ -7,7 +15,7 @@ from datetime import datetime
 from matplotlib.lines import Line2D
 
 def setup_style():
-    """Apply the high-contrast dark mode style with monospace font."""
+    """Apply a cohesive high-contrast dark mode style across all matplotlib figures."""
     sns.set_theme(style="darkgrid", rc={
         "axes.facecolor": "#1a1a1a",
         "figure.facecolor": "#121212",
@@ -21,11 +29,16 @@ def setup_style():
     })
 
 def generate_report(output_dir: str):
+    """
+    Scrape an output directory for all generated scenarios, aggregate their data, 
+    and output a `.txt` summary along with 5 high-resolution plot images.
+    """
     base_dir = Path(output_dir)
     
+    # Traverse the directory tree for all scenario trajectories
     parquet_files = list(base_dir.rglob("*.parquet"))
-    # Filter out manifest
-    trajectory_files = [f for f in parquet_files if f.name != 'manifest.parquet']
+    # Exclude non-trajectory structural files
+    trajectory_files = [f for f in parquet_files if f.name != 'manifest.parquet' and not f.name.endswith('_windows.parquet')]
     
     manifest_path = base_dir / "manifest.parquet"
     
@@ -37,7 +50,9 @@ def generate_report(output_dir: str):
     
     setup_style()
     
-    # 1. Generate text report
+    # ---------------------------------------------------------
+    # 1. GENERATE TEXT REPORT (Metadata & Summary Stats)
+    # ---------------------------------------------------------
     report_lines = []
     report_lines.append(f"================================================================================")
     report_lines.append(f" KBA-HRM SURROGATE ML DATASET REPORT")
@@ -91,7 +106,7 @@ def generate_report(output_dir: str):
         
     report_lines.append(f"")
     
-    # Read trajectory data for plotting
+    # Load all trajectory data into memory for global analysis and plotting
     all_data = []
     
     for i, f in enumerate(trajectory_files):
@@ -108,7 +123,6 @@ def generate_report(output_dir: str):
         
     merged_df = pd.concat(all_data, ignore_index=True)
     
-    # Calculate dataset statistics
     report_lines.append(f"--- TRAJECTORY STATISTICS ---")
     report_lines.append(f"Total Data Points (across all scenarios): {len(merged_df):,}")
     
@@ -132,13 +146,16 @@ def generate_report(output_dir: str):
             
     report_lines.append(f"================================================================================")
         
-    # Write report before plotting
+    # Commit the text report to disk
     with open(base_dir / "report.txt", "w") as f:
         f.write("\n".join(report_lines))
     print(f"Saved extended text report to {base_dir / 'report.txt'}")
     
-    # Plotting configuration
-    # Dynamic alpha based on number of scenarios to visualize dense regions effectively
+    # ---------------------------------------------------------
+    # 2. GENERATE PLOTS (Visual Diagnostics)
+    # ---------------------------------------------------------
+    
+    # Dynamically scale opacity so dense overlapping scenarios don't become a solid unreadable block
     n_scenarios = len(all_data)
     alpha = max(0.02, min(0.6, 5.0 / n_scenarios))
     
@@ -152,7 +169,7 @@ def generate_report(output_dir: str):
         Line2D([0], [0], color='#FF9800', lw=2)
     ]
     
-    # 1. Pressures
+    # --- PLOT 1: PRESSURES ---
     print("Generating Pressure plot...")
     fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(12, 10), sharex=True)
     for df in all_data:
@@ -165,7 +182,7 @@ def generate_report(output_dir: str):
     plt.savefig(base_dir / "plot_pressures.png", dpi=300, facecolor=fig.get_facecolor(), edgecolor='none')
     plt.close()
     
-    # 2. Flows
+    # --- PLOT 2: FLOWS ---
     print("Generating Flows plot...")
     fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(12, 10), sharex=True)
     for df in all_data:
@@ -178,7 +195,7 @@ def generate_report(output_dir: str):
     plt.savefig(base_dir / "plot_flows.png", dpi=300, facecolor=fig.get_facecolor(), edgecolor='none')
     plt.close()
     
-    # 3. Temperatures
+    # --- PLOT 3: TEMPERATURES ---
     print("Generating Temperatures plot...")
     fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(12, 10), sharex=True)
     has_temp = False
@@ -195,7 +212,7 @@ def generate_report(output_dir: str):
         plt.savefig(base_dir / "plot_temperatures.png", dpi=300, facecolor=fig.get_facecolor(), edgecolor='none')
     plt.close()
     
-    # 4. Linepack (Linepack is a global value, doesn't need separation)
+    # --- PLOT 4: LINEPACK ---
     print("Generating Linepack plot...")
     fig, ax = plt.subplots(figsize=(12, 6))
     has_linepack = False
@@ -210,9 +227,11 @@ def generate_report(output_dir: str):
         plt.savefig(base_dir / "plot_linepack.png", dpi=300, facecolor=fig.get_facecolor(), edgecolor='none')
     plt.close()
 
-    # 5. Histograms
+    # --- PLOT 5: HISTOGRAMS ---
+    # Used to verify that our sampling algorithms successfully covered the entire operating envelope
     print("Generating Histograms...")
     try:
+        # Extract t=0 conditions
         initial_states = pd.DataFrame([df.iloc[0] for df in all_data])
         
         # Initial Pressures
@@ -245,7 +264,8 @@ def generate_report(output_dir: str):
         plt.savefig(base_dir / "hist_initial_flows.png", dpi=300, facecolor=fig.get_facecolor(), edgecolor='none')
         plt.close()
         
-        # Global Pressure Distribution (Downsampled)
+        # Global Pressure Distribution 
+        # (Downsampled to prevent out-of-memory errors on massive datasets)
         combined_df = pd.concat([df.sample(min(100, len(df))) if len(df) > 100 else df for df in all_data], ignore_index=True)
         fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 10), sharex=True)
         sns.histplot(combined_df['kba_pressure_Pa'] / 1e5, color='deepskyblue', kde=True, ax=ax1, alpha=0.5, stat='density')

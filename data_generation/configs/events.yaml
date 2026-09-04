@@ -1,24 +1,47 @@
-# events.yaml
+# ==============================================================================
+#      ____  _____ ____ _____ _   _ ____  ____  
+#     |  _ \| ____/ ___|_   _| \ | |  _ \/ ___| 
+#     | |_) |  _| \___ \ | | |  \| | | | \___ \ 
+#     |  __/| |___ ___) || | | |\  | |_| |___) |
+#     |_|   |_____|____/ |_| |_| \_|____/|____/ 
+#                                               
+# ==============================================================================
+# TRANSIENT EVENTS CONFIGURATION
+# ------------------------------------------------------------------------------
+# This file governs the probabilistic generation of transient events. It defines
+# the weights (probabilities) for different historical patterns and specific 
+# event families (e.g., shutdowns, ramp-ups). It also provides the randomization
+# bounds for ramp durations, target flows, and holding periods, allowing the 
+# generator to synthesize a highly diverse dataset of pipeline behaviors.
+# ==============================================================================
+
 history:
+  # Possible durations for the initial "historical" steady/drift period before 
+  # the main transient event occurs (in minutes). The generator samples from these.
   duration_minutes: [60, 120, 240, 360, 720]
+  
+  # Probabilities of different pre-event historical patterns.
   patterns:
-    stable: 0.25
-    slow_drift: 0.15
-    ramp: 0.15
-    oscillation: 0
-    multiple_disturbances: 0.10
-    recovery_before_event: 0.20
-    near_boundary: 0.15
+    stable: 0.25                  # Flat, steady-state operation
+    slow_drift: 0.15              # Gradual, slow drift in operating conditions
+    ramp: 0.15                    # Gradual ramp up or down
+    oscillation: 0                # Sinusoidal oscillations (currently disabled)
+    multiple_disturbances: 0.10   # Minor fluctuations before the main event
+    recovery_before_event: 0.20   # Recovering from a past state before the event
+    near_boundary: 0.15           # Operating very close to the envelope limits
 
 events:
+  # Probabilities of drawing specific main event families. Must sum to 1.0.
   weights:
-    kba_shutdown: 0.15
-    kba_reduction: 0.25
-    kba_recovery: 0.15
-    hrm_withdrawal_change: 0.10
-    combined_disturbance: 0.10
-    maintenance_intervention: 0.10
-    no_event_control: 0.15
+    kba_shutdown: 0.15              # Complete stoppage of inlet flow
+    kba_reduction: 0.25             # Partial reduction of inlet flow
+    kba_recovery: 0.15              # Increase of inlet flow back to nominal
+    hrm_withdrawal_change: 0.10     # Changes in outlet customer demand
+    combined_disturbance: 0.10      # Simultaneous changes at inlet and outlet
+    maintenance_intervention: 0.10  # Flow drops, holds for maintenance, then recovers
+    no_event_control: 0.15          # No major event (serves as a control/baseline class)
+    
+  # Possible durations for how long an event takes to fully ramp from initial to target state.
   ramp_minutes: [30, 45, 60, 120, 240]
 
   # -------------------------------------------------------------------------
@@ -28,50 +51,56 @@ events:
   parameters:
 
     kba_shutdown:
-      # Target flow rate when shutting down (typically 0.0)
+      # Target flow rate when shutting down (typically 0.0 kg/s)
       target_value: 0.0
-      # Ramp duration range in hours (e.g. 0.01 to 0.2 is very fast)
+      # Ramp duration range in hours. E.g., 0.2 to 1.0 hours to fully shut down.
       min_ramp_hr: 0.2
       max_ramp_hr: 1
 
     kba_reduction:
-      # The maximum fraction of the baseline flow to reduce to (e.g., 0.8 means drop to 80% or lower)
+      # The maximum fraction of the baseline flow to reduce to. 
+      # e.g., 0.8 means drop to 80% of baseline or lower.
       max_target_fraction: 0.8
-      # Ramp duration in hours
+      # Ramp duration bounds in hours. 
       min_ramp_hr: 0.05
-      max_ramp_hr: 3.0 # Optional, limits the max ramp regardless of remaining sim time
+      # Optional upper limit on ramp duration regardless of remaining simulation time.
+      max_ramp_hr: 3.0 
 
     kba_recovery:
-      # Target flow bounds logic: increases flow between [baseline * min_target_fraction, baseline * max_target_fraction]
-      # bounded by envelope limits.
+      # Target flow bounds logic: increases flow to be between 
+      # [baseline * 1.05, baseline * 1.20], bounded by the envelope limits.
       min_target_fraction: 1.05
       max_target_fraction: 1.2
+      # Ramp duration bounds in hours.
       min_ramp_hr: 0.5
       max_ramp_hr: 3
 
     hrm_withdrawal_change:
-      # If baseline is high (>50% of bounds), decrease flow down to at most this fraction of baseline
+      # If baseline is high (>50% of bounds), decrease flow down to at most this fraction of baseline.
       high_baseline_target_fraction: 0.90
-      # If baseline is low (<=50% of bounds), increase flow up to at least this fraction of baseline
+      # If baseline is low (<=50% of bounds), increase flow up to at least this fraction of baseline.
       low_baseline_target_fraction: 1.10
+      # Ramp duration bounds in hours.
       min_ramp_hr: 0.2
       max_ramp_hr: 0.5
 
     combined_disturbance:
       # Simulates multiple simultaneous changes. Targets a value up to this fraction of the baseline.
       max_target_fraction: 0.85
+      # Ramp duration bounds in hours.
       min_ramp_hr: 0.2
       max_ramp_hr: 1.0
 
     maintenance_intervention:
-      # Maintenance simulates an event, a wait/hold period, and then a recovery back to baseline.
+      # Maintenance simulates a sequence: event -> wait/hold -> recovery.
       # The target flow is chosen uniformly anywhere within the envelope bounds.
+      # Ramp down and ramp up duration bounds in hours.
       min_ramp_hr: 0.2
       max_ramp_hr: 2
-      # Duration of the hold period (the maintenance work itself) in hours
+      # Duration of the hold period (the maintenance work itself) in hours.
       min_hold_hr: 2
       max_hold_hr: 12
 
     no_event_control:
-      # The ramp duration (in hours) to use for the "none" event logic (usually fixed)
+      # The ramp duration (in hours) to use for the "none" event logic (usually fixed since no change occurs).
       ramp_duration_hr: 0.1

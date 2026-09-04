@@ -1,7 +1,17 @@
+# ==============================================================================
+# EVENT FAMILY SHOWCASE GENERATOR
+# ------------------------------------------------------------------------------
+# A utility script that bypasses the bulk generation parameters to forcefully
+# synthesize exactly one scenario for every single defined event family.
+# Automatically plots and saves the reports into an isolated `event_showcase/` 
+# directory for rapid visual inspection by subject matter experts.
+# ==============================================================================
+
 import subprocess
 import shutil
 from pathlib import Path
 
+# The definitive list of all supported transient anomalies
 FAMILIES = [
     "kba_shutdown",
     "kba_reduction",
@@ -13,7 +23,13 @@ FAMILIES = [
 ]
 
 def main():
+    """
+    Iterate over the families, invoke the CLI to generate 1 scenario, 
+    and invoke the reporting engine to plot it.
+    """
     base_out = Path("data_generation/event_showcase")
+    
+    # Purge old showcase to ensure freshness
     if base_out.exists():
         shutil.rmtree(base_out)
     
@@ -25,7 +41,7 @@ def main():
         out_dir = base_out / family
         out_dir.mkdir(parents=True, exist_ok=True)
         
-        # 1. Generate a single scenario of the target family
+        # 1. Execute the main data generation pipeline natively via Python
         cmd_gen = [
             "python", "-m", "data_generation", "generate",
             "--config", "data_generation/configs/main.yaml",
@@ -40,7 +56,7 @@ def main():
             print(f"Failed to generate for {family}: {e}")
             continue
             
-        # 2. Plot the scenario report
+        # 2. Automatically generate the plots and summary text
         cmd_rep = [
             "python", "-m", "data_generation.generate_report",
             "--dir", str(out_dir)

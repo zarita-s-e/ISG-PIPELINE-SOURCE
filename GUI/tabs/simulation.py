@@ -1,3 +1,11 @@
+# ==============================================================================
+# SIMULATION TAB MIXIN
+# ------------------------------------------------------------------------------
+# Governs the global parameters of the integration regime. Defines initial boundary 
+# conditions, absolute/relative error tolerances for the implicit ODE solver, and 
+# establishes safety trip logic limits for emergency shutdowns.
+# ==============================================================================
+
 import sys
 import numpy as np
 from PyQt6.QtWidgets import *
@@ -20,6 +28,11 @@ import engine as ISG
 from engine.utils import normalize_composition, NumpyEncoder
 
 class SimulationTabMixin:
+    """
+    A GUI mixin class for controlling core numerical ODE solver parameters and 
+    steady-state initial conditions.
+    """
+    
     def create_simulation_tab(self):
         """Create simulation settings tab (Merged with Initial Steady State Conditions)."""
         widget = QWidget()
@@ -184,4 +197,3 @@ class SimulationTabMixin:
         
         layout.addStretch()
         return widget
-

@@ -1,11 +1,32 @@
 """
 ==================================================================================
-GAS PROPERTY LOOKUP TABLE GENERATOR
+      ____ __     __ _____   _     ___    ___   _  __ _   _  ____  
+     |  _ \\ \   / /|_   _| | |   / _ \  / _ \ | |/ /| | | ||  _ \ 
+     | |_) |\ \ / /   | |   | |  | | | || | | || ' / | | | || |_) |
+     |  __/  \ V /    | |   | |__| |_| || |_| || . \ | |_| ||  __/ 
+     |_|      \_/     |_|   |_____\___/  \___/ |_|\_\ \___/ |_|    
+                                                                   
+              GAS PROPERTY LOOKUP TABLE GENERATOR
 ==================================================================================
 
-Standalone script to pre-compute gas properties (density, viscosity) over
-operational pressure and temperature ranges. Generates NPZ files that can
-be loaded by the main pipeline simulation.
+Standalone script to pre-compute gas properties (density, viscosity, Z-factor) 
+over operational pressure and temperature ranges.
+
+Context:
+Evaluating the Helmholtz Energy Equation of State (HEOS) is a computationally 
+expensive iterative process. Doing this inline during a transient integration 
+with millions of node evaluations is prohibitively slow. 
+
+Instead, we pre-solve the HEOS equations over a dense 2D grid of Pressure (P) 
+and Temperature (T) prior to simulation. The simulation engine then uses 
+highly optimized bilinear interpolation (`RegularGridInterpolator`) to retrieve 
+properties instantaneously. 
+
+We compute:
+    1. Density (ρ)
+    2. Dynamic Viscosity (μ)
+    3. Isothermal Density Derivative (∂ρ/∂P)_T (required for mass conservation formulation)
+    4. Compressibility Factor (Z)
 
 AUTHOR: ISG HRM TECH-PUITS ZARITA Salah Eddine
 DATE: November 2025
@@ -27,19 +48,44 @@ from typing import Tuple, Dict, Any
 
 @dataclass
 class LookupTableConfig:
-    """Configuration for lookup table generation"""
+    """
+    Configuration dataclass for pure-fluid lookup table generation.
+
+    Attributes
+    ----------
+    fluid_name : str
+        CoolProp canonical name (e.g., 'Methane').
+    p_min : float
+        Minimum pressure boundary of the grid [Pa].
+    p_max : float
+        Maximum pressure boundary of the grid [Pa].  
+    T_min : float
+        Minimum temperature boundary of the grid [K].
+    T_max : float
+        Maximum temperature boundary of the grid [K].
+    nP : int
+        Number of discretization points along the pressure axis.
+    nT : int
+        Number of discretization points along the temperature axis.
+    output_dir : str
+        Directory to save the resulting `.npz` file and HTML visualizations.
+    """
     fluid_name: str
-    p_min: float          # Minimum pressure [Pa]
-    p_max: float          # Maximum pressure [Pa]  
-    T_min: float          # Minimum temperature [K]
-    T_max: float          # Maximum temperature [K]
-    nP: int               # Number of pressure points
-    nT: int               # Number of temperature points
-    output_dir: str       # Output directory for files
+    p_min: float          
+    p_max: float          
+    T_min: float          
+    T_max: float          
+    nP: int               
+    nT: int               
+    output_dir: str       
 
 class GasPropertyTableGenerator:
     """
-    Generates lookup tables for gas properties using CoolProp.
+    Core engine for querying CoolProp and structuring the 2D property grids.
+
+    The generator systematically walks the (P, T) domain, extracting thermodynamic 
+    states. It handles failure conditions (e.g., falling into a two-phase region) 
+    using nearest-neighbor imputation, ensuring the solver never encounters a NaN.
     """
     
     def __init__(self, config: LookupTableConfig):
@@ -65,11 +111,11 @@ class GasPropertyTableGenerator:
         self.total_points = config.nP * config.nT
 
         # Logo configuration
-        self.logo_path = "assets/In-Salah-Gas-Bordered.png"  # Path to your logo
-        self.logo_scale_coef = 0.3  # Scale coefficient for logo size (adjust as needed)
+        self.logo_path = "assets/In-Salah-Gas-Bordered.png"  
+        self.logo_scale_coef = 0.3  
 
     def encode_logo_to_base64(self):
-        """Encode logo image to base64 for embedding in Plotly."""
+        """Encodes logo image to base64 for embedding in Plotly offline charts."""
         try:
             with open(self.logo_path, "rb") as image_file:
                 encoded_string = base64.b64encode(image_file.read()).decode()
@@ -83,13 +129,29 @@ class GasPropertyTableGenerator:
 
     def compute_properties_at_point(self, P: float, T: float) -> Tuple[float, float, float, float]:
         """
-        Compute all gas properties at a single (P, T) point.
+        Interrogates the CoolProp library for a specific thermodynamic state.
         
-        Returns:
-            rho: Density [kg/m³]
-            viscosity: Dynamic viscosity [Pa·s] 
-            drho_dp: Density derivative w.r.t pressure [kg/m³/Pa]
-            z_factor: Compressibility factor [-]
+        Mathematical Context:
+        Isothermal compressibility (kappa_T) is defined as:
+            kappa_T = (1/ρ) * (∂ρ/∂P)_T
+        Therefore, we extract the required derivative directly via:
+            (∂ρ/∂P)_T = ρ * kappa_T
+            
+        Compressibility Factor Z:
+            Z = P / (ρ * R_specific * T)
+
+        Parameters
+        ----------
+        P : float
+            Absolute pressure [Pa].
+        T : float
+            Absolute temperature [K].
+
+        Returns
+        -------
+        Tuple[float, float, float, float]
+            Density [kg/m³], Viscosity [Pa·s], ∂ρ/∂P [kg/m³/Pa], Z-factor [-].
+            Returns (NaN, NaN, NaN, NaN) if the solver fails.
         """
         try:
             # Density
@@ -109,12 +171,12 @@ class GasPropertyTableGenerator:
             return rho, viscosity, drho_dp, z_factor
             
         except Exception as e:
-            # Return NaN for failed computations
+            # Return NaN for failed computations (e.g., inside phase envelope)
             print(f"  Warning: Failed at P={P/1e5:.1f} bar, T={T:.1f} K: {str(e)}")
             return np.nan, np.nan, np.nan, np.nan
 
     def fill_property_grids(self):
-        """Fill all property grids by computing at each (P, T) point."""
+        """Iterates sequentially through the 2D grid to compute properties."""
         print(f"Computing properties for {self.total_points} points...")
         print(f"Pressure range: {self.config.p_min/1e5:.1f} - {self.config.p_max/1e5:.1f} bar")
         print(f"Temperature range: {self.config.T_min:.1f} - {self.config.T_max:.1f} K")
@@ -139,7 +201,11 @@ class GasPropertyTableGenerator:
         self.computation_time = time.time() - start_time
 
     def handle_invalid_points(self):
-        """Fill NaN points using nearest neighbor interpolation."""
+        """
+        Fills any NaN holes in the property grid using nearest-neighbor Euclidean 
+        distance transform mapping. This guarantees continuous, usable surfaces 
+        even near phase boundaries.
+        """
         from scipy import ndimage
         
         print(f"Handling {self.failed_points} invalid points...")
@@ -163,7 +229,7 @@ class GasPropertyTableGenerator:
                     raise RuntimeError("No valid points in property grid!")
 
     def create_interpolators(self) -> Dict[str, RegularGridInterpolator]:
-        """Create interpolator functions for all properties."""
+        """Creates mathematical interpolation surfaces for the generated grids."""
         print("Creating interpolators...")
         
         interpolators = {}
@@ -181,13 +247,16 @@ class GasPropertyTableGenerator:
                 grid,
                 method='linear',
                 bounds_error=False,
-                fill_value=None  # Allow extrapolation
+                fill_value=None  # Allow limited extrapolation
             )
             
         return interpolators
 
     def save_lookup_table(self, filename: str = None):
-        """Save lookup table to NPZ file with metadata."""
+        """
+        Persists the multi-dimensional arrays and configuration metadata into 
+        a compressed NPZ archive for consumption by the transient engine.
+        """
         if filename is None:
             filename = f"gas_properties_{self.fluid_name.lower()}_table.npz"
         
@@ -224,7 +293,7 @@ class GasPropertyTableGenerator:
         return filepath
 
     def validate_table(self) -> Dict[str, Any]:
-        """Validate the generated table and return statistics."""
+        """Provides statistical sanity checks on the generated thermodynamic bounds."""
         validation_stats = {
             'min_density': np.nanmin(self.rho_grid),
             'max_density': np.nanmax(self.rho_grid),
@@ -249,8 +318,7 @@ class GasPropertyTableGenerator:
         return validation_stats
 
     def sanitize_filename(self, name: str) -> str:
-        """Sanitize filename by replacing problematic characters."""
-        # Replace problematic characters with safe alternatives
+        """Sanitizes plot titles into safe filesystem paths."""
         replacements = {
             '/': '_per_',
             '\\': '_',
@@ -261,8 +329,8 @@ class GasPropertyTableGenerator:
             '<': '_',
             '>': '_',
             '|': '_',
-            'ρ': 'rho',  # Replace Greek rho with 'rho'
-            '∂': 'd',    # Replace partial with 'd'
+            'ρ': 'rho',  
+            '∂': 'd',    
         }
         
         sanitized = name
@@ -272,7 +340,7 @@ class GasPropertyTableGenerator:
         return sanitized
 
     def create_dark_theme_layout(self, title: str, zaxis_title: str):
-        """Create a consistent dark theme layout for all plots."""
+        """Constructs a high-contrast Cyberpunk-esque Plotly layout."""
         layout = dict(
             title=dict(
                 text=title,
@@ -310,25 +378,24 @@ class GasPropertyTableGenerator:
                 bgcolor='rgb(10, 10, 10)',
                 camera=dict(eye=dict(x=1.8, y=1.8, z=1.8))
             ),
-            width=1850,  # Double the original 800
-            height=970, # Double the original 600
+            width=1850,  
+            height=970, 
             font=dict(family="monospace", size=14, color="white"),
             margin=dict(l=80, r=80, b=80, t=120),
             paper_bgcolor='rgb(10, 10, 10)',
             plot_bgcolor='rgb(10, 10, 10)',
-            colorway=['#00ffff', '#ff00ff', '#ffff00', '#00ff00']  # Bright colors for dark background
+            colorway=['#00ffff', '#ff00ff', '#ffff00', '#00ff00']
         )
         
-        # Add logo if available
         logo_data = self.encode_logo_to_base64()
         if logo_data:
-            logo_y = 0.98 + (self.logo_scale_coef * 0.5)  # Compensate for scale
+            logo_y = 0.98 + (self.logo_scale_coef * 0.5) 
             layout.update(
                 images=[dict(
                     source=logo_data,
                     xref="paper", yref="paper",
-                    x=0.02, y=logo_y,  # Top left position (adjusted for margin)
-                    sizex=self.logo_scale_coef,  # Use the scale coefficient
+                    x=0.02, y=logo_y,  
+                    sizex=self.logo_scale_coef,  
                     sizey=self.logo_scale_coef,
                     xanchor="left", yanchor="top",
                     layer="above"
@@ -338,7 +405,7 @@ class GasPropertyTableGenerator:
         return layout
 
     def create_dark_contour_layout(self, title: str):
-        """Create a consistent dark theme layout for contour plots."""
+        """Constructs layout parameters for 2D contour maps."""
         layout = dict(
             title=dict(
                 text=title,
@@ -363,24 +430,23 @@ class GasPropertyTableGenerator:
                 showgrid=True,
                 zerolinecolor='rgb(100, 100, 100)'
             ),
-            width=1850,  # Double the original 700
-            height=970, # Double the original 500
+            width=1850,  
+            height=970, 
             font=dict(family="monospace", size=14, color="white"),
             margin=dict(l=80, r=80, b=80, t=120),
             paper_bgcolor='rgb(10, 10, 10)',
             plot_bgcolor='rgb(20, 20, 20)'
         )
         
-        # Add logo if available
         logo_data = self.encode_logo_to_base64()
         if logo_data:
-            logo_y = 0.98 + (self.logo_scale_coef * 0.3)  # Compensate for scale
+            logo_y = 0.98 + (self.logo_scale_coef * 0.3)  
             layout.update(
                 images=[dict(
                     source=logo_data,
                     xref="paper", yref="paper",
-                    x=0.02, y=logo_y,  # Top left position (adjusted for margin)
-                    sizex=self.logo_scale_coef,  # Use the scale coefficient
+                    x=0.02, y=logo_y,  
+                    sizex=self.logo_scale_coef,  
                     sizey=self.logo_scale_coef,
                     xanchor="left", yanchor="top",
                     layer="above"
@@ -390,13 +456,11 @@ class GasPropertyTableGenerator:
         return layout
 
     def plot_property_surfaces_plotly(self, save_plots: bool = True):
-        """Generate 3D surface plots of all properties using Plotly with dark theme."""
+        """Renders 3D thermodynamic manifolds for visual validation."""
         print("Generating property visualization with Plotly (Dark Mode)...")
         
-        # Create mesh grids
         P_mesh, T_mesh = np.meshgrid(self.P_grid/1e5, self.T_grid, indexing='ij')
         
-        # Define properties and their settings
         properties = [
             (self.rho_grid, 'Density', 'kg/m³', 'Viridis'),
             (self.viscosity_grid, 'Viscosity', 'Pa·s', 'Plasma'),
@@ -404,7 +468,6 @@ class GasPropertyTableGenerator:
             (self.z_factor_grid, 'Compressibility Factor', '-', 'RdYlBu')
         ]
         
-        # Create separate figures for each property
         for grid, title, unit, colorscale in properties:
             fig = go.Figure(data=[
                 go.Surface(
@@ -434,7 +497,6 @@ class GasPropertyTableGenerator:
                 )
             ])
             
-            # Apply dark theme layout
             fig.update_layout(
                 **self.create_dark_theme_layout(
                     title=f'{title} - {self.fluid_name}',
@@ -443,7 +505,6 @@ class GasPropertyTableGenerator:
             )
             
             if save_plots:
-                # Sanitize the filename
                 safe_title = self.sanitize_filename(title.lower().replace(' ', '_'))
                 plot_filename = f"{safe_title}_{self.fluid_name.lower()}.html"
                 plot_filepath = os.path.join(self.config.output_dir, plot_filename)
@@ -467,21 +528,18 @@ class GasPropertyTableGenerator:
                     print(f"3D Plot saved to: {plot_filepath}")
                 except Exception as e:
                     print(f"Error saving plot {plot_filename}: {e}")
-                    # Try with a simpler filename as fallback
                     simple_filename = f"property_{len(plot_filename)}_{self.fluid_name.lower()}.html"
                     simple_filepath = os.path.join(self.config.output_dir, simple_filename)
                     plot(fig, filename=simple_filepath, auto_open=False)
                     print(f"Plot saved with fallback name: {simple_filepath}")
             
-            # Only show plot in interactive mode (not when saving from GUI)
             if not save_plots:
                 fig.show()
 
     def plot_property_contours_plotly(self, save_plots: bool = True):
-        """Generate 2D contour plots of all properties using Plotly with dark theme."""
+        """Renders 2D top-down contour maps of the properties."""
         print("Generating contour plots with Plotly (Dark Mode)...")
         
-        # Define properties and their settings
         properties = [
             (self.rho_grid, 'Density', 'kg/m³', 'Viridis'),
             (self.viscosity_grid, 'Viscosity', 'Pa·s', 'Plasma'),
@@ -489,7 +547,6 @@ class GasPropertyTableGenerator:
             (self.z_factor_grid, 'Compressibility Factor', '-', 'RdYlBu')
         ]
         
-        # Create separate figures for each property
         for grid, title, unit, colorscale in properties:
             fig = go.Figure(data=[
                 go.Contour(
@@ -515,7 +572,6 @@ class GasPropertyTableGenerator:
                 )
             ])
             
-            # Apply dark theme layout
             fig.update_layout(
                 **self.create_dark_contour_layout(
                     title=f'{title} Contour - {self.fluid_name}'
@@ -523,7 +579,6 @@ class GasPropertyTableGenerator:
             )
             
             if save_plots:
-                # Sanitize the filename
                 safe_title = self.sanitize_filename(title.lower().replace(' ', '_'))
                 plot_filename = f"{safe_title}_contour_{self.fluid_name.lower()}.html"
                 plot_filepath = os.path.join(self.config.output_dir, plot_filename)
@@ -547,18 +602,16 @@ class GasPropertyTableGenerator:
                     print(f"Contour plot saved to: {plot_filepath}")
                 except Exception as e:
                     print(f"Error saving contour plot {plot_filename}: {e}")
-                    # Try with a simpler filename as fallback
                     simple_filename = f"contour_{len(plot_filename)}_{self.fluid_name.lower()}.html"
                     simple_filepath = os.path.join(self.config.output_dir, simple_filename)
                     plot(fig, filename=simple_filepath, auto_open=False)
                     print(f"Contour plot saved with fallback name: {simple_filepath}")
             
-            # Only show plot in interactive mode (not when saving from GUI)
             if not save_plots:
                 fig.show()
 
 def main():
-    """Main execution function - ALL PARAMETERS HARDCODED HERE"""
+    """Main execution function - Adjust grid density and bounds here."""
     
     # =========================================================================
     # CONFIGURATION PARAMETERS - SET THESE VALUES
@@ -579,7 +632,6 @@ def main():
     p_min = P_MIN_BAR * 1e5
     p_max = P_MAX_BAR * 1e5
     
-    # Create configuration
     config = LookupTableConfig(
         fluid_name=FLUID_NAME,
         p_min=p_min,
@@ -591,7 +643,6 @@ def main():
         output_dir=OUTPUT_DIR
     )
     
-    # Display configuration summary
     print("="*60)
     print("GAS PROPERTY LOOKUP TABLE GENERATOR")
     print("="*60)
@@ -605,41 +656,29 @@ def main():
     print(f"  Generate contour plots: {'Yes' if GENERATE_CONTOURS else 'No'}")
     print("="*60)
     
-    # Generate lookup table
     generator = GasPropertyTableGenerator(config)
     
     try:
-        # Step 1: Compute properties
         generator.fill_property_grids()
-        
-        # Step 2: Handle any invalid points
         generator.handle_invalid_points()
-        
-        # Step 3: Validate results
         validation_stats = generator.validate_table()
-        
-        # Step 4: Save lookup table
         output_file = generator.save_lookup_table()
         
-        # Step 5: Generate 3D surface plots (optional)
         if GENERATE_PLOTS:
             generator.plot_property_surfaces_plotly(save_plots=True)
-        
-        # Step 6: Generate contour plots (optional)
         if GENERATE_CONTOURS:
             generator.plot_property_contours_plotly(save_plots=True)
         
         print(f"\n✅ Lookup table generation completed successfully!")
         print(f"📁 Output file: {output_file}")
         
-        # Test interpolation at midpoint
+        # Spot check validation
         print("\n" + "="*50)
         print("TEST INTERPOLATION AT MIDPOINT")
         print("="*50)
         test_P = (p_min + p_max) / 2
         test_T = (T_MIN + T_MAX) / 2
         
-        # Create interpolators for testing
         interpolators = generator.create_interpolators()
         test_point = np.array([test_P, test_T])
         

@@ -1,3 +1,11 @@
+# ==============================================================================
+# RESULTS TAB MIXIN
+# ------------------------------------------------------------------------------
+# Offers a centralized dashboard for selecting which visualization plots 
+# (e.g. Plotly HTML files) to open after a successful simulation. Provides 
+# a granular checklist of mass flows, pressures, temperatures, and HRM trip events.
+# ==============================================================================
+
 from PyQt6.QtWidgets import *
 from PyQt6.QtCore import *
 from PyQt6.QtGui import *
@@ -6,6 +14,10 @@ import pandas as pd
 import numpy as np
 
 class ResultsTabMixin:
+    """
+    A GUI mixin class providing layout and event logic for viewing post-simulation plots.
+    """
+    
     def create_results_tab(self):
         """Create results tab with modular plot selection."""
         widget = QWidget()
@@ -143,4 +155,3 @@ class ResultsTabMixin:
         """Deselect all plot checkboxes."""
         for checkbox in self.plot_checkboxes.values():
             checkbox.setChecked(False)
-

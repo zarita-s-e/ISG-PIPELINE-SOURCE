@@ -9,8 +9,8 @@ from engine.geo_kc_calibration import run_geo_calibration_gui
 
 class TestTransientMatching(unittest.TestCase):
 
-    @patch('Engine.geo_kc_calibration.load_density_interpolator')
-    @patch('Engine.geo_kc_calibration.plot')
+    @patch('engine.geo_kc_calibration.load_density_interpolator')
+    @patch('engine.geo_kc_calibration.plot')
     def test_run_geo_calibration_gui(self, mock_plot, mock_load_density):
         # Setup mock data
         dates = pd.date_range("2026-02-06", periods=5, freq='h')

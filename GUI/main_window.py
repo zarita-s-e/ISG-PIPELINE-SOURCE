@@ -1,3 +1,12 @@
+# ==============================================================================
+# MAIN WINDOW APP
+# ------------------------------------------------------------------------------
+# Entry point for the pipeline transient simulator GUI. It orchestrates all the 
+# mixins (Geometry, Fluid, Simulation, Boundary, Results, Export, etc.) into a 
+# unified QMainWindow application. It integrates PyQt6 UI loops with backend 
+# QThread asynchronous simulation execution and model calibration routines.
+# ==============================================================================
+
 import sys
 import os
 import json
@@ -35,6 +44,10 @@ import engine as ISG
 
 
 class WaitDialog(QDialog):
+    """
+    A blocking modal dialog displayed during synchronous, heavy operations 
+    that shouldn't be interrupted (e.g. exporting large CSVs or plotting).
+    """
     def __init__(self, message, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Please Wait")
@@ -58,7 +71,11 @@ class WaitDialog(QDialog):
 
 
 class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, SimulationTabMixin, BoundaryTabMixin, SteadyStateMatchingTabMixin, TransientMatchingTabMixin, ResultsTabMixin, ExportTabMixin):
-    """Main GUI window for pipeline simulator."""
+    """
+    Main GUI window for pipeline simulator.
+    Inherits from QMainWindow and multiple Mixin classes to modularize 
+    the massive UI into discrete functional tabs.
+    """
 
     def __init__(self):
         super().__init__()
@@ -261,7 +278,7 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
     def get_repo_path(self, subfolder=None):
         """Get absolute path to repository root or a subfolder within it."""
         try:
-            base_dir = os.path.dirname(os.path.abspath(__file__))
+            base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
             if subfolder:
                 return os.path.join(base_dir, subfolder)
             return base_dir
@@ -737,6 +754,7 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
         self.output_text = QTextEdit()
         self.output_text.setReadOnly(True)
         self.output_text.setFont(QFont("Courier", 10))
+        self.output_text.setLineWrapMode(QTextEdit.LineWrapMode.NoWrap)
         self.output_text.setPlaceholderText("Simulation output will appear here...")
         layout.addWidget(self.output_text)
         
@@ -1191,38 +1209,82 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
                 # Load external files if paths are provided
                 if 'pvt_file' in config and config['pvt_file']:
                     pvt_path = config['pvt_file']
-                    if not os.path.exists(pvt_path) and not os.path.isabs(pvt_path):
-                        pvt_path = self.get_repo_path(pvt_path)
+                    if not os.path.exists(pvt_path):
+                        if not os.path.isabs(pvt_path):
+                            pvt_path = self.get_repo_path(pvt_path)
+                        if not os.path.exists(pvt_path):
+                            # Try to auto-resolve using just the basename in common folders
+                            basename = os.path.basename(pvt_path)
+                            for cand_dir in ['lookup_tables', 'data', 'configs', '']:
+                                cand_path = self.get_repo_path(os.path.join(cand_dir, basename))
+                                if os.path.exists(cand_path):
+                                    pvt_path = cand_path
+                                    break
                     if os.path.exists(pvt_path):
                         self.load_pvt_file_direct(pvt_path)
+                    else:
+                        self.output_text.append(f"⚠️ Warning: PVT file not found ({config['pvt_file']})")
             
                 if 'elevation_file' in config and config['elevation_file']:
                     elev_path = config['elevation_file']
-                    if not os.path.exists(elev_path) and not os.path.isabs(elev_path):
-                        elev_path = self.get_repo_path(elev_path)
+                    if not os.path.exists(elev_path):
+                        if not os.path.isabs(elev_path):
+                            elev_path = self.get_repo_path(elev_path)
+                        if not os.path.exists(elev_path):
+                            # Try to auto-resolve using just the basename in common folders
+                            basename = os.path.basename(elev_path)
+                            for cand_dir in ['lookup_tables', 'data', 'configs', '']:
+                                cand_path = self.get_repo_path(os.path.join(cand_dir, basename))
+                                if os.path.exists(cand_path):
+                                    elev_path = cand_path
+                                    break
                     if os.path.exists(elev_path):
                         self.load_elevation_file_direct(elev_path)
+                    else:
+                        self.output_text.append(f"⚠️ Warning: Elevation file not found ({config['elevation_file']})")
             
                 # Boundary files
                 if 'inlet_file' in config and config['inlet_file']:
                     inlet_path = config['inlet_file']
-                    if not os.path.exists(inlet_path) and not os.path.isabs(inlet_path):
-                        inlet_path = self.get_repo_path(inlet_path)
+                    if not os.path.exists(inlet_path):
+                        if not os.path.isabs(inlet_path):
+                            inlet_path = self.get_repo_path(inlet_path)
+                        if not os.path.exists(inlet_path):
+                            # Try to auto-resolve using just the basename in common folders
+                            basename = os.path.basename(inlet_path)
+                            for cand_dir in ['lookup_tables', 'data', 'configs', '']:
+                                cand_path = self.get_repo_path(os.path.join(cand_dir, basename))
+                                if os.path.exists(cand_path):
+                                    inlet_path = cand_path
+                                    break
                     if os.path.exists(inlet_path):
                         if config.get('inlet_times_hr') is None:
                             self.load_boundary_from_file_direct(inlet_path, self.inlet_table)
                         else:
                             self.inlet_file_path = inlet_path
+                    else:
+                        self.output_text.append(f"⚠️ Warning: Inlet boundary file not found ({config['inlet_file']})")
 
                 if 'outlet_file' in config and config['outlet_file']:
                     outlet_path = config['outlet_file']
-                    if not os.path.exists(outlet_path) and not os.path.isabs(outlet_path):
-                        outlet_path = self.get_repo_path(outlet_path)
+                    if not os.path.exists(outlet_path):
+                        if not os.path.isabs(outlet_path):
+                            outlet_path = self.get_repo_path(outlet_path)
+                        if not os.path.exists(outlet_path):
+                            # Try to auto-resolve using just the basename in common folders
+                            basename = os.path.basename(outlet_path)
+                            for cand_dir in ['lookup_tables', 'data', 'configs', '']:
+                                cand_path = self.get_repo_path(os.path.join(cand_dir, basename))
+                                if os.path.exists(cand_path):
+                                    outlet_path = cand_path
+                                    break
                     if os.path.exists(outlet_path):
                         if config.get('outlet_times_hr') is None:
                             self.load_boundary_from_file_direct(outlet_path, self.outlet_table)
                         else:
                             self.outlet_file_path = outlet_path
+                    else:
+                        self.output_text.append(f"⚠️ Warning: Outlet boundary file not found ({config['outlet_file']})")
             
                 # Now populate explicit data if provided
                 if 'bc_mode' in config:
@@ -1253,13 +1315,24 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
                 # Restore Matching Tables
                 if 'tm_file' in config and config['tm_file']:
                     tm_path = config['tm_file']
-                    if not os.path.exists(tm_path) and not os.path.isabs(tm_path):
-                        tm_path = self.get_repo_path(tm_path)
+                    if not os.path.exists(tm_path):
+                        if not os.path.isabs(tm_path):
+                            tm_path = self.get_repo_path(tm_path)
+                        if not os.path.exists(tm_path):
+                            # Try to auto-resolve using just the basename in common folders
+                            basename = os.path.basename(tm_path)
+                            for cand_dir in ['lookup_tables', 'data', 'configs', '']:
+                                cand_path = self.get_repo_path(os.path.join(cand_dir, basename))
+                                if os.path.exists(cand_path):
+                                    tm_path = cand_path
+                                    break
                     if os.path.exists(tm_path):
                         if config.get('tm_full_data') is None:
                             self.load_transient_csv_direct(tm_path)
                         else:
                             self.tm_file_path = tm_path
+                    else:
+                        self.output_text.append(f"⚠️ Warning: Transient matching file not found ({config['tm_file']})")
 
                 if config.get('ss_matching_data') is not None:
                     self.set_table_data(self.ss_matching_table, config['ss_matching_data'])
@@ -1304,7 +1377,6 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
                     s = config['tm_settings']
                     self.tm_enable_kc_cb.setChecked(s.get('enable_kc', False))
                     self.tm_enable_drift_cb.setChecked(s.get('enable_drift', False))
-                    self.tm_val_box.setValue(s.get('kc_value', 1.0))
                     self.tm_val_box.setValue(s.get('kc_value', 1.0))
             
                 # Restore Steady State Results

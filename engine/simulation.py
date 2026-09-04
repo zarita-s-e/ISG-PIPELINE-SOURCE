@@ -1,3 +1,26 @@
+# ==============================================================================
+# TRANSIENT PIPELINE SIMULATION ORCHESTRATOR
+# ------------------------------------------------------------------------------
+# This script is the backbone of the transient fluid flow simulator. It coordinates
+# the initialization, boundary condition application, and time-integration of the
+# 1D Navier-Stokes equations (mass and momentum conservation) using SciPy's 
+# adaptive ODE solvers (solve_ivp).
+# 
+# Key Responsibilities:
+#   1. External Data Integration: Loading elevation profiles and thermodynamic
+#      properties (via NPZ tables or HEOS).
+#   2. Steady-State Initialization: Computing the initial state (t=0) using
+#      spatial marching (see steady_state.py).
+#   3. ODE System Setup: Constructing the state vector y = [P, m] and invoking
+#      the right-hand side (RHS) functions.
+#   4. Time Integration: Advancing the solution in time with RK45 or BDF methods.
+#   5. Mass Conservation Verification: Integrating the density profile over the
+#      pipeline volume to compute Line Pack (inventory) and verifying mass balance.
+# 
+# The module integrates the geometric configuration (`data_structures.py`),
+# fluid properties (`properties.py`), and boundary conditions to provide a holistic
+# simulation output used by the plotting and summary engines.
+# ==============================================================================
 from typing import Tuple, Callable, Dict, Any, List, Optional
 
 from engine.data_structures import *
@@ -22,7 +45,34 @@ def run_transient_simulation(
     progress_callback: Optional[Callable[[float], None]] = None
 ) -> dict:
     """
-    Run the transient simulation using adaptive ODE solver.
+    Run the transient simulation using an adaptive Ordinary Differential Equation (ODE) solver.
+
+    MATHEMATICAL FORMULATION:
+    -------------------------
+    The pipeline transient flow is governed by a system of stiff, non-linear ODEs derived
+    from the spatial discretization (Method of Lines) of the Navier-Stokes equations.
+    
+    dy/dt = f(t, y)
+    
+    where the state vector y encapsulates both nodal pressures (P) and segment mass flows (m).
+    
+    SOLVER CONFIGURATION:
+    ---------------------
+    We utilize SciPy's `solve_ivp` with the Runge-Kutta 4(5) method (RK45) by default.
+    The solver adaptively adjusts the time-step (Δt) to bound the local truncation error
+    within specified relative (rtol) and absolute (atol) tolerances. This is essential 
+    for capturing sharp transient waves (e.g., sudden valve closures) while maintaining
+    computational efficiency during steady-state approach.
+    
+    Args:
+        rhs_func: Callable returning dy/dt for a given t and y.
+        y0: Initial state vector at t=0.
+        t_end: Total simulation duration [s].
+        sim_config: SimulationConfig instance containing solver tolerances.
+        progress_callback: Optional hook for GUI progress bars.
+        
+    Returns:
+        dict: Contains the SciPy ODE solution object, execution metrics, and step counts.
     """
 
     print("")
@@ -344,7 +394,40 @@ def run_pipeline_simulation(
     progress_callback: Optional[Callable[[float], None]] = None,
     fixed_mass_flow: bool = False
 ) -> dict:
-    """Main orchestration function for complete pipeline simulation."""
+    """
+    Main orchestration function for the complete transient pipeline simulation workflow.
+
+    ALGORITHMIC WORKFLOW:
+    ---------------------
+    1. Pre-Processing: 
+       - Load elevation profile (Δz) and initialize thermodynamic properties (ρ, μ).
+       - Construct friction factor kernels incorporating fluid viscosity.
+    2. Steady-State Initialization:
+       - Solve the Boundary Value Problem (BVP) at t=0 using a spatial marching algorithm.
+       - Ensures the transient solver begins from an equilibrium state, preventing 
+         artificial numerical shocks.
+    3. Boundary Condition Synthesis:
+       - Interpolate user-defined mass flow and temperature schedules.
+       - Inject artificial drift (mass imbalance) if requested for calibration studies.
+    4. Time Integration:
+       - Assemble the full ODE state vector y0 = [P_steady, m_steady].
+       - March forward in time using adaptive step-size integration.
+    5. Post-Processing:
+       - Compute fluid inventory (Line Pack) by spatially integrating density.
+       - Validate simulation fidelity via mass conservation analysis.
+
+    Args:
+        pipeline_config: Pipeline geometry and discretisation config.
+        fluid_config: Target fluid composition and physical constraints.
+        operating_cond: Steady-state baseline operational parameters.
+        sim_config: ODE solver parameters (tolerances, duration).
+        data_files_config: Paths to auxiliary data (elevation, property grids).
+        ... (override flags and drift settings) ...
+        
+    Returns:
+        dict: A comprehensive results payload containing spatiotemporal matrices of P, m, T, 
+              alongside derived metrics (Line Pack, Mass Error) for the plotting engine.
+    """
 
     # =========================================================================
     # STEP 0: Load external data files

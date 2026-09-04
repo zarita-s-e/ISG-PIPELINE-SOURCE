@@ -1,3 +1,11 @@
+# ==============================================================================
+# TRANSIENT MATCHING TAB MIXIN
+# ------------------------------------------------------------------------------
+# Processes empirical transient DCS datasets against theoretical PDE Linepack 
+# derivatives to isolate the non-ideal Capacitance Coefficient (k_c) and mass 
+# conservation drift. Allows the user to construct a 'tuned' transient simulator.
+# ==============================================================================
+
 from PyQt6.QtWidgets import *
 from PyQt6.QtCore import *
 from PyQt6.QtGui import *
@@ -7,6 +15,11 @@ from GUI.threads import TransientMatchingThread
 import numpy as np
 
 class TransientMatchingTabMixin:
+    """
+    A GUI mixin class for calibrating non-steady state transient dynamics.
+    Utilizes the custom TransientMatchingThread.
+    """
+    
     def create_transient_matching_tab(self):
         """Create transient matching tab for calibrated k_c and inlet drift against theoretical linepack."""
         widget = QWidget()
@@ -160,11 +173,13 @@ class TransientMatchingTabMixin:
         return widget
 
     def load_transient_csv(self):
+        """Prompt user for empirical transient dataset."""
         file_path, _ = QFileDialog.getOpenFileName(self, "Load DCS CSV", self.get_repo_path("data"), "CSV Files (*.csv)")
         if not file_path: return
         self.load_transient_csv_direct(file_path)
 
     def load_transient_csv_direct(self, file_path, df=None):
+        """Parse and validate transient DCS data, asserting required columns."""
         import pandas as pd
         try:
             if df is None:
@@ -198,6 +213,7 @@ class TransientMatchingTabMixin:
             QMessageBox.critical(self, "Error", f"Failed to load CSV: {e}")
 
     def clear_transient_data(self):
+        """Reset transient data state."""
         self.transient_df = None
         self.tm_table.setRowCount(0)
         self.tm_status_label.setText("Status: No data loaded")
@@ -205,6 +221,7 @@ class TransientMatchingTabMixin:
         self.tm_data_summary.setText("")
 
     def run_transient_matching(self):
+        """Launch the background TransientMatchingThread to solve for k_c."""
         if self.transient_df is None:
             QMessageBox.warning(self, "No Data", "Please load DCS CSV first.")
             return
@@ -229,6 +246,7 @@ class TransientMatchingTabMixin:
         self.tm_thread.start()
 
     def on_tm_finished(self, res):
+        """Callback on successful calibration. Parses models and updates UI."""
         self.tm_run_btn.setEnabled(True)
         self.tm_exec_status.setText("Calibration complete  ✔  ")
         self.tm_exec_status.setStyleSheet("color: #00ff00;")
@@ -261,12 +279,14 @@ class TransientMatchingTabMixin:
         self.tm_enable_drift_cb.setChecked(True)
 
     def on_tm_error(self, err):
+        """Thread error callback."""
         self.tm_run_btn.setEnabled(True)
         self.tm_exec_status.setText("Error!")
         self.tm_exec_status.setStyleSheet("color: #ff0000;")
         QMessageBox.critical(self, "Calibration Error", err)
 
     def update_kc_state(self):
+        """Backward compatible no-op (older UI elements removed)."""
         # Backward compatible no-op (older UI elements removed)
         return
 
@@ -279,6 +299,7 @@ class TransientMatchingTabMixin:
             self.tm_val_box.setValue(correction)
 
     def view_kc_plots(self):
+        """Launch generated diagnostic Plotly HTML in system browser."""
         if self.tm_html_path and os.path.exists(self.tm_html_path):
             import webbrowser
             webbrowser.open(f"file://{os.path.abspath(self.tm_html_path)}")
@@ -286,6 +307,7 @@ class TransientMatchingTabMixin:
             QMessageBox.warning(self, "Error", "Plot file not found.")
 
     def export_kc_model(self):
+        """Dump calibrated factors to JSON for future use."""
         if not hasattr(self, 'tm_models') or not self.tm_models:
             return
         file_path, _ = QFileDialog.getSaveFileName(self, "Export Calibrated Model", self.get_repo_path("configs") + "/kc_model.json", "JSON Files (*.json)")
@@ -311,6 +333,7 @@ class TransientMatchingTabMixin:
             QMessageBox.critical(self, "Export Error", str(e))
 
     def import_kc_model(self):
+        """Load previously calibrated k_c factors from JSON."""
         file_path, _ = QFileDialog.getOpenFileName(self, "Import Calibrated Model", self.get_repo_path("configs"), "JSON Files (*.json)")
         if not file_path:
             return
@@ -352,5 +375,3 @@ class TransientMatchingTabMixin:
             QMessageBox.information(self, "Import", "Model imported successfully.")
         except Exception as e:
             QMessageBox.critical(self, "Import Error", str(e))
-
-

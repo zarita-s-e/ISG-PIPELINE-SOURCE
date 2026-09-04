@@ -1,3 +1,11 @@
+# ==============================================================================
+# STEADY STATE MATCHING TAB MIXIN
+# ------------------------------------------------------------------------------
+# Solves a reverse optimization problem: given observed DCS parameters (Pressures, 
+# flows, temperatures), find the absolute pipeline roughness `k` that minimizes the 
+# residual error between empirical and predicted physical behaviour.
+# ==============================================================================
+
 from PyQt6.QtWidgets import *
 from PyQt6.QtCore import *
 from PyQt6.QtGui import *
@@ -7,6 +15,12 @@ from GUI.threads import SteadyStateMatchingThread
 import numpy as np
 
 class SteadyStateMatchingTabMixin:
+    """
+    A GUI mixin class for the Steady State roughness calibration algorithm.
+    Spawns `SteadyStateMatchingThread` to avoid blocking the main UI thread during
+    expensive optimizations.
+    """
+    
     def create_steady_state_matching_tab(self):
         """Create steady state matching tab for optimizing roughness."""
         widget = QWidget()
@@ -146,7 +160,7 @@ class SteadyStateMatchingTabMixin:
         return widget
 
     def run_steady_state_matching(self):
-        """Extract data and run optimization thread."""
+        """Extract data from QTableWidget and invoke the SteadyStateMatchingThread."""
         # Parse data
         data_rows = []
         for row in range(self.ss_matching_table.rowCount()):
@@ -221,6 +235,7 @@ class SteadyStateMatchingTabMixin:
         self.ss_thread.start()
         
     def on_ss_optimization_finished(self, results):
+        """Callback for thread completion. Injects optimized roughness back into the UI."""
         self.ss_run_btn.setEnabled(True)
         if results['success']:
             r_mm = results['optimal_roughness_mm']
@@ -252,9 +267,8 @@ class SteadyStateMatchingTabMixin:
             self.ss_status_label.setStyleSheet("color: #ff0000;")
             
     def on_ss_optimization_error(self, err_msg):
+        """Callback for thread failure."""
         self.ss_run_btn.setEnabled(True)
         self.ss_status_label.setText("Calibration error encountered.")
         self.ss_status_label.setStyleSheet("color: #ff0000;")
         QMessageBox.critical(self, "Calibration Error", err_msg)
-
-

@@ -1,11 +1,32 @@
-# main.yaml
+# ==============================================================================
+#      __  __    _    ___ _   _    __   ___    __  __ _     
+#     |  \/  |  / \  |_ _| \ | |   \ \ / / \  |  \/  | |    
+#     | |\/| | / _ \  | ||  \| |    \ V / _ \ | |\/| | |    
+#     | |  | |/ ___ \ | || |\  |     | / ___ \| |  | | |___ 
+#     |_|  |_/_/   \_\___|_| \_|     |/_/   \_\_|  |_|_____|
+#                                                           
+# ==============================================================================
+# MAIN CONFIGURATION ENTRY POINT
+# ------------------------------------------------------------------------------
+# This file serves as the primary hub for the data generation configuration.
+# It links to the base simulation engine configuration and aggregates all other
+# specialized data generation configs (envelope, events, windows, validation) 
+# into a single hierarchical structure.
+# ==============================================================================
+
+# Path to the base simulation engine configuration. This points to the physical 
+# pipeline properties (geometry, grid size, tolerances).
 simulation_config_path: "configs/simulation_config.json"
+
+# List of specialized configuration files to include and merge. 
+# The configuration loader will parse these and build a composite dictionary.
 includes:
-  - envelope.yaml
-  - events.yaml
-  - windows.yaml
-  - validation.yaml
+  - envelope.yaml      # Defines physical operating bounds (flows, pressures)
+  - events.yaml        # Defines transient event probabilities and parameters
+  - windows.yaml       # Defines machine learning window extraction settings
+  - validation.yaml    # Defines the acceptance criteria for generated scenarios
 
 # We can override anything here if we want:
+# For example, overriding the number of nodes in the simulator:
 # simulator:
 #   n_nodes: 40
