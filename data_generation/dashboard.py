@@ -25,7 +25,7 @@ col_path, col_split = st.columns([3, 1])
 with col_path:
     dataset_path = st.text_input("Dataset Path", value=default_path)
 with col_split:
-    splits = ["train", "validation", "test"]
+    splits = ["train", "validation", "test", "rejected"]
     split = st.selectbox("Select Split for Trajectories/Windows", splits)
 base_dir = Path(dataset_path)
 
@@ -124,6 +124,9 @@ with tab_traj:
                     m_row = m_df[m_df['scenario_id'] == selected_traj_name]
                     if not m_row.empty:
                         scenario_type = m_row.iloc[0]['scenario_family']
+                        if m_row.iloc[0]['status'] != 'ACCEPTED':
+                            reason = m_row.iloc[0]['reason']
+                            scenario_type = f"🚨 [REJECTED] {scenario_type} | Reason: {reason}"
                 st.markdown(f"### Exploring Scenario: {selected_traj_name} | Type: {scenario_type}")
                 
                 col1, col2 = st.columns(2)

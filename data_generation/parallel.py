@@ -42,15 +42,16 @@ def _worker_run(args: Tuple[Scenario, GenerationConfig, Path]) -> Tuple[Scenario
     val_result = validate_result(sim_result, scenario, config)
     
     labels = None
-    # 3. Only save to disk if the scenario passed all validation checks
+    # 3. Save all trajectories to disk (rejected ones go to a separate folder)
     if val_result.status == "ACCEPTED":
-        # Compute the specific file path ensuring the Train/Val/Test split structure
         out_path = output_dir / scenario.split / "trajectories" / f"{scenario.scenario_id}.parquet"
+    else:
+        out_path = output_dir / "rejected" / "trajectories" / f"{scenario.scenario_id}.parquet"
         
-        # Serialize the raw trajectory DataFrames
-        save_trajectory(sim_result, scenario, out_path)
+    save_trajectory(sim_result, scenario, out_path)
         
-        # Calculate derived machine learning labels (e.g. Time To Trip)
+    # 4. Only calculate ML labels if accepted
+    if val_result.status == "ACCEPTED":
         import pandas as pd
         from .derived_labels import compute_critical_pressure_time, compute_linepack_recovery_time
         df = pd.DataFrame({
@@ -106,9 +107,10 @@ def run_parallel(
             completed += 1
             print(f"[{completed}/{total}] Completed scenario {scenario.scenario_id} ({val_result.status})")
                 
-            out_path = output_dir / scenario.split / "trajectories" / f"{scenario.scenario_id}.parquet"
-            if val_result.status != "ACCEPTED":
-                out_path = ""
+            if val_result.status == "ACCEPTED":
+                out_path = output_dir / scenario.split / "trajectories" / f"{scenario.scenario_id}.parquet"
+            else:
+                out_path = output_dir / "rejected" / "trajectories" / f"{scenario.scenario_id}.parquet"
                 
             # Immediately commit the result to the manifest ledger
             manifest.append(scenario, val_result, str(out_path), labels)
