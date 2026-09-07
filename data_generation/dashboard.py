@@ -157,7 +157,7 @@ with tab_global:
         with col_w2:
             if total_windows > 0:
                 win_df = pd.DataFrame(list(class_counts.items()), columns=['Class', 'Count'])
-                fig_win = px.pie(win_df, values='Count', names='Class', hole=0.4, color_discrete_sequence=px.colors.sequential.Agal)
+                fig_win = px.pie(win_df, values='Count', names='Class', hole=0.4, color_discrete_sequence=px.colors.sequential.Viridis)
                 st.plotly_chart(fig_win, use_container_width=True)
             else:
                 st.info("No ML windows found. Ensure data generation created the windows.")
