@@ -120,14 +120,21 @@ with tab_traj:
                 
             if not t_df.empty:
                 scenario_type = "Unknown"
+                scenario_pattern = "Unknown"
+                scenario_split = "Unknown"
                 if not m_df.empty:
                     m_row = m_df[m_df['scenario_id'] == selected_traj_name]
                     if not m_row.empty:
                         scenario_type = m_row.iloc[0]['scenario_family']
+                        if 'pattern' in m_row.columns:
+                            scenario_pattern = m_row.iloc[0]['pattern']
+                        if 'split' in m_row.columns:
+                            scenario_split = m_row.iloc[0]['split']
                         if m_row.iloc[0]['status'] != 'ACCEPTED':
                             reason = m_row.iloc[0]['reason']
                             scenario_type = f"🚨 [REJECTED] {scenario_type} | Reason: {reason}"
-                st.markdown(f"### Exploring Scenario: {selected_traj_name} | Type: {scenario_type}")
+                st.markdown(f"### Exploring Scenario: {selected_traj_name}")
+                st.markdown(f"**Family:** {scenario_type} | **Pattern:** {scenario_pattern} | **Split:** {scenario_split}")
                 
                 col1, col2 = st.columns(2)
                 col1.metric("Total Datapoints (Simulation Steps)", len(t_df))
@@ -257,15 +264,56 @@ with tab_config:
             with open(metadata_config_path, 'r') as f:
                 config_data = json.load(f)
                 
-            # Create sub-tabs for Generator and Simulator configs
-            if "generator_config" in config_data and "simulator_config" in config_data:
-                tab_gen, tab_sim = st.tabs(["Data Generator Config", "Physics Simulator Config"])
-                with tab_gen:
-                    st.json(config_data.get("generator_config", {}), expanded=2)
-                with tab_sim:
-                    st.json(config_data.get("simulator_config", {}), expanded=2)
-            else:
-                st.json(config_data, expanded=2)
+            # Create sub-tabs for refined metadata
+            tab_val, tab_norm, tab_raw = st.tabs(["Validation Constraints", "Normalization Statistics", "Raw JSON Config"])
+            
+            with tab_val:
+                st.subheader("Physics & Numeric Validation Constraints")
+                val_config = config_data.get("generator_config", {}).get("validation", {})
+                if val_config:
+                    # Flatten out some key constraints for a clean table
+                    constraints = {
+                        "Pressure Bounds (bar)": f"{val_config.get('pressure_bounds', {}).get('min_Pa', 0)/1e5} - {val_config.get('pressure_bounds', {}).get('max_Pa', 0)/1e5}",
+                        "Flow Max (kg/s)": val_config.get('flow_bounds', {}).get('max_absolute_kg_s', 'N/A'),
+                        "Temp Bounds (K)": f"{val_config.get('temperature_bounds', {}).get('min_K', 0)} - {val_config.get('temperature_bounds', {}).get('max_K', 0)}",
+                        "Linepack Enabled": val_config.get('linepack_bounds', {}).get('enabled', False),
+                        "Linepack Bounds (tonnes)": f"{val_config.get('linepack_bounds', {}).get('min_tonnes', 0)} - {val_config.get('linepack_bounds', {}).get('max_tonnes', 0)}",
+                        "Numeric Instability Enabled": val_config.get('numeric_instability', {}).get('enabled', False)
+                    }
+                    st.dataframe(pd.DataFrame(list(constraints.items()), columns=["Constraint", "Value"]), use_container_width=True)
+                    
+                    st.markdown("#### Numeric Instability Thresholds")
+                    thresholds = val_config.get('numeric_instability', {}).get('thresholds', {})
+                    if thresholds:
+                        thresh_df = pd.DataFrame.from_dict(thresholds, orient='index')
+                        st.dataframe(thresh_df, use_container_width=True)
+                else:
+                    st.info("Validation config not found in metadata.")
+                    
+            with tab_norm:
+                st.subheader("Dataset Normalization Statistics")
+                st.markdown("These statistics are calculated across the entire Training split and are used to scale data for ML models.")
+                norm_path = base_dir / "metadata" / "normalization_stats.json"
+                if norm_path.exists():
+                    try:
+                        with open(norm_path, 'r') as f:
+                            norm_data = json.load(f)
+                        if norm_data:
+                            norm_df = pd.DataFrame.from_dict(norm_data, orient='index')
+                            st.dataframe(norm_df, use_container_width=True)
+                        else:
+                            st.info("Normalization stats file is empty.")
+                    except Exception as e:
+                        st.error(f"Failed to load normalization stats: {e}")
+                else:
+                    st.info(f"No normalization stats found at {norm_path}.")
+                    
+            with tab_raw:
+                st.subheader("Raw Generation Metadata")
+                with st.expander("View Generator Config"):
+                    st.json(config_data.get("generator_config", {}), expanded=True)
+                with st.expander("View Simulator Config"):
+                    st.json(config_data.get("simulator_config", {}), expanded=True)
                 
         except Exception as e:
             st.error(f"Failed to parse generation config: {e}")
