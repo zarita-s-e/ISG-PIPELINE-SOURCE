@@ -41,6 +41,31 @@ def load_parquet_duckdb(filepath):
     except Exception as e:
         return pd.DataFrame()
 
+@st.cache_data
+def aggregate_window_classes(dataset_dir: str):
+    """Scan all window parquet files and aggregate ML class distributions."""
+    class_counts = {"steady_state": 0, "mild_transient": 0, "heavy_transient": 0}
+    total_windows = 0
+    ds_path = Path(dataset_dir)
+    for split_dir in ds_path.iterdir():
+        if split_dir.is_dir() and split_dir.name in ['train', 'validation', 'test']:
+            win_dir = split_dir / "windows"
+            if win_dir.exists():
+                for w_file in win_dir.glob("*_windows.parquet"):
+                    try:
+                        query = f"SELECT window_class, COUNT(DISTINCT window_id) as cnt FROM read_parquet('{str(w_file)}') GROUP BY window_class"
+                        res = duckdb.query(query).df()
+                        for _, row in res.iterrows():
+                            c_name = row['window_class']
+                            if c_name in class_counts:
+                                class_counts[c_name] += row['cnt']
+                            else:
+                                class_counts[c_name] = row['cnt']
+                            total_windows += row['cnt']
+                    except Exception:
+                        pass
+    return class_counts, total_windows
+
 m_df = pd.DataFrame()
 manifest_path = base_dir / "manifest.parquet"
 if manifest_path.exists():
@@ -83,7 +108,7 @@ with tab_global:
                 st.info("No accepted scenarios.")
                 
         with c2:
-            st.markdown("### Pattern Distribution (Accepted Only)")
+            st.markdown("### Scenario Pre-Event History Pattern")
             if not accepted_df.empty and 'pattern' in accepted_df.columns:
                 pat_counts = accepted_df['pattern'].value_counts().reset_index()
                 pat_counts.columns = ['Pattern', 'Count']
@@ -92,7 +117,7 @@ with tab_global:
             else:
                 st.info("Pattern data not available.")
 
-        # Row 2 of charts
+        # Row 2 of charts (Splits and Rejections)
         c3, c4 = st.columns(2)
         with c3:
             st.markdown("### Split Distribution")
@@ -119,6 +144,23 @@ with tab_global:
                     st.info("No specific rejection reasons logged.")
             else:
                 st.info("No rejected scenarios.")
+                
+        st.markdown("---")
+        st.markdown("## ML Window Analytics")
+        st.markdown("Aggregated statistics across all generated sliding windows used for ML training.")
+        with st.spinner("Aggregating window statistics... this may take a moment on first load."):
+            class_counts, total_windows = aggregate_window_classes(str(base_dir))
+            
+        col_w1, col_w2 = st.columns([1, 2])
+        col_w1.metric("Total ML Windows Generated", f"{total_windows:,}")
+        
+        with col_w2:
+            if total_windows > 0:
+                win_df = pd.DataFrame(list(class_counts.items()), columns=['Class', 'Count'])
+                fig_win = px.pie(win_df, values='Count', names='Class', hole=0.4, color_discrete_sequence=px.colors.sequential.Agal)
+                st.plotly_chart(fig_win, use_container_width=True)
+            else:
+                st.info("No ML windows found. Ensure data generation created the windows.")
         
         st.markdown("### Raw Manifest Data")
         st.dataframe(m_df.head(100))
