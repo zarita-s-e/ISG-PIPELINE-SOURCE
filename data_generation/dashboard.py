@@ -247,30 +247,28 @@ with tab_config:
     st.header("Pipeline Generation Configuration")
     st.markdown("Detailed parameter boundaries and physics constraints used during data generation.")
     
-    import yaml
+    import json
     
-    # Locate the configs directory relative to this script
-    script_dir = Path(__file__).parent
-    configs_dir = script_dir / "configs"
+    # Locate the embedded metadata config that was saved at generation time
+    metadata_config_path = base_dir / "metadata" / "generation_config.json"
     
-    if configs_dir.exists():
-        yaml_files = list(configs_dir.glob("*.yaml"))
-        if yaml_files:
-            # Create sub-tabs for each config file for cleaner layout
-            config_tabs = st.tabs([f.stem.title() for f in yaml_files])
-            
-            for i, y_file in enumerate(yaml_files):
-                with config_tabs[i]:
-                    try:
-                        with open(y_file, 'r') as f:
-                            yaml_data = yaml.safe_load(f)
-                            
-                        # Use Streamlit's built in JSON/Dict viewer which is very clean
-                        st.json(yaml_data, expanded=2)
-                    except Exception as e:
-                        st.error(f"Failed to parse {y_file.name}: {e}")
-        else:
-            st.warning(f"No YAML configuration files found in {configs_dir}")
+    if metadata_config_path.exists():
+        try:
+            with open(metadata_config_path, 'r') as f:
+                config_data = json.load(f)
+                
+            # Create sub-tabs for Generator and Simulator configs
+            if "generator_config" in config_data and "simulator_config" in config_data:
+                tab_gen, tab_sim = st.tabs(["Data Generator Config", "Physics Simulator Config"])
+                with tab_gen:
+                    st.json(config_data.get("generator_config", {}), expanded=2)
+                with tab_sim:
+                    st.json(config_data.get("simulator_config", {}), expanded=2)
+            else:
+                st.json(config_data, expanded=2)
+                
+        except Exception as e:
+            st.error(f"Failed to parse generation config: {e}")
     else:
-        st.warning(f"Configs directory not found at {configs_dir}")
+        st.warning(f"No generation configuration found embedded in the dataset at {metadata_config_path}. Was this dataset generated with an older version of the pipeline?")
 
