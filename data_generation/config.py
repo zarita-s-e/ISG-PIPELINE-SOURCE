@@ -98,6 +98,9 @@ class ValidationConfig:
     min_delivery_pressure_Pa: float
     full_duration_required: bool
     nominal_target_linepack_kg: float
+    numeric_instability_enabled: bool
+    numeric_instability_max_flips_fraction: float
+    numeric_instability_max_tv_ratio: float
 
 @dataclass
 class GenerationConfig:
@@ -259,7 +262,10 @@ def load_generation_config(yaml_path: str | Path) -> GenerationConfig:
         min_delivery_pressure_enabled=bool(data.get('min_delivery_pressure', {}).get('enabled', True)),
         min_delivery_pressure_Pa=float(data.get('min_delivery_pressure', {}).get('min_Pa', 3000000.0)),
         full_duration_required=bool(data.get('full_duration', {}).get('require_full_duration', True)),
-        nominal_target_linepack_kg=float(data.get('linepack_bounds', {}).get('nominal_target_kg', 28300115.6))
+        nominal_target_linepack_kg=float(data.get('linepack_bounds', {}).get('nominal_target_kg', 28300115.6)),
+        numeric_instability_enabled=bool(data.get('numeric_instability', {}).get('enabled', True)),
+        numeric_instability_max_flips_fraction=float(data.get('numeric_instability', {}).get('max_flips_fraction', 0.10)),
+        numeric_instability_max_tv_ratio=float(data.get('numeric_instability', {}).get('max_tv_ratio', 5.0))
     )
 
     return GenerationConfig(

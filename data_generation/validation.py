@@ -198,8 +198,8 @@ def validate_result(result: SimulationResult, scenario: Scenario, config: Genera
     # ---------------------------------------------------------
     # 14. Numeric Instability (Ringing and TV)
     # ---------------------------------------------------------
-    if len(result.times) > 2:
-        max_flips = int(0.10 * len(result.times))
+    if val.numeric_instability_enabled and len(result.times) > 2:
+        max_flips = int(val.numeric_instability_max_flips_fraction * len(result.times))
         
         def check_flips(series, name):
             diffs = np.diff(series)
@@ -211,7 +211,8 @@ def validate_result(result: SimulationResult, scenario: Scenario, config: Genera
                 return False
             return True
             
-        def check_tv(series, name, max_ratio=5.0):
+        def check_tv(series, name):
+            max_ratio = val.numeric_instability_max_tv_ratio
             tv = np.sum(np.abs(np.diff(series)))
             val_range = series.max() - series.min()
             if val_range < 1e-3: return True # flat

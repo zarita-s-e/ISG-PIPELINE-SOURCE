@@ -91,3 +91,15 @@ min_delivery_pressure:
 # Ensures the simulation successfully reached the target end time.
 full_duration:
   require_full_duration: true
+
+# Maximum allowable numerical instability (ringing) in the simulated waveforms.
+numeric_instability:
+  enabled: true
+  
+  # Maximum allowed fraction of total time steps that experience a derivative sign change (flips).
+  # e.g., 0.10 means if more than 10% of the simulation steps flip signs, it is rejected.
+  max_flips_fraction: 0.10
+  
+  # Maximum allowed ratio of Total Variation to the overall range of the signal.
+  # Higher values indicate excessive high-frequency jitter.
+  max_tv_ratio: 5.0
