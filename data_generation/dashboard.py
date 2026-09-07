@@ -240,10 +240,10 @@ with tab_traj:
                 fig_p = plot_continuous(t_df, ['kba_pressure_Pa', 'hrm_pressure_Pa'], "Continuous Pressures (bar)", "Pressure (bar)", scale=1e-5)
                 if fig_p: st.plotly_chart(fig_p, use_container_width=True)
                 
-                fig_f = plot_continuous(t_df, ['kba_flow_kg_s', 'hrm_flow_kg_s'], "Continuous Mass Flow (kg/s)", "Flow (kg/s)")
+                fig_f = plot_continuous(t_df, ['kba_flow_kg_s', 'hrm_flow_kg_s'], "Continuous Mass Flow (tonnes/hour)", "Flow (tonnes/hour)", scale=3.6)
                 if fig_f: st.plotly_chart(fig_f, use_container_width=True)
                 
-                fig_l = plot_continuous(t_df, ['linepack_kg'], "Continuous Linepack (kg)", "Linepack (kg)")
+                fig_l = plot_continuous(t_df, ['linepack_kg'], "Continuous Linepack (tonnes)", "Linepack (tonnes)", scale=1e-3)
                 if fig_l: st.plotly_chart(fig_l, use_container_width=True)
 
 # ==========================================
@@ -315,7 +315,7 @@ with tab_windows:
                 col2.metric("Scenario Mode", mode_display)
                 col3.metric("Total Datapoints", len(w_df))
                 
-                def plot_timeseries(df, y_cols, title, y_label):
+                def plot_timeseries(df, y_cols, title, y_label, scale=1.0):
                     fig = go.Figure()
                     if 'partition' in df.columns:
                         partitions = df['partition'].unique()
@@ -325,7 +325,7 @@ with tab_windows:
                             for part in partitions:
                                 part_df = df[df['partition'] == part]
                                 dash = 'solid' if part == 'history' else ('dashdot' if part == 'future_prescribed_inputs' else 'dot')
-                                fig.add_trace(go.Scatter(x=part_df['time_s'] / 3600.0, y=part_df[col], mode='lines', name=f"{col} ({part})", line=dict(color=colors[i % len(colors)], dash=dash, width=2)))
+                                fig.add_trace(go.Scatter(x=part_df['time_s'] / 3600.0, y=part_df[col]*scale, mode='lines', name=f"{col} ({part})", line=dict(color=colors[i % len(colors)], dash=dash, width=2)))
                         hist_df = df[df['partition'] == 'history']
                         if not hist_df.empty:
                             cutoff_time = hist_df['time_s'].max() / 3600.0
@@ -333,18 +333,18 @@ with tab_windows:
                             fig.add_annotation(x=cutoff_time, y=1, yref="paper", text="Future Prediction Starts", showarrow=False, bgcolor="red", font=dict(color="white"))
                     else:
                         for col in y_cols:
-                            if col in df.columns: fig.add_trace(go.Scatter(x=df['time_s'] / 3600.0, y=df[col], mode='lines', name=col))
+                            if col in df.columns: fig.add_trace(go.Scatter(x=df['time_s'] / 3600.0, y=df[col]*scale, mode='lines', name=col))
                     fig.update_layout(title=title, xaxis_title="Time (hours relative to window start)", yaxis_title=y_label, template="plotly_dark", height=400, margin=dict(l=20, r=20, t=40, b=20))
                     return fig
                 
                 p_cols = [c for c in ['kba_pressure_Pa', 'hrm_pressure_Pa'] if c in w_df.columns]
-                if p_cols: st.plotly_chart(plot_timeseries(w_df, p_cols, "Pressure Timeseries", "Pressure (Pa)"), use_container_width=True)
+                if p_cols: st.plotly_chart(plot_timeseries(w_df, p_cols, "Pressure Timeseries", "Pressure (bar)", scale=1e-5), use_container_width=True)
                 
                 f_cols = [c for c in ['kba_flow_kg_s', 'hrm_flow_kg_s'] if c in w_df.columns]
-                if f_cols: st.plotly_chart(plot_timeseries(w_df, f_cols, "Mass Flow Timeseries", "Flow (kg/s)"), use_container_width=True)
+                if f_cols: st.plotly_chart(plot_timeseries(w_df, f_cols, "Mass Flow Timeseries", "Flow (tonnes/hour)", scale=3.6), use_container_width=True)
                 
                 l_cols = [c for c in ['linepack_kg'] if c in w_df.columns]
-                if l_cols: st.plotly_chart(plot_timeseries(w_df, l_cols, "Linepack Timeseries", "Linepack (kg)"), use_container_width=True)
+                if l_cols: st.plotly_chart(plot_timeseries(w_df, l_cols, "Linepack Timeseries", "Linepack (tonnes)", scale=1e-3), use_container_width=True)
 
 # ==========================================
 # TAB 4: CONFIGURATION PARAMETERS
