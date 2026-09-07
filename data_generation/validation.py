@@ -199,7 +199,8 @@ def validate_result(result: SimulationResult, scenario: Scenario, config: Genera
     # 14. Numeric Instability (Ringing and TV)
     # ---------------------------------------------------------
     if val.numeric_instability_enabled and len(result.times) > 2:
-        max_flips = int(val.numeric_instability_max_flips_fraction * len(result.times))
+        total_duration_minutes = (result.times[-1] - result.times[0]) / 60.0
+        max_flips = int(val.numeric_instability_max_flips_per_30_min * (total_duration_minutes / 30.0))
         
         def check_flips(series, name):
             diffs = np.diff(series)
