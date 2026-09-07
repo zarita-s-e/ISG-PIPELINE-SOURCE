@@ -102,6 +102,7 @@ def generate_event(
         min_ramp = float(family_params.get('min_ramp_hr', 0.01))
         # The maximum allowable ramp, bounded by the simulation end time
         max_r = min(abs_max_ramp, float(family_params.get('max_ramp_hr', 0.2)))
+        min_ramp = min(min_ramp, max_r)
         
         # Construct and return the definition
         return EventDefinition(
@@ -120,6 +121,7 @@ def generate_event(
         max_frac = float(family_params.get('max_target_fraction', 0.8))
         min_ramp = float(family_params.get('min_ramp_hr', 0.05))
         max_r = min(abs_max_ramp, float(family_params.get('max_ramp_hr', abs_max_ramp)))
+        min_ramp = min(min_ramp, max_r)
         
         # Sample a target flow uniformly between the absolute envelope minimum 
         # and the calculated maximum fractional baseline.
@@ -142,6 +144,7 @@ def generate_event(
         max_frac = float(family_params.get('max_target_fraction', 5.0)) # 5.0 is a safe arbitrary multiplier
         min_ramp = float(family_params.get('min_ramp_hr', 0.10))
         max_r = min(abs_max_ramp, float(family_params.get('max_ramp_hr', abs_max_ramp)))
+        min_ramp = min(min_ramp, max_r)
         
         # Calculate target bounds, strictly capped by the physical envelope maximum
         target_min = min(baseline * min_frac, envelope_bounds.max * 0.99)
@@ -167,6 +170,7 @@ def generate_event(
     elif family == "hrm_withdrawal_change":
         min_ramp = float(family_params.get('min_ramp_hr', 0.01))
         max_r = min(abs_max_ramp, float(family_params.get('max_ramp_hr', abs_max_ramp)))
+        min_ramp = min(min_ramp, max_r)
         high_frac = float(family_params.get('high_baseline_target_fraction', 0.9))
         low_frac = float(family_params.get('low_baseline_target_fraction', 1.1))
         
@@ -196,6 +200,7 @@ def generate_event(
         max_frac = float(family_params.get('max_target_fraction', 0.85))
         min_ramp = float(family_params.get('min_ramp_hr', 0.05))
         max_r = min(abs_max_ramp, float(family_params.get('max_ramp_hr', abs_max_ramp)))
+        min_ramp = min(min_ramp, max_r)
         
         # Calculate maximum target, bounded by the intersection envelope
         target_max = max(envelope_bounds.min * 1.01, baseline * max_frac)
@@ -215,6 +220,7 @@ def generate_event(
     elif family == "maintenance_intervention":
         min_ramp = float(family_params.get('min_ramp_hr', 0.1))
         max_r = min(abs_max_ramp, float(family_params.get('max_ramp_hr', 0.5)))
+        min_ramp = min(min_ramp, max_r)
         min_hold = float(family_params.get('min_hold_hr', 1.0))
         max_hold = float(family_params.get('max_hold_hr', 4.0))
         
