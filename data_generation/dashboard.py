@@ -63,22 +63,62 @@ with tab_global:
         col1, col2, col3 = st.columns(3)
         col1.metric("Total Scenarios", len(m_df))
         
-        success_rate = (len(m_df[m_df['status'] == 'success']) / len(m_df)) * 100
+        success_rate = (len(m_df[m_df['status'] == 'ACCEPTED']) / len(m_df)) * 100
         col2.metric("Simulation Success Rate", f"{success_rate:.1f}%")
         
         col3.metric("Dataset Families", len(m_df['scenario_family'].unique()))
         
-        st.markdown("### Split Distribution")
-        split_counts = m_df['split'].value_counts().reset_index()
-        split_counts.columns = ['Split', 'Count']
-        fig = px.pie(split_counts, values='Count', names='Split', hole=0.4, color_discrete_sequence=px.colors.sequential.Teal)
-        st.plotly_chart(fig, use_container_width=True)
-        
-        st.markdown("### Scenario Status")
-        status_counts = m_df['status'].value_counts().reset_index()
-        status_counts.columns = ['Status', 'Count']
-        fig2 = px.bar(status_counts, x='Status', y='Count', color='Status')
-        st.plotly_chart(fig2, use_container_width=True)
+        st.markdown("---")
+        # Row 1 of charts
+        c1, c2 = st.columns(2)
+        with c1:
+            st.markdown("### Family Distribution (Accepted Only)")
+            accepted_df = m_df[m_df['status'] == 'ACCEPTED']
+            if not accepted_df.empty:
+                fam_counts = accepted_df['scenario_family'].value_counts().reset_index()
+                fam_counts.columns = ['Family', 'Count']
+                fig_fam = px.pie(fam_counts, values='Count', names='Family', hole=0.4, color_discrete_sequence=px.colors.sequential.Teal)
+                st.plotly_chart(fig_fam, use_container_width=True)
+            else:
+                st.info("No accepted scenarios.")
+                
+        with c2:
+            st.markdown("### Pattern Distribution (Accepted Only)")
+            if not accepted_df.empty and 'pattern' in accepted_df.columns:
+                pat_counts = accepted_df['pattern'].value_counts().reset_index()
+                pat_counts.columns = ['Pattern', 'Count']
+                fig_pat = px.bar(pat_counts, x='Pattern', y='Count', color='Pattern')
+                st.plotly_chart(fig_pat, use_container_width=True)
+            else:
+                st.info("Pattern data not available.")
+
+        # Row 2 of charts
+        c3, c4 = st.columns(2)
+        with c3:
+            st.markdown("### Split Distribution")
+            split_counts = m_df['split'].value_counts().reset_index()
+            split_counts.columns = ['Split', 'Count']
+            fig_split = px.pie(split_counts, values='Count', names='Split', hole=0.4, color_discrete_sequence=px.colors.sequential.Plotly3)
+            st.plotly_chart(fig_split, use_container_width=True)
+            
+        with c4:
+            st.markdown("### Rejection Reasons")
+            rejected_df = m_df[m_df['status'] == 'REJECTED']
+            if not rejected_df.empty and 'reason' in rejected_df.columns:
+                # Some reasons are pipe separated if multiple failed
+                all_reasons = []
+                for r in rejected_df['reason'].dropna():
+                    all_reasons.extend(r.split('|'))
+                if all_reasons:
+                    reason_df = pd.Series(all_reasons).value_counts().reset_index()
+                    reason_df.columns = ['Reason', 'Count']
+                    fig_reason = px.bar(reason_df, x='Count', y='Reason', orientation='h', color='Count', color_continuous_scale='Reds')
+                    fig_reason.update_layout(yaxis={'categoryorder':'total ascending'})
+                    st.plotly_chart(fig_reason, use_container_width=True)
+                else:
+                    st.info("No specific rejection reasons logged.")
+            else:
+                st.info("No rejected scenarios.")
         
         st.markdown("### Raw Manifest Data")
         st.dataframe(m_df.head(100))
@@ -122,6 +162,7 @@ with tab_traj:
                 scenario_type = "Unknown"
                 scenario_pattern = "Unknown"
                 scenario_split = "Unknown"
+                rejection_reason = None
                 if not m_df.empty:
                     m_row = m_df[m_df['scenario_id'] == selected_traj_name]
                     if not m_row.empty:
@@ -131,9 +172,11 @@ with tab_traj:
                         if 'split' in m_row.columns:
                             scenario_split = m_row.iloc[0]['split']
                         if m_row.iloc[0]['status'] != 'ACCEPTED':
-                            reason = m_row.iloc[0]['reason']
-                            scenario_type = f"🚨 [REJECTED] {scenario_type} | Reason: {reason}"
+                            rejection_reason = m_row.iloc[0].get('reason', 'Unknown failure')
+                            
                 st.markdown(f"### Exploring Scenario: {selected_traj_name}")
+                if rejection_reason:
+                    st.error(f"🚨 **REJECTED SCENARIO:** {rejection_reason}")
                 st.markdown(f"**Family:** {scenario_type} | **Pattern:** {scenario_pattern} | **Split:** {scenario_split}")
                 
                 col1, col2 = st.columns(2)
