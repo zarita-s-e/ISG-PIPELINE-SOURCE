@@ -144,6 +144,69 @@ def generate_report(output_dir: str):
             report_lines.append(f"  Max:  {series.max():.2f} {unit}")
             report_lines.append(f"  Mean: {series.mean():.2f} {unit}")
             
+    # ---------------------------------------------------------
+    # WINDOW STATISTICS
+    # ---------------------------------------------------------
+    window_files = [f for f in parquet_files if f.name.endswith('_windows.parquet')]
+    if window_files:
+        report_lines.append(f"")
+        report_lines.append(f"--- WINDOW STATISTICS ---")
+        report_lines.append(f"Total Window Files Found: {len(window_files)}")
+        
+        try:
+            import duckdb
+            total_windows = 0
+            w_classes = {'steady_state': 0, 'mild_transient': 0, 'heavy_transient': 0}
+            partitions = {}
+            total_window_datapoints = 0
+            
+            print("Aggregating window statistics...")
+            for f in window_files:
+                try:
+                    # DuckDB allows fast aggregation without loading the entire file into memory
+                    # Query unique window_ids to count exact windows
+                    query = f"SELECT window_id, MAX(window_class) as w_class, COUNT(*) as pts FROM '{f}' GROUP BY window_id"
+                    df_w = duckdb.query(query).df()
+                    
+                    total_windows += len(df_w)
+                    total_window_datapoints += df_w['pts'].sum()
+                    
+                    if 'w_class' in df_w.columns:
+                        for wc in df_w['w_class'].dropna():
+                            w_classes[wc] = w_classes.get(wc, 0) + 1
+                            
+                    # Query partitions to see breakdown of history vs targets
+                    q_part = f"SELECT partition, COUNT(*) as cnt FROM '{f}' GROUP BY partition"
+                    df_p = duckdb.query(q_part).df()
+                    if 'partition' in df_p.columns:
+                        for _, row in df_p.iterrows():
+                            partitions[row['partition']] = partitions.get(row['partition'], 0) + row['cnt']
+                except Exception as e:
+                    # Ignore schema mismatches for older files silently or handle gracefully
+                    pass
+                    
+            report_lines.append(f"Total ML Windows Generated: {total_windows:,}")
+            report_lines.append(f"Total ML Window Datapoints: {total_window_datapoints:,}")
+            if total_windows > 0:
+                report_lines.append(f"Average Datapoints per Window: {total_window_datapoints / total_windows:.1f}")
+                
+            report_lines.append(f"")
+            report_lines.append(f"Window Classifications:")
+            for wc, count in w_classes.items():
+                if count > 0:
+                    pct = (count / total_windows) * 100 if total_windows > 0 else 0
+                    report_lines.append(f"  - {wc}: {count:,} ({pct:.1f}%)")
+                    
+            report_lines.append(f"")
+            report_lines.append(f"Datapoints by Partition (History vs Target):")
+            total_pts = sum(partitions.values())
+            for part, count in partitions.items():
+                pct = (count / total_pts) * 100 if total_pts > 0 else 0
+                report_lines.append(f"  - {part}: {count:,} ({pct:.1f}%)")
+                
+        except Exception as e:
+            report_lines.append(f"Error processing windows statistics: {e}")
+
     report_lines.append(f"================================================================================")
         
     # Commit the text report to disk

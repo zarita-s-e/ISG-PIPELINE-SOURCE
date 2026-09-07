@@ -26,6 +26,45 @@ includes:
   - windows.yaml       # Defines machine learning window extraction settings
   - validation.yaml    # Defines the acceptance criteria for generated scenarios
 
+# ==============================================================================
+# GLOBAL SIMULATION SETTINGS
+# ------------------------------------------------------------------------------
+# These settings override defaults for the data generation process itself.
+# ==============================================================================
+
+# Determines whether to save the massive internal 2D matrices (pressures, flows, 
+# temperatures at all pipeline grid nodes) into the output parquets. 
+# If false, only the boundary nodes (Inlet KBA and Outlet HRM) and total 
+# linepack are saved, dramatically reducing dataset storage size.
+save_full_state: false
+
+# Determines the ratio for 'Class A' data if the dataset is used for classification.
+# (Currently defaults to 0.5 for balanced classes if applied downstream).
+class_a_ratio: 0.5
+
+# ==============================================================================
+# INITIALIZATION (WARM-UP) SETTINGS
+# ------------------------------------------------------------------------------
+# Every simulation starts with a strict steady-state hold period to allow any 
+# internal fluid waves from the ODE initial-condition solver to fully dissipate 
+# before any historical patterns or events begin.
+# ==============================================================================
+steady_hold:
+  # The duration of this mandatory warmup phase (in minutes).
+  duration_minutes: 30.0
+  
+  # Tolerances for numerical stability during warmup. 
+  # If any variable's fluctuation exceeds these fractional tolerances, 
+  # the scenario may be flagged as unstable and rejected.
+  tolerances:
+    KBA_P: 0.01
+    KBA_Q: 0.01
+    KBA_T: 0.01
+    HRM_P: 0.01
+    HRM_Q: 0.01
+    HRM_T: 0.01
+    linepack: 0.01
+
 # We can override anything here if we want:
 # For example, overriding the number of nodes in the simulator:
 # simulator:

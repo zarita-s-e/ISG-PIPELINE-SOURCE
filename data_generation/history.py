@@ -63,10 +63,8 @@ def generate_history(
         dyn_times = np.linspace(0, duration_hr, num_steps).tolist()
         dyn_values = []
         for _ in dyn_times:
-            # Inject normally distributed noise (1% std deviation of baseline)
-            noise = float(rng.normal(0, baseline * 0.01))
-            # Clip to physical envelope
-            val = np.clip(baseline + noise, envelope_bounds.min, envelope_bounds.max)
+            # Synthetic noise removed as per user request
+            val = baseline
             dyn_values.append(float(val))
             
         # Hard constraint: Must start and end exactly on the baseline

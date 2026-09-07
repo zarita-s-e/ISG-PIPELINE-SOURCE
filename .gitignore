@@ -19,3 +19,8 @@ data_generation/event_showcase/
 # IDEs
 .idea/
 .vscode/
+
+# Generated Datasets
+data/*_run*/
+data/*_dataset*/
+data/test_generation/

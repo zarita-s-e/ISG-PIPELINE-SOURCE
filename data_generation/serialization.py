@@ -37,8 +37,11 @@ def save_trajectory(
         'linepack_kg': result.linepack
     })
     
-    # Calculate instantaneous delta linepack from boundary flows
-    df['delta_linepack_kg_s'] = df['kba_flow_kg_s'] - df['hrm_flow_kg_s']
+    # Net boundary mass flow: positive = net inflow (packing), negative = net outflow (unpacking)
+    # NOTE: This is NOT the actual linepack rate d(linepack)/dt, but rather the instantaneous
+    # difference between inlet and outlet mass flows. Due to gas compressibility and wave
+    # propagation delays, the actual linepack change rate differs from this quantity.
+    df['net_boundary_flow_kg_s'] = df['kba_flow_kg_s'] - df['hrm_flow_kg_s']
     
     # 2. Append internal spatial nodes if they were saved in the result
     extra_cols = {}
@@ -95,52 +98,61 @@ def compute_and_save_normalization(manifest_dir: Path) -> None:
     these statistics now, downstream ML frameworks can trivially apply StandardScaling 
     or MinMaxScaling to the dataset.
     """
-    manifest_path = manifest_dir / "manifest.parquet"
-    if not manifest_path.exists():
-        return
-        
-    df = pd.read_parquet(manifest_path)
-    
-    # CRITICAL: We only normalize based on the training split. 
-    # Normalizing using the test split would constitute data leakage.
-    train_cases = df[(df['split'] == 'train') & (df['status'] == 'ACCEPTED')]
-    
-    if train_cases.empty:
-        return
-        
-    all_data = []
-    for out_path in train_cases['output_path']:
-        try:
-            p = Path(out_path)
-            if not p.is_absolute():
-                p = manifest_dir / p
-            if p.exists():
-                traj = pd.read_parquet(p)
-                all_data.append(traj)
-        except Exception as e:
-            print(f"Failed to read {out_path} for normalization: {e}")
+    try:
+        manifest_path = manifest_dir / "manifest.parquet"
+        if not manifest_path.exists():
+            return
             
-    if not all_data:
-        return
+        df = pd.read_parquet(manifest_path)
         
-    # Aggregate millions of rows across all training files
-    combined = pd.concat(all_data, ignore_index=True)
-    cols_to_normalize = [c for c in combined.columns if c != 'time_s']
-    
-    stats = {}
-    for c in cols_to_normalize:
-        stats[c] = {
-            "mean": float(combined[c].mean()),
-            "std": float(combined[c].std()),
-            "min": float(combined[c].min()),
-            "max": float(combined[c].max()),
-            "p05": float(combined[c].quantile(0.05)), # Robust Min
-            "p95": float(combined[c].quantile(0.95))  # Robust Max
-        }
+        # CRITICAL: We only normalize based on the training split. 
+        # Normalizing using the test split would constitute data leakage.
+        train_cases = df[(df['split'] == 'train') & (df['status'] == 'ACCEPTED')]
+        print(f"Found {len(train_cases)} accepted training trajectories for normalization.")
         
-    meta_dir = manifest_dir / "metadata"
-    meta_dir.mkdir(parents=True, exist_ok=True)
-    
-    # Save statistics for the PyTorch dataloader to consume later
-    with open(meta_dir / "normalization.json", "w") as f:
-        json.dump(stats, f, indent=2)
+        if train_cases.empty:
+            return
+            
+        all_data = []
+        for out_path in train_cases['output_path']:
+            try:
+                p = Path(out_path)
+                if not p.is_absolute():
+                    # Check if it exists relative to current working directory first
+                    if not p.exists():
+                        # Fallback: try relative to manifest_dir
+                        p = manifest_dir / p
+                    traj = pd.read_parquet(p)
+                    all_data.append(traj)
+            except Exception as e:
+                print(f"Failed to read {out_path} for normalization: {e}")
+                
+        if not all_data:
+            print("WARNING: No training data could be loaded for normalization.")
+            return
+            
+        # Aggregate millions of rows across all training files
+        combined = pd.concat(all_data, ignore_index=True)
+        cols_to_normalize = [c for c in combined.columns if c != 'time_s']
+        
+        stats = {}
+        for c in cols_to_normalize:
+            stats[c] = {
+                "mean": float(combined[c].mean()),
+                "std": float(combined[c].std()),
+                "min": float(combined[c].min()),
+                "max": float(combined[c].max()),
+                "p05": float(combined[c].quantile(0.05)), # Robust Min
+                "p95": float(combined[c].quantile(0.95))  # Robust Max
+            }
+            
+        meta_dir = manifest_dir / "metadata"
+        meta_dir.mkdir(parents=True, exist_ok=True)
+        
+        print(f"Computed normalization statistics for {len(cols_to_normalize)} columns across {len(all_data)} trajectories.")
+        # Save statistics for the PyTorch dataloader to consume later
+        with open(meta_dir / "normalization.json", "w") as f:
+            json.dump(stats, f, indent=2)
+        print("Success: normalization statistics saved.")
+    except Exception as e:
+        print(f"Error computing normalization: {e}")

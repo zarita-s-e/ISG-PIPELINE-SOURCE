@@ -1,0 +1,273 @@
+import streamlit as st
+import pandas as pd
+import duckdb
+from pathlib import Path
+import plotly.graph_objects as go
+import plotly.express as px
+from PIL import Image
+
+st.set_page_config(page_title="ISG PIPELINE SML Dataset Explorer", layout="wide")
+
+script_dir = Path(__file__).parent
+assets_path = script_dir.parent / "assets" / "In-Salah-Gas-Bordered.png"
+if assets_path.exists():
+    img = Image.open(assets_path)
+    col1, col2, col3 = st.columns([1, 2, 1])
+    with col2:
+        st.image(img, use_container_width=True)
+    
+st.markdown("<h1 style='text-align: center;'>ISG PIPELINE SML Dataset Explorer</h1>", unsafe_allow_html=True)
+st.markdown("---")
+
+default_path = "/home/zarita/Desktop/ISG PIPELINE/KBA-HRM PIPELINE (STABLE 3-9-26)/data/full_dataset_run_1000"
+
+col_path, col_split = st.columns([3, 1])
+with col_path:
+    dataset_path = st.text_input("Dataset Path", value=default_path)
+with col_split:
+    splits = ["train", "validation", "test"]
+    split = st.selectbox("Select Split for Trajectories/Windows", splits)
+base_dir = Path(dataset_path)
+
+if not base_dir.exists():
+    st.error(f"Directory not found: {base_dir}")
+    st.stop()
+
+# --- Common Loading Functions ---
+@st.cache_data
+def load_parquet_duckdb(filepath):
+    try:
+        return duckdb.query(f"SELECT * FROM '{filepath}'").df()
+    except Exception as e:
+        return pd.DataFrame()
+
+m_df = pd.DataFrame()
+manifest_path = base_dir / "manifest.parquet"
+if manifest_path.exists():
+    m_df = load_parquet_duckdb(str(manifest_path))
+
+# Create tabs
+tab_global, tab_traj, tab_windows, tab_config = st.tabs([
+    "Global Overview", 
+    "Scenario Trajectories", 
+    "Window Explorer",
+    "Configuration Parameters"
+])
+
+# ==========================================
+# TAB 1: GLOBAL OVERVIEW
+# ==========================================
+with tab_global:
+    st.header("Dataset Global Overview")
+    if not m_df.empty:
+        col1, col2, col3 = st.columns(3)
+        col1.metric("Total Scenarios", len(m_df))
+        
+        success_rate = (len(m_df[m_df['status'] == 'success']) / len(m_df)) * 100
+        col2.metric("Simulation Success Rate", f"{success_rate:.1f}%")
+        
+        col3.metric("Dataset Families", len(m_df['scenario_family'].unique()))
+        
+        st.markdown("### Split Distribution")
+        split_counts = m_df['split'].value_counts().reset_index()
+        split_counts.columns = ['Split', 'Count']
+        fig = px.pie(split_counts, values='Count', names='Split', hole=0.4, color_discrete_sequence=px.colors.sequential.Teal)
+        st.plotly_chart(fig, use_container_width=True)
+        
+        st.markdown("### Scenario Status")
+        status_counts = m_df['status'].value_counts().reset_index()
+        status_counts.columns = ['Status', 'Count']
+        fig2 = px.bar(status_counts, x='Status', y='Count', color='Status')
+        st.plotly_chart(fig2, use_container_width=True)
+        
+        st.markdown("### Raw Manifest Data")
+        st.dataframe(m_df.head(100))
+    else:
+        st.warning("Manifest file is empty or not found.")
+
+# ==========================================
+# (Sidebar controls moved to top header)
+# ==========================================
+# ==========================================
+# TAB 2: SCENARIO TRAJECTORIES
+# ==========================================
+with tab_traj:
+    st.header("Raw Physics Trajectories")
+    traj_dir = base_dir / split / "trajectories"
+    if not traj_dir.exists():
+        st.warning(f"No trajectories directory found at {traj_dir}")
+    else:
+        traj_files = list(traj_dir.glob("*.parquet"))
+        if not traj_files:
+            st.warning(f"No parquet files found in {traj_dir}")
+        else:
+            traj_files = sorted(traj_files, key=lambda x: x.stem)
+            traj_names = [f.stem for f in traj_files]
+            
+            import random
+            col_sel, col_btn = st.columns([4, 1])
+            with col_btn:
+                st.write("")
+                st.write("")
+                if st.button("🎲 Random Scenario", key="btn_rand_traj"):
+                    st.session_state.traj_select = random.choice(traj_names)
+            with col_sel:
+                selected_traj_name = st.selectbox("Select Trajectory", traj_names, key="traj_select")
+            
+            t_file = traj_dir / f"{selected_traj_name}.parquet"
+            with st.spinner(f"Loading {selected_traj_name}..."):
+                t_df = load_parquet_duckdb(str(t_file))
+                
+            if not t_df.empty:
+                scenario_type = "Unknown"
+                if not m_df.empty:
+                    m_row = m_df[m_df['scenario_id'] == selected_traj_name]
+                    if not m_row.empty:
+                        scenario_type = m_row.iloc[0]['scenario_family']
+                st.markdown(f"### Exploring Scenario: {selected_traj_name} | Type: {scenario_type}")
+                
+                col1, col2 = st.columns(2)
+                col1.metric("Total Datapoints (Simulation Steps)", len(t_df))
+                col2.metric("Simulation Duration (Hours)", f"{t_df['time_s'].max() / 3600.0:.2f}")
+                
+                # Plot Continuous Physics
+                def plot_continuous(df, y_cols, title, y_label, scale=1.0):
+                    fig = go.Figure()
+                    colors = ['#00BFFF', '#FF8C00', '#00FF7F', '#FF1493']
+                    valid_cols = [c for c in y_cols if c in df.columns]
+                    if not valid_cols: return None
+                    
+                    for i, col in enumerate(valid_cols):
+                        fig.add_trace(go.Scatter(x=df['time_s']/3600.0, y=df[col]*scale, mode='lines', name=col, line=dict(color=colors[i%len(colors)])))
+                    fig.update_layout(title=title, xaxis_title="Time (hours)", yaxis_title=y_label, template="plotly_dark", height=400, margin=dict(l=20, r=20, t=40, b=20))
+                    return fig
+                
+                fig_p = plot_continuous(t_df, ['kba_pressure_Pa', 'hrm_pressure_Pa'], "Continuous Pressures (bar)", "Pressure (bar)", scale=1e-5)
+                if fig_p: st.plotly_chart(fig_p, use_container_width=True)
+                
+                fig_f = plot_continuous(t_df, ['kba_flow_kg_s', 'hrm_flow_kg_s'], "Continuous Mass Flow (kg/s)", "Flow (kg/s)")
+                if fig_f: st.plotly_chart(fig_f, use_container_width=True)
+                
+                fig_l = plot_continuous(t_df, ['linepack_kg'], "Continuous Linepack (kg)", "Linepack (kg)")
+                if fig_l: st.plotly_chart(fig_l, use_container_width=True)
+
+# ==========================================
+# TAB 3: WINDOW EXPLORER
+# ==========================================
+with tab_windows:
+    st.header("ML Windows Explorer")
+    windows_dir = base_dir / split / "windows"
+    if not windows_dir.exists():
+        st.warning(f"No windows directory found at {windows_dir}")
+    else:
+        window_files = list(windows_dir.glob("*_windows.parquet"))
+        if not window_files:
+            st.warning(f"No parquet files found in {windows_dir}")
+        else:
+            window_files = sorted(window_files, key=lambda x: x.stem)
+            scenario_names = [f.stem for f in window_files]
+            
+            # Use same scenario if possible, else first
+            default_idx = scenario_names.index(f"{selected_traj_name}_windows") if 'selected_traj_name' in locals() and f"{selected_traj_name}_windows" in scenario_names else 0
+            
+            selected_scenario_name = st.selectbox("Select Scenario Window File", scenario_names, index=default_idx, key="win_select")
+            
+            w_file = windows_dir / f"{selected_scenario_name}.parquet"
+            with st.spinner(f"Loading {selected_scenario_name}..."):
+                df = load_parquet_duckdb(str(w_file))
+                
+            if not df.empty and 'window_id' in df.columns:
+                window_ids = sorted(df['window_id'].unique().tolist())
+                
+                import random
+                col_sel_w, col_btn_w = st.columns([4, 1])
+                with col_btn_w:
+                    st.write("")
+                    st.write("")
+                    if st.button("🎲 Random Window", key="btn_rand_win"):
+                        st.session_state.win_id_select = random.choice(window_ids)
+                with col_sel_w:
+                    selected_window = st.selectbox("Select Window ID", window_ids, key="win_id_select")
+                    
+                w_df = df[df['window_id'] == selected_window]
+                
+                scenario_id = selected_scenario_name.replace('_windows', '')
+                scenario_type = "Unknown"
+                if not m_df.empty:
+                    m_row = m_df[m_df['scenario_id'] == scenario_id]
+                    if not m_row.empty:
+                        scenario_type = m_row.iloc[0]['scenario_family']
+                st.markdown(f"### Exploring Window: {selected_window} | Scenario Type: {scenario_type}")
+                
+                col1, col2, col3 = st.columns(3)
+                w_class_display = w_df['window_class'].iloc[0] if 'window_class' in w_df.columns else "N/A (Old Format)"
+                mode_display = w_df['mode'].iloc[0] if 'mode' in w_df.columns else "N/A (Old Format)"
+                col1.metric("Window Class", w_class_display)
+                col2.metric("Scenario Mode", mode_display)
+                col3.metric("Total Datapoints", len(w_df))
+                
+                def plot_timeseries(df, y_cols, title, y_label):
+                    fig = go.Figure()
+                    if 'partition' in df.columns:
+                        partitions = df['partition'].unique()
+                        colors = ['#00BFFF', '#FF8C00', '#00FF7F', '#FF1493']
+                        for i, col in enumerate(y_cols):
+                            if col not in df.columns: continue
+                            for part in partitions:
+                                part_df = df[df['partition'] == part]
+                                dash = 'solid' if part == 'history' else ('dashdot' if part == 'future_prescribed_inputs' else 'dot')
+                                fig.add_trace(go.Scatter(x=part_df['time_s'] / 3600.0, y=part_df[col], mode='lines', name=f"{col} ({part})", line=dict(color=colors[i % len(colors)], dash=dash, width=2)))
+                        hist_df = df[df['partition'] == 'history']
+                        if not hist_df.empty:
+                            cutoff_time = hist_df['time_s'].max() / 3600.0
+                            fig.add_vline(x=cutoff_time, line_width=2, line_dash="dash", line_color="red")
+                            fig.add_annotation(x=cutoff_time, y=1, yref="paper", text="Future Prediction Starts", showarrow=False, bgcolor="red", font=dict(color="white"))
+                    else:
+                        for col in y_cols:
+                            if col in df.columns: fig.add_trace(go.Scatter(x=df['time_s'] / 3600.0, y=df[col], mode='lines', name=col))
+                    fig.update_layout(title=title, xaxis_title="Time (hours relative to window start)", yaxis_title=y_label, template="plotly_dark", height=400, margin=dict(l=20, r=20, t=40, b=20))
+                    return fig
+                
+                p_cols = [c for c in ['kba_pressure_Pa', 'hrm_pressure_Pa'] if c in w_df.columns]
+                if p_cols: st.plotly_chart(plot_timeseries(w_df, p_cols, "Pressure Timeseries", "Pressure (Pa)"), use_container_width=True)
+                
+                f_cols = [c for c in ['kba_flow_kg_s', 'hrm_flow_kg_s'] if c in w_df.columns]
+                if f_cols: st.plotly_chart(plot_timeseries(w_df, f_cols, "Mass Flow Timeseries", "Flow (kg/s)"), use_container_width=True)
+                
+                l_cols = [c for c in ['linepack_kg'] if c in w_df.columns]
+                if l_cols: st.plotly_chart(plot_timeseries(w_df, l_cols, "Linepack Timeseries", "Linepack (kg)"), use_container_width=True)
+
+# ==========================================
+# TAB 4: CONFIGURATION PARAMETERS
+# ==========================================
+with tab_config:
+    st.header("Pipeline Generation Configuration")
+    st.markdown("Detailed parameter boundaries and physics constraints used during data generation.")
+    
+    import yaml
+    
+    # Locate the configs directory relative to this script
+    script_dir = Path(__file__).parent
+    configs_dir = script_dir / "configs"
+    
+    if configs_dir.exists():
+        yaml_files = list(configs_dir.glob("*.yaml"))
+        if yaml_files:
+            # Create sub-tabs for each config file for cleaner layout
+            config_tabs = st.tabs([f.stem.title() for f in yaml_files])
+            
+            for i, y_file in enumerate(yaml_files):
+                with config_tabs[i]:
+                    try:
+                        with open(y_file, 'r') as f:
+                            yaml_data = yaml.safe_load(f)
+                            
+                        # Use Streamlit's built in JSON/Dict viewer which is very clean
+                        st.json(yaml_data, expanded=2)
+                    except Exception as e:
+                        st.error(f"Failed to parse {y_file.name}: {e}")
+        else:
+            st.warning(f"No YAML configuration files found in {configs_dir}")
+    else:
+        st.warning(f"Configs directory not found at {configs_dir}")
+

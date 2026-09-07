@@ -147,6 +147,25 @@ def _sample_scenarios(config, n_scenarios, seed, args=None):
         )
         scenarios.append(s)
         
+    # Stratified re-assignment: ensure each scenario_family is proportionally
+    # represented across train/validation/test splits
+    if not args.split:
+        from collections import defaultdict
+        family_groups = defaultdict(list)
+        for s in scenarios:
+            family_groups[s.scenario_family].append(s)
+        
+        split_labels = []
+        for family, group in family_groups.items():
+            n = len(group)
+            n_train = max(1, int(n * config.splitting.train))
+            n_val = max(1, int(n * config.splitting.validation)) if n > 2 else 0
+            n_test = n - n_train - n_val
+            family_splits = ['train'] * n_train + ['validation'] * n_val + ['test'] * n_test
+            rng.shuffle(family_splits)
+            for s, sp in zip(group, family_splits):
+                s.split = sp
+
     return scenarios
 
 def cmd_generate(args):
@@ -250,7 +269,7 @@ def cmd_generate(args):
         if p.exists():
             import pandas as pd
             traj_df = pd.read_parquet(p)
-            windows = generate_windows(traj_df, sid, config.windows)
+            windows = generate_windows(traj_df, sid, config.windows, seed=hash(sid) % (2**32))
             if windows:
                 win_path = output_dir / split / "windows" / f"{sid}_windows.parquet"
                 save_windows(windows, str(win_path))

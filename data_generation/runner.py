@@ -207,10 +207,6 @@ def run_single_scenario(scenario: Scenario, config: GenerationConfig) -> Simulat
                 sim_config=simulation,
                 data_files_config=data_files,
                 boundary_conditions_override=bc,
-                kc_multiplier=config.simulator.kc_multiplier,
-                kc_model=None, 
-                drift_info={'enabled': False}, # We do not use empirical drift in synthetic generation
-                verbose=False,
                 fixed_mass_flow=True
             )
         
@@ -241,17 +237,7 @@ def run_single_scenario(scenario: Scenario, config: GenerationConfig) -> Simulat
         full_m = results['mass_flows'] if config.save_full_state else None
         full_t = results.get('temperatures') if config.save_full_state else None
         
-        # Apply synthetic gaussian noise if configured (simulating sensor noise for ML robustness)
-        if config.noise.get('enabled', False):
-            rng = np.random.default_rng(scenario.seed)
-            def add_noise(arr, amplitude=0.01):
-                return arr + rng.normal(0, np.mean(np.abs(arr)) * amplitude, size=arr.shape)
-                
-            kba_p = add_noise(kba_p, 0.005)
-            hrm_p = add_noise(hrm_p, 0.005)
-            kba_m = add_noise(kba_m, 0.01)
-            hrm_m = add_noise(hrm_m, 0.01)
-        
+        # Synthetic noise injection removed as per user request
         return SimulationResult(
             status="SUCCESS",
             reason="",

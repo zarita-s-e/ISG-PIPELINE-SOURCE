@@ -52,7 +52,15 @@ state_continuity_pressure:
 # Physical bounds for total pipeline gas inventory (Line Pack).
 linepack_bounds:
   enabled: true
+  
+  # The target linepack mass at nominal steady-state operation.
+  # This serves as a reference point for linepack dynamics calculations.
+  nominal_target_kg: 28300115.6
+  
+  # Absolute minimum acceptable linepack (e.g., pipeline is nearly empty).
   min_tonnes: 5000.0
+  
+  # Absolute maximum acceptable linepack (e.g., pipeline over-pressurization risk).
   max_tonnes: 50000.0
 
 # Maximum allowable acceleration of flow (filtering numerical spikes).

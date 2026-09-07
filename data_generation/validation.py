@@ -196,7 +196,48 @@ def validate_result(result: SimulationResult, scenario: Scenario, config: Genera
             reasons.append(f"Min delivery pressure violated: {min_deliv/1e5:.1f} bar")
 
     # ---------------------------------------------------------
-    # 14. Full Duration Integrity
+    # 14. Numeric Instability (Ringing and TV)
+    # ---------------------------------------------------------
+    if len(result.times) > 2:
+        max_flips = int(0.10 * len(result.times))
+        
+        def check_flips(series, name):
+            diffs = np.diff(series)
+            non_zero = diffs[diffs != 0]
+            if len(non_zero) < 2: return True
+            flips = np.sum(non_zero[:-1] * non_zero[1:] < 0)
+            if flips > max_flips:
+                reasons.append(f"Numeric instability (Ringing) in {name}: {flips} flips > allowed {max_flips}")
+                return False
+            return True
+            
+        def check_tv(series, name, max_ratio=5.0):
+            tv = np.sum(np.abs(np.diff(series)))
+            val_range = series.max() - series.min()
+            if val_range < 1e-3: return True # flat
+            ratio = tv / val_range
+            if ratio > max_ratio:
+                reasons.append(f"Numeric instability (TV) in {name}: TV/Range = {ratio:.1f} > {max_ratio}")
+                return False
+            return True
+            
+        instability_valid = True
+        for col, series in [
+            ('KBA_P', result.kba_pressure),
+            ('HRM_P', result.hrm_pressure),
+            ('KBA_Q', result.kba_flow),
+            ('HRM_Q', result.hrm_flow),
+            ('LINEPACK', result.linepack)
+        ]:
+            instability_valid &= check_flips(series, col)
+            instability_valid &= check_tv(series, col)
+            
+        checks["numeric_instability"] = instability_valid
+    else:
+        checks["numeric_instability"] = True
+
+    # ---------------------------------------------------------
+    # 15. Full Duration Integrity
     # ---------------------------------------------------------
     # Rejects scenarios where the solver crashed/aborted prior to reaching t_end
     if val.full_duration_required:
@@ -207,7 +248,7 @@ def validate_result(result: SimulationResult, scenario: Scenario, config: Genera
             reasons.append(f"Did not reach full duration: ended at {result.times[-1]:.1f}s, expected {scenario.simulation_end:.1f}s")
             
     # ---------------------------------------------------------
-    # 15. Steady-State Hold Validation
+    # 16. Steady-State Hold Validation
     # ---------------------------------------------------------
     # Confirms that the initial mandatory hold period was truly flat, proving
     # that the spatial marching initialisation successfully found an equilibrium.
@@ -219,8 +260,13 @@ def validate_result(result: SimulationResult, scenario: Scenario, config: Genera
             reasons.append("No data points in steady hold window")
         else:
             steady_check = True
-            def check_steady(arr, name, tolerance_pct, nominal):
+            def check_steady(arr, name, tolerance_pct, nominal, abs_tol=None):
                 val_range = arr.max() - arr.min()
+                if abs_tol is not None:
+                    if val_range > abs_tol:
+                        reasons.append(f"Steady hold failed for {name}: absolute drift {val_range:.3f} > allowed {abs_tol:.3f}")
+                        return False
+                        
                 allowed = tolerance_pct * abs(nominal)
                 if allowed == 0:
                     allowed = 1e-6
@@ -229,8 +275,8 @@ def validate_result(result: SimulationResult, scenario: Scenario, config: Genera
                     return False
                 return True
                 
-            steady_check &= check_steady(result.kba_flow[steady_mask], 'KBA_Q', config.steady_hold.tolerances['KBA_Q'], scenario.initial_conditions['mass_flow'])
-            steady_check &= check_steady(result.hrm_flow[steady_mask], 'HRM_Q', config.steady_hold.tolerances['HRM_Q'], scenario.initial_conditions['mass_flow'])
+            steady_check &= check_steady(result.kba_flow[steady_mask], 'KBA_Q', config.steady_hold.tolerances['KBA_Q'], scenario.initial_conditions['mass_flow'], abs_tol=0.1)
+            steady_check &= check_steady(result.hrm_flow[steady_mask], 'HRM_Q', config.steady_hold.tolerances['HRM_Q'], scenario.initial_conditions['mass_flow'], abs_tol=0.1)
             steady_check &= check_steady(result.kba_temperature[steady_mask], 'KBA_T', config.steady_hold.tolerances['KBA_T'], scenario.initial_conditions['T_inlet'])
             steady_check &= check_steady(result.hrm_temperature[steady_mask], 'HRM_T', config.steady_hold.tolerances['HRM_T'], scenario.initial_conditions['T_outlet'])
             steady_check &= check_steady(result.kba_pressure[steady_mask], 'KBA_P', config.steady_hold.tolerances['KBA_P'], scenario.initial_conditions['p_inlet'])

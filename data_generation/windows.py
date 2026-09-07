@@ -36,11 +36,15 @@ class MLWindow:
     
     # Dictionary containing contextual metadata (e.g., event labels)
     metadata: Dict[str, Any]
+    
+    # Classification of the window ('steady_state', 'mild_transient', 'heavy_transient')
+    window_class: str = "unknown"
 
 def generate_windows(
     trajectory_df: pd.DataFrame, 
     scenario_id: str,
-    config: WindowsConfig
+    config: WindowsConfig,
+    seed: int = None
 ) -> List[MLWindow]:
     """
     Sweep a sliding window across a continuous trajectory to generate discrete ML samples.
@@ -51,6 +55,8 @@ def generate_windows(
     time intervals. This function first interpolates the data onto a rigid, regular grid, 
     and then slices it into History and Target blocks without causing target leakage.
     """
+    
+    rng = np.random.default_rng(seed)
     
     # 1. Resample trajectory to ml_sampling_dt (e.g. 1 sample every 60s)
     df = trajectory_df.copy()
@@ -63,17 +69,17 @@ def generate_windows(
     # Create the rigid, regularly spaced time array
     target_times = np.arange(t_min, t_max + dt, dt)
     
-    # Perform linear interpolation onto the regular grid
-    resampled_df = pd.DataFrame({'time_s': target_times})
-    extra_cols = {}
-    for col in df.columns:
-        if col != 'time_s':
-            # np.interp performs piecewise linear interpolation
-            extra_cols[col] = np.interp(target_times, df['time_s'], df[col])
-            
-    if extra_cols:
-        interp_df = pd.DataFrame(extra_cols)
-        resampled_df = pd.concat([resampled_df, interp_df], axis=1)
+    # Perform strictly causal interpolation using forward fill
+    df_sorted = df.sort_values('time_s')
+    target_df_times = pd.DataFrame({'time_s': target_times})
+    
+    # merge_asof finds the last value in df_sorted where time_s <= target_times
+    resampled_df = pd.merge_asof(
+        target_df_times, 
+        df_sorted, 
+        on='time_s', 
+        direction='backward'
+    )
             
     resampled_df.set_index('time_s', inplace=True)
     
@@ -116,13 +122,50 @@ def generate_windows(
         
         # Ensure we actually grabbed data before appending
         if len(history_df) > 0 and len(target_df) > 0:
+            
+            # -------------------------------------------------------------
+            # CLASSIFICATION & FILTERING
+            # -------------------------------------------------------------
+            if 'kba_pressure_Pa' in target_df.columns:
+                p_col = 'kba_pressure_Pa'
+            elif 'hrm_pressure_Pa' in target_df.columns:
+                p_col = 'hrm_pressure_Pa'
+            else:
+                p_col = None
+                
+            p_delta = target_df[p_col].max() - target_df[p_col].min() if p_col else 0.0
+            
+            f_delta = 0.0
+            for f_col in ['kba_flow_kg_s', 'hrm_flow_kg_s']:
+                if f_col in target_df.columns:
+                    f_delta = max(f_delta, target_df[f_col].max() - target_df[f_col].min())
+            
+            if p_delta < 50000.0:
+                w_class = "steady_state"
+            elif p_delta > 300000.0 or f_delta > 15.0:
+                w_class = "heavy_transient"
+            else:
+                w_class = "mild_transient"
+            
+            # Filter steady state windows to prevent test benchmark skew by ss prediction domination.
+            # Keep explicitly stable scenarios.
+            keep_ratio = getattr(config, 'keep_steady_state_ratio', 0.05)
+            is_stable_scenario = ("stable" in scenario_id.lower() or 
+                                  getattr(config, 'mode', '') == "stable")
+            
+            if w_class == "steady_state" and not is_stable_scenario:
+                if rng.random() > keep_ratio:
+                    current_t += stride_s
+                    continue
+                    
             window = MLWindow(
                 scenario_id=scenario_id,
                 t_start=current_t,
                 mode=config.mode if hasattr(config, 'mode') else "forecasting",
                 history_df=history_df.reset_index(), # Bring time_s back as a regular column
                 target_df=target_df.reset_index(),
-                metadata={}
+                metadata={},
+                window_class=w_class
             )
             windows.append(window)
             
@@ -151,7 +194,8 @@ def save_windows(windows: List[MLWindow], output_path: str):
             'window_id': i,
             'scenario_id': w.scenario_id,
             'window_t_start': w.t_start,
-            'mode': w.mode
+            'mode': w.mode,
+            'window_class': w.window_class
         }
         
         # 1. History Block (All available states up to time t)
