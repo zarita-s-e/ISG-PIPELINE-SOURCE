@@ -262,10 +262,21 @@ with tab_windows:
             window_files = sorted(window_files, key=lambda x: x.stem)
             scenario_names = [f.stem for f in window_files]
             
+            import random
+            
             # Use same scenario if possible, else first
             default_idx = scenario_names.index(f"{selected_traj_name}_windows") if 'selected_traj_name' in locals() and f"{selected_traj_name}_windows" in scenario_names else 0
             
-            selected_scenario_name = st.selectbox("Select Scenario Window File", scenario_names, index=default_idx, key="win_select")
+            col_sel_s, col_btn_s = st.columns([4, 1])
+            with col_btn_s:
+                st.write("")
+                st.write("")
+                if st.button("🎲 Global Random Window", key="btn_rand_global_win"):
+                    st.session_state.win_select = random.choice(scenario_names)
+                    st.session_state.force_random_win = True
+            
+            with col_sel_s:
+                selected_scenario_name = st.selectbox("Select Scenario Window File", scenario_names, index=default_idx, key="win_select")
             
             w_file = windows_dir / f"{selected_scenario_name}.parquet"
             with st.spinner(f"Loading {selected_scenario_name}..."):
@@ -274,12 +285,15 @@ with tab_windows:
             if not df.empty and 'window_id' in df.columns:
                 window_ids = sorted(df['window_id'].unique().tolist())
                 
-                import random
+                if st.session_state.get('force_random_win', False):
+                    st.session_state.win_id_select = random.choice(window_ids)
+                    st.session_state.force_random_win = False
+                
                 col_sel_w, col_btn_w = st.columns([4, 1])
                 with col_btn_w:
                     st.write("")
                     st.write("")
-                    if st.button("🎲 Random Window", key="btn_rand_win"):
+                    if st.button("🎲 Random Window (Current Scenario)", key="btn_rand_win"):
                         st.session_state.win_id_select = random.choice(window_ids)
                 with col_sel_w:
                     selected_window = st.selectbox("Select Window ID", window_ids, key="win_id_select")
