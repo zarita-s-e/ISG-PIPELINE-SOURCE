@@ -200,9 +200,9 @@ def validate_result(result: SimulationResult, scenario: Scenario, config: Genera
     # ---------------------------------------------------------
     if val.numeric_instability_enabled and len(result.times) > 2:
         total_duration_minutes = (result.times[-1] - result.times[0]) / 60.0
-        max_flips = int(val.numeric_instability_max_flips_per_30_min * (total_duration_minutes / 30.0))
         
-        def check_flips(series, name):
+        def check_flips(series, name, max_flips_per_30_min):
+            max_flips = int(max_flips_per_30_min * (total_duration_minutes / 30.0))
             diffs = np.diff(series)
             non_zero = diffs[diffs != 0]
             if len(non_zero) < 2: return True
@@ -212,8 +212,7 @@ def validate_result(result: SimulationResult, scenario: Scenario, config: Genera
                 return False
             return True
             
-        def check_tv(series, name):
-            max_ratio = val.numeric_instability_max_tv_ratio
+        def check_tv(series, name, max_ratio):
             tv = np.sum(np.abs(np.diff(series)))
             val_range = series.max() - series.min()
             if val_range < 1e-3: return True # flat
@@ -231,8 +230,17 @@ def validate_result(result: SimulationResult, scenario: Scenario, config: Genera
             ('HRM_Q', result.hrm_flow),
             ('LINEPACK', result.linepack)
         ]:
-            instability_valid &= check_flips(series, col)
-            instability_valid &= check_tv(series, col)
+            # Get specific thresholds for this column, with safe fallbacks if missing
+            thresholds = val.numeric_instability_thresholds.get(col)
+            if thresholds:
+                max_flips_per_30 = thresholds.max_flips_per_30_min
+                max_tv = thresholds.max_tv_ratio
+            else:
+                max_flips_per_30 = 10.0
+                max_tv = 5.0
+                
+            instability_valid &= check_flips(series, col, max_flips_per_30)
+            instability_valid &= check_tv(series, col, max_tv)
             
         checks["numeric_instability"] = instability_valid
     else:

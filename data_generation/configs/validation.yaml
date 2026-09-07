@@ -96,10 +96,20 @@ full_duration:
 numeric_instability:
   enabled: true
   
-  # Maximum allowed number of times a signal can flip its derivative sign per 30 minutes of simulation.
-  # If a signal flips more frequently than this rate, it indicates numerical ringing.
-  max_flips_per_30_min: 10
-  
-  # Maximum allowed ratio of Total Variation to the overall range of the signal.
-  # Higher values indicate excessive high-frequency jitter.
-  max_tv_ratio: 5.0
+  # Per-parameter configuration for maximum allowable ringing/flips and TV ratio.
+  thresholds:
+    KBA_P:
+      max_flips_per_30_min: 10
+      max_tv_ratio: 5.0
+    HRM_P:
+      max_flips_per_30_min: 10
+      max_tv_ratio: 5.0
+    KBA_Q:
+      max_flips_per_30_min: 20
+      max_tv_ratio: 10.0
+    HRM_Q:
+      max_flips_per_30_min: 20
+      max_tv_ratio: 10.0
+    LINEPACK:
+      max_flips_per_30_min: 5
+      max_tv_ratio: 2.0
