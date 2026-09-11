@@ -140,15 +140,6 @@ with tabs[0]:
     sim_json["t_end"] = t_end_hr * 3600.0
 
     st.markdown("---")
-    st.header("Classification Settings")
-    st.write("Control the ratio of clear 'Class A' FSM faults versus noisy 'Class B' faults.")
-    class_a_val = float(sim_yaml_raw.get("class_a_ratio", 0.5))
-    sim_yaml_raw["class_a_ratio"] = st.slider(
-        "Class A Ratio (FSM Clean Baseline)", 
-        0.0, 1.0, value=class_a_val, step=0.01
-    )
-
-    st.markdown("---")
     st.header("History Patterns")
     st.write("Configure the probability distribution of pre-event historical patterns.")
     patterns = config.get("history", {}).get("patterns", {})
@@ -198,9 +189,16 @@ with tabs[1]:
 
     cols = st.columns(3)
     new_weights = {}
-    for i, fam in enumerate(weights.keys()):
+    i_col = 0
+    for fam in weights.keys():
         key = f"wt_{fam}"
-        with cols[i % 3]:
+        
+        # Render FSM in its own tab, but keep its value in new_weights
+        if fam == "fsm_continuous":
+            new_weights[fam] = st.session_state[key]
+            continue
+            
+        with cols[i_col % 3]:
             st.slider(
                 f"{fam}",
                 0.0,
@@ -210,6 +208,7 @@ with tabs[1]:
                 args=(wt_keys, key),
             )
             new_weights[fam] = st.session_state[key]
+        i_col += 1
 
     config["events"]["weights"] = new_weights
 
@@ -259,6 +258,26 @@ rng = np.random.default_rng()
 for idx, family in enumerate(event_families):
     with tabs[idx + 3]:
         st.header(f"Family: {family}")
+        
+        if family == "fsm_continuous":
+            st.markdown("### FSM Global Settings")
+            cols_fsm = st.columns(2)
+            with cols_fsm[0]:
+                class_a_val = float(sim_yaml_raw.get("class_a_ratio", 0.5))
+                sim_yaml_raw["class_a_ratio"] = st.slider(
+                    "Class A Ratio (Clean Baseline)", 
+                    0.0, 1.0, value=class_a_val, step=0.01
+                )
+            with cols_fsm[1]:
+                wt_keys = [f"wt_{k}" for k in config.get("events", {}).get("weights", {}).keys()]
+                key = f"wt_{family}"
+                st.slider(
+                    "FSM vs Other Events Ratio",
+                    0.0, 1.0, key=key, on_change=normalize_group, args=(wt_keys, key)
+                )
+                config["events"]["weights"][family] = st.session_state[key]
+            st.markdown("---")
+
         st.write("Configure the operational parameters for this specific event.")
 
         # Build UI for parameters
