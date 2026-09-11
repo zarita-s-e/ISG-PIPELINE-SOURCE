@@ -10,12 +10,12 @@
 # ------------------------------------------------------------------------------
 # This file dictates how the continuous simulation time-series data is sliced
 # into discrete windows (samples) for Machine Learning model training.
-# It defines the Lookback (History) vs. Horizon (Forecast) structures,
+# It defines the Looinletck (History) vs. Horizon (Forecast) structures,
 # sampling frequencies, and train/val/test splits.
 # ==============================================================================
 
 windows:
-  # The length of the historical context provided to the ML model (Lookback).
+  # The length of the historical context provided to the ML model (Looinletck).
   history_length_minutes: 60
   
   # The length of the future period the ML model is expected to predict (Horizon).

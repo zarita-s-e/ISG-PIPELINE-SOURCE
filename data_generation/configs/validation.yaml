@@ -83,7 +83,7 @@ max_pressure_drop:
   enabled: true
   max_drop_Pa: 4000000.0 # 40 bar max differential
 
-# Minimum allowable pressure at the delivery point (HRM).
+# Minimum allowable pressure at the delivery point (OUTLET).
 min_delivery_pressure:
   enabled: true
   min_Pa: 3000000.0 # 30 bar
@@ -98,16 +98,16 @@ numeric_instability:
   
   # Per-parameter configuration for maximum allowable ringing/flips and TV ratio.
   thresholds:
-    KBA_P:
+    INLET_P:
       max_flips_per_30_min: 10
       max_tv_ratio: 5.0
-    HRM_P:
+    OUTLET_P:
       max_flips_per_30_min: 10
       max_tv_ratio: 5.0
-    KBA_Q:
+    INLET_Q:
       max_flips_per_30_min: 20
       max_tv_ratio: 10.0
-    HRM_Q:
+    OUTLET_Q:
       max_flips_per_30_min: 20
       max_tv_ratio: 10.0
     LINEPACK:

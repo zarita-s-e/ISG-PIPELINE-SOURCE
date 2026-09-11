@@ -13,7 +13,8 @@ The data generation pipeline operates in a sequential, highly decoupled architec
 The engine leverages a dual-configuration architecture to maintain a strict separation between physical constants and dynamic ML training boundaries:
 * **Static Simulator Config (`TRANSIENT CASE.json`)**: Sourced directly from the physics engine directory. Contains fundamental pipeline properties (diameter, roughness, elevation grids, PVT fluid composition paths, spatial node counts) and rigorous numerical solver limits (e.g., `rtol`, `atol`).
 * **Dynamic Scenario Config (`configs/*.yaml`)**: A modular YAML tree composed of:
-  * `main.yaml`: The entry point that aggregates the other sub-configurations.
+  * `simulation.yaml`: The entry point for Phase 1 simulation (aggregates events, envelope, etc.).
+  * `ml_prep.yaml`: The entry point for Phase 2 ML prep (aggregates windows, splitting, etc.).
   * `envelope.yaml`: Defines operational boundaries (max/min pressures, flow limits).
   * `events.yaml`: Defines transient injection probabilities (e.g., ramp-ups, sudden shutdowns, oscillating demands).
   * `windows.yaml`: Defines historical simulation timing and the train/test/val dataset split ratios.
@@ -45,7 +46,7 @@ source venv/bin/activate
 
 # Execute a 5-scenario batch with 5 parallel workers
 python -m data_generation generate \
-  --config data_generation/configs/main.yaml \
+  --config data_generation/configs/simulation.yaml \
   --output data/validation_5_runs \
   --n-scenarios 5 \
   --seed 42 \
