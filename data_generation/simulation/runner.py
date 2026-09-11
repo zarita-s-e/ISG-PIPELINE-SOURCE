@@ -103,18 +103,39 @@ def make_absolute_bc(times_hr, values, transition):
     time_points.append(1e10)
     flow_vals.append(current_val)
 
-    # Build a SciPy linear interpolator
-    from scipy.interpolate import interp1d
+    t_arr = np.array(time_points)
+    v_arr = np.array(flow_vals)
 
-    interp = interp1d(
-        time_points,
-        flow_vals,
-        kind="linear",
-        bounds_error=False,
-        fill_value=(flow_vals[0], flow_vals[-1]),
-    )
+    # Pre-calculate sigmoid bounds for x in [-6, 6] to ensure exact 0 to 1 transition
+    s_min = 1.0 / (1.0 + np.exp(6.0))
+    s_max = 1.0 / (1.0 + np.exp(-6.0))
+    s_range = s_max - s_min
 
-    return lambda t: float(interp(t))
+    def sigmoid_interp(t):
+        if t <= t_arr[0]:
+            return v_arr[0]
+        if t >= t_arr[-1]:
+            return v_arr[-1]
+            
+        idx = int(np.searchsorted(t_arr, t)) - 1
+        idx = max(0, min(idx, len(t_arr) - 2))
+        
+        t0, t1 = t_arr[idx], t_arr[idx+1]
+        v0, v1 = v_arr[idx], v_arr[idx+1]
+        
+        if t0 == t1:
+            return v1
+        if v0 == v1:
+            return v0
+            
+        norm_t = (t - t0) / (t1 - t0)
+        x = (norm_t - 0.5) * 12.0
+        s_raw = 1.0 / (1.0 + np.exp(-x))
+        
+        s = (s_raw - s_min) / s_range
+        return v0 + (v1 - v0) * s
+
+    return lambda t: float(sigmoid_interp(t))
 
 
 def build_boundary_conditions(
