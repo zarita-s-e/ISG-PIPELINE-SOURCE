@@ -47,6 +47,11 @@ def load_sim_json():
         return json.load(f)
 
 
+def load_sim_yaml_raw():
+    with open(SIM_YAML, "r") as f:
+        return yaml.safe_load(f)
+
+
 def save_events_yaml(data):
     with open(EVENTS_YAML, "w") as f:
         yaml.dump(data, f, sort_keys=False, default_flow_style=False)
@@ -62,6 +67,11 @@ def save_sim_json(data):
         json.dump(data, f, indent=2)
 
 
+def save_sim_yaml_raw(data):
+    with open(SIM_YAML, "w") as f:
+        yaml.dump(data, f, sort_keys=False, default_flow_style=False)
+
+
 if "events_config" not in st.session_state:
     st.session_state.events_config = load_events_yaml()
 
@@ -74,10 +84,14 @@ if "sim_json" not in st.session_state:
 if "sim_config" not in st.session_state:
     st.session_state.sim_config = load_full_config()
 
+if "sim_yaml_raw" not in st.session_state:
+    st.session_state.sim_yaml_raw = load_sim_yaml_raw()
+
 config = st.session_state.events_config
 env_config = st.session_state.env_config
 sim_json = st.session_state.sim_json
 sim_config = st.session_state.sim_config
+sim_yaml_raw = st.session_state.sim_yaml_raw
 
 
 def normalize_group(keys, changed_key):
@@ -124,6 +138,15 @@ with tabs[0]:
         step=1.0,
     )
     sim_json["t_end"] = t_end_hr * 3600.0
+
+    st.markdown("---")
+    st.header("Classification Settings")
+    st.write("Control the ratio of clear 'Class A' FSM faults versus noisy 'Class B' faults.")
+    class_a_val = float(sim_yaml_raw.get("class_a_ratio", 0.5))
+    sim_yaml_raw["class_a_ratio"] = st.slider(
+        "Class A Ratio (FSM Clean Baseline)", 
+        0.0, 1.0, value=class_a_val, step=0.01
+    )
 
     st.markdown("---")
     st.header("History Patterns")
@@ -460,8 +483,9 @@ if st.button("💾 Save All Configurations", type="primary"):
         save_events_yaml(config)
         save_env_yaml(env_config)
         save_sim_json(sim_json)
+        save_sim_yaml_raw(sim_yaml_raw)
         st.success(
-            "Successfully saved events.yaml, envelope.yaml, and simulation_config.json!"
+            "Successfully saved events.yaml, envelope.yaml, simulation_config.json, and simulation.yaml!"
         )
     except Exception as e:
         st.error(f"Failed to save configurations: {e}")
