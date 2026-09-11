@@ -148,7 +148,7 @@ classDiagram
 
     class OperatingEnvelope {
         +VariableBounds kba_flow_kg_s
-        +VariableBounds kba_pressure_Pa
+        +VariableBounds inlet_pressure_Pa
         +VariableBounds kba_temperature_K
         +VariableBounds hrm_flow_kg_s
         +VariableBounds hrm_pressure_Pa
@@ -255,7 +255,7 @@ flowchart LR
 
 | Parameter | Value | Unit |
 |---|---|---|
-| Pipe length | 569,000 | m (569 km) |
+| Pipe length | 450,085 | m (~450 km) |
 | Pipe diameter | 0.9398 | m (~37 in) |
 | Pipe wall thickness | 0.0254 | m |
 | Roughness | 0.00001 | m |
@@ -264,8 +264,8 @@ flowchart LR
 | Solver rtol | 1×10⁻⁶ | — |
 | Solver atol | 1×10⁻⁹ | — |
 | Max step | 60.0 | s |
-| HRM trip pressure | 44.0 | barg |
-| Gas composition | CH₄ 96.4%, N₂ 2.2%, C₂H₆ 1.2%, H₂O 0.2% | mol% |
+| HRM trip pressure | 40.0 | barg |
+| Gas composition | CH₄ 96.4%, N₂ 2.2%, C₂H₆ 1.2% | mol% |
 
 ---
 
@@ -329,7 +329,7 @@ If $Q_{\min} > Q_{\max}$, a `ValueError` is raised (physically impossible steady
 | Variable | Source Bounds | Sampling |
 |---|---|---|
 | `mass_flow` (kg/s) | Intersection of KBA/HRM flow bounds | Uniform |
-| `p_inlet` (Pa) | `kba_pressure_Pa` | Uniform |
+| `p_inlet` (Pa) | `inlet_pressure_Pa` | Uniform |
 | `p_outlet` (Pa) | `hrm_pressure_Pa` | Uniform |
 | `T_inlet` (K) | `kba_temperature_K` | Uniform |
 | `T_outlet` (K) | `hrm_temperature_K` | Uniform |
@@ -394,7 +394,7 @@ Every history **starts with a mandatory steady-state hold** (default 30 min) to 
 | E1 | `inlet_shutdown` | Inlet (KBA) | Complete flow loss. Target usually 0.0 kg/s. Ramp: 0.01–0.2 hr. |
 | E2 | `inlet_reduction` | Inlet (KBA) | Partial flow loss. Target: `[envelope.min, baseline × 0.8]`. |
 | E3 | `inlet_recovery` | Inlet (KBA) | Flow increase (1.2×–5.0× baseline), capped by envelope max. |
-| E4 | `outlet_trip` | Outlet (HRM) | Demand shift. Direction depends on baseline position vs. envelope center. |
+| E4 | `outlet_withdrawal_change` | Outlet (HRM) | Demand shift. Direction depends on baseline position vs. envelope center. |
 | E5 | `combined_disturbance` | Both | Simultaneous disturbance within intersection of KBA/HRM bounds. |
 | E6 | `maintenance_intervention` | Inlet (KBA) | Down-ramp → hold (1–4 hr) → recovery to baseline. |
 | E7 | `no_event_control` | None | Flat baseline (negative control for ML). |
@@ -445,7 +445,7 @@ The `Scenario` dataclass packages everything into a single, self-contained, seri
 class Scenario:
     scenario_id: str                    # "S000001"
     seed: int                           # Deterministic per-scenario seed
-    scenario_family: str                # "inlet_shutdown", "outlet_trip", etc.
+    scenario_family: str                # "inlet_shutdown", "outlet_withdrawal_change", etc.
     history_pattern: str                # "stable", "slow_drift", "oscillation", etc.
     initial_conditions: Dict[str, float] # {mass_flow, p_inlet, p_outlet, T_inlet, T_outlet}
     pre_event_schedule: Dict[str, Any]  # History boundary schedule
@@ -659,7 +659,7 @@ Each accepted scenario is saved as a **compressed Apache Parquet file** with emb
 | Column | Type | Unit | Description |
 |---|---|---|---|
 | `time_s` | float64 | s | Simulation timestamp (adaptive, non-uniform) |
-| `kba_pressure_Pa` | float64 | Pa | Upstream inlet pressure |
+| `inlet_pressure_Pa` | float64 | Pa | Upstream inlet pressure |
 | `kba_flow_kg_s` | float64 | kg/s | Upstream inlet mass flow rate |
 | `kba_temperature_K` | float64 | K | Upstream gas temperature |
 | `hrm_pressure_Pa` | float64 | Pa | Downstream outlet pressure |
