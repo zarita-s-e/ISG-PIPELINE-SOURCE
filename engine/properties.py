@@ -27,7 +27,8 @@ import pandas as pd
 from scipy.interpolate import RegularGridInterpolator, interp1d
 
 # Load the pre-trained non-isothermal temperature shape model
-_pchip_model = joblib.load("data/temperature_shape_model.pkl")
+_project_root = Path(__file__).resolve().parent.parent
+_pchip_model = joblib.load(str(_project_root / "data" / "temperature_shape_model.pkl"))
 
 def temperature_profile(x, x_min, x_max, T_start, T_end):
     """
