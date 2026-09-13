@@ -45,7 +45,7 @@ class ManifestManager:
             return self._cache
 
         if self.manifest_path.exists():
-            self._cache = pd.read_parquet(self.manifest_path)
+            self._cache = pd.read_parquet(self.manifest_path, engine="fastparquet")
         else:
             self._cache = pd.DataFrame(
                 columns=[
