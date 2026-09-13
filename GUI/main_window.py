@@ -2325,6 +2325,22 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
             self.pvt_file_label.setStyleSheet("color: #00ff00; font-style: normal;")
             if hasattr(self, 'output_text'):
                 self.output_text.append(f"✅ Imported fluid properties from {os.path.basename(file_path)}\n")
+            
+            # Enable PVT plot viewer and detect plot directory
+            from pathlib import Path
+            parent_dir = Path(file_path).parent
+            self.pvt_plot_dir = parent_dir
+            
+            # Check if HTML plots exist in the same directory
+            html_files = list(parent_dir.glob("*.html"))
+            if html_files:
+                self.pvt_view_btn.setEnabled(True)
+                if hasattr(self, 'output_text'):
+                    self.output_text.append(f"  Found {len(html_files)} HTML plot(s) in directory")
+            else:
+                if hasattr(self, 'output_text'):
+                    self.output_text.append("  Note: No HTML plots found. Generate them with PVT_lookup.py")
+                    
         except Exception as e:
             raise Exception(f"Failed to load PVT file: {str(e)}")
 
