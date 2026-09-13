@@ -315,8 +315,7 @@ class TransientMatchingTabMixin:
     def view_kc_plots(self):
         """Launch generated diagnostic Plotly HTML in system browser."""
         if self.tm_html_path and os.path.exists(self.tm_html_path):
-            import webbrowser
-            webbrowser.open(f"file://{os.path.abspath(self.tm_html_path)}")
+            QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.abspath(self.tm_html_path)))
         else:
             QMessageBox.warning(self, "Error", "Plot file not found.")
 
