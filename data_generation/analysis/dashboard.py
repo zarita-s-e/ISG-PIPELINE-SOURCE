@@ -22,18 +22,26 @@ st.markdown(
 )
 st.markdown("---")
 
-default_path = "/home/zarita/Desktop/ISG PIPELINE/INLET-OUTLET PIPELINE (STABLE 3-9-26)/data/full_dataset_run_1000"
+default_sim_path = "/home/zarita/Desktop/ISG PIPELINE/KBA-HRM PIPELINE (STABLE 3-9-26)/dataset_output"
+default_ml_path = "/home/zarita/Desktop/ISG PIPELINE/KBA-HRM PIPELINE (STABLE 3-9-26)/dataset_output_ml"
 
-col_path, col_split = st.columns([3, 1])
-with col_path:
-    dataset_path = st.text_input("Dataset Path", value=default_path)
+col_sim, col_ml, col_split = st.columns([2, 2, 1])
+with col_sim:
+    sim_path = st.text_input("Sim Dataset Path", value=default_sim_path)
+with col_ml:
+    ml_path = st.text_input("ML Dataset Path", value=default_ml_path)
 with col_split:
     splits = ["raw_simulation", "train", "validation", "test", "rejected"]
     split = st.selectbox("Select Split for Trajectories/Windows", splits)
-base_dir = Path(dataset_path)
+    
+sim_dir = Path(sim_path)
+ml_dir = Path(ml_path)
 
-if not base_dir.exists():
-    st.error(f"Directory not found: {base_dir}")
+if not sim_dir.exists():
+    st.error(f"Simulation Directory not found: {sim_dir}")
+    st.stop()
+if not ml_dir.exists():
+    st.error(f"ML Directory not found: {ml_dir}")
     st.stop()
 
 
@@ -73,9 +81,14 @@ def aggregate_window_classes(dataset_dir: str):
 
 
 m_df = pd.DataFrame()
-manifest_path = base_dir / "manifest.parquet"
+ml_df = pd.DataFrame()
+manifest_path = sim_dir / "manifest.parquet"
+ml_manifest_path = ml_dir / "ml_manifest.parquet"
+
 if manifest_path.exists():
     m_df = load_parquet_duckdb(str(manifest_path))
+if ml_manifest_path.exists():
+    ml_df = load_parquet_duckdb(str(ml_manifest_path))
 
 # Create tabs
 tab_global, tab_traj, tab_windows, tab_config = st.tabs(
@@ -135,8 +148,8 @@ with tab_global:
         c3, c4 = st.columns(2)
         with c3:
             st.markdown("### Split Distribution")
-            if "split" in m_df.columns:
-                split_counts = m_df["split"].value_counts().reset_index()
+            if not ml_df.empty and "split" in ml_df.columns:
+                split_counts = ml_df["split"].value_counts().reset_index()
                 split_counts.columns = ["Split", "Count"]
                 fig_split = px.pie(
                     split_counts,
@@ -183,7 +196,7 @@ with tab_global:
         with st.spinner(
             "Aggregating window statistics... this may take a moment on first load."
         ):
-            class_counts, total_windows = aggregate_window_classes(str(base_dir))
+            class_counts, total_windows = aggregate_window_classes(str(ml_dir))
 
         col_w1, col_w2 = st.columns([1, 2])
         col_w1.metric("Total ML Windows Generated", f"{total_windows:,}")
@@ -207,7 +220,10 @@ with tab_global:
                 )
 
         st.markdown("### Raw Manifest Data")
+        st.markdown("**Simulation Manifest (Phase 1)**")
         st.dataframe(m_df.head(100))
+        st.markdown("**ML Manifest (Phase 2)**")
+        st.dataframe(ml_df.head(100))
     else:
         st.warning("Manifest file is empty or not found.")
 
@@ -220,9 +236,11 @@ with tab_global:
 with tab_traj:
     st.header("Raw Physics Trajectories")
     if split == "raw_simulation":
-        traj_dir = base_dir / "trajectories"
+        traj_dir = sim_dir / "trajectories"
+    elif split == "rejected":
+        traj_dir = sim_dir / "rejected" / "trajectories"
     else:
-        traj_dir = base_dir / split / "trajectories"
+        traj_dir = ml_dir / split / "trajectories"
     if not traj_dir.exists():
         st.warning(f"No trajectories directory found at {traj_dir}")
     else:
@@ -261,8 +279,12 @@ with tab_traj:
                         scenario_type = m_row.iloc[0]["scenario_family"]
                         if "pattern" in m_row.columns:
                             scenario_pattern = m_row.iloc[0]["pattern"]
-                        if "split" in m_row.columns:
-                            scenario_split = m_row.iloc[0]["split"]
+                            
+                        if not ml_df.empty:
+                            ml_row = ml_df[ml_df["scenario_id"] == selected_traj_name]
+                            if not ml_row.empty and "split" in ml_row.columns:
+                                scenario_split = ml_row.iloc[0]["split"]
+                                
                         if m_row.iloc[0]["status"] != "ACCEPTED":
                             rejection_reason = m_row.iloc[0].get(
                                 "reason", "Unknown failure"
@@ -345,7 +367,7 @@ with tab_traj:
 # ==========================================
 with tab_windows:
     st.header("ML Windows Explorer")
-    windows_dir = base_dir / split / "windows"
+    windows_dir = ml_dir / split / "windows"
     if not windows_dir.exists():
         st.warning(f"No windows directory found at {windows_dir}")
     else:
@@ -563,7 +585,7 @@ with tab_config:
     import json
 
     # Locate the embedded metadata config that was saved at generation time
-    metadata_config_path = base_dir / "metadata" / "generation_config.json"
+    metadata_config_path = sim_dir / "metadata" / "generation_config.json"
 
     if metadata_config_path.exists():
         try:
@@ -622,7 +644,7 @@ with tab_config:
                 st.markdown(
                     "These statistics are calculated across the entire Training split and are used to scale data for ML models."
                 )
-                norm_path = base_dir / "metadata" / "normalization_stats.json"
+                norm_path = ml_dir / "metadata" / "normalization_stats.json"
                 if norm_path.exists():
                     try:
                         with open(norm_path, "r") as f:
