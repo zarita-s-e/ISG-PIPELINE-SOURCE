@@ -219,10 +219,9 @@ def save_windows(windows: List[MLWindow], output_path: str):
         # These are the boundary flows that are *given* to the model for the future period.
         # The model needs to know what actions the operator takes to predict the response.
         input_cols = ["time_s"]
-        if "inlet_flow_kg_s" in w.target_df.columns:
-            input_cols.append("inlet_flow_kg_s")
-        if "outlet_flow_kg_s" in w.target_df.columns:
-            input_cols.append("outlet_flow_kg_s")
+        for col in ["inlet_flow_kg_s", "outlet_flow_kg_s", "inlet_temperature_K", "outlet_temperature_K"]:
+            if col in w.target_df.columns:
+                input_cols.append(col)
 
         fut_in = w.target_df[input_cols].copy()
         for k, v in base_meta.items():
@@ -236,7 +235,7 @@ def save_windows(windows: List[MLWindow], output_path: str):
         response_cols = [
             c
             for c in w.target_df.columns
-            if c not in ["inlet_flow_kg_s", "outlet_flow_kg_s"]
+            if c not in ["inlet_flow_kg_s", "outlet_flow_kg_s", "inlet_temperature_K", "outlet_temperature_K"]
         ]
         tgt = w.target_df[response_cols].copy()
         for k, v in base_meta.items():
