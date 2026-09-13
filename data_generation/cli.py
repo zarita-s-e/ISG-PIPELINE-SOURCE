@@ -127,6 +127,8 @@ def _sample_scenarios(config, n_scenarios, seed, args=None):
 
         event_sched = event_to_schedule(event, sim_end / 3600.0)
 
+        scenario_meta = getattr(event, "fsm_metadata", None) or {}
+
         # Compile all generated logic into the final structural dataclass
         s = Scenario(
             scenario_id=scenario_id,
@@ -144,6 +146,7 @@ def _sample_scenarios(config, n_scenarios, seed, args=None):
             steady_hold_duration=steady_hold_dur_hr * 3600.0,
             dynamic_history_duration=dyn_hist_dur_hr * 3600.0,
             total_pre_incident_duration=total_pre_incident_hr * 3600.0,
+            metadata=scenario_meta,
         )
         scenarios.append(s)
 

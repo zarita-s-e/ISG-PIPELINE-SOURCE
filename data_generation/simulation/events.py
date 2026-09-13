@@ -50,6 +50,9 @@ class EventDefinition:
     fsm_outlet_times_hr: Optional[list] = None
     fsm_outlet_values: Optional[list] = None
 
+    # Optional: Granular stochastic metadata for FSM events
+    fsm_metadata: Optional[Dict[str, Any]] = None
+
 
 def s_curve_ramp(
     start_v: float, end_v: float, duration_mins: float, dt_min: float = 1.0
@@ -62,6 +65,25 @@ def s_curve_ramp(
     return start_v + (end_v - start_v) / (1 + np.exp(-t))
 
 
+def _generate_operational_noise(
+    rng, length: int, std_dev: float, sigma: float = 30.0
+) -> np.ndarray:
+    """Generates smooth operational drift around a set point using Gaussian filtering."""
+    if length <= 0:
+        return np.array([])
+
+    from scipy.ndimage import gaussian_filter1d
+
+    raw_noise = rng.normal(0, 1.0, length)
+    smoothed = gaussian_filter1d(raw_noise, sigma)
+
+    actual_std = np.std(smoothed) if length > 1 else 1.0
+    if actual_std > 0:
+        smoothed = smoothed * (std_dev / actual_std)
+
+    return smoothed
+
+
 def _generate_fsm_flows(
     rng,
     current_inlet: float,
@@ -71,13 +93,14 @@ def _generate_fsm_flows(
     params: dict,
     env_inlet,
     env_outlet,
-) -> tuple[np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, Dict[str, Any]]:
     """Generates continuous flow trace for FSM stochastic scenarios."""
     total_steps = int(duration_hr * 60 / dt_min)
     if total_steps <= 0:
-        return np.array([current_inlet]), np.array([current_outlet])
+        return np.array([current_inlet]), np.array([current_outlet]), {}
 
     q_inlet_list = []
+    state_sequence = []
     current_step = 0
 
     state_probs = params.get("state_probs", [0.35, 0.20, 0.35, 0.10])
@@ -106,8 +129,15 @@ def _generate_fsm_flows(
     curr_in = current_inlet
     states = ["NOMINAL", "SUSTAINED_DRAFT", "VOLATILE_CYCLE", "TRIP"]
 
+    # Normalize state probabilities to strictly sum to 1.0 to avoid numpy ValueError
+    norm_probs = np.array(state_probs, dtype=float)
+    if norm_probs.sum() > 0:
+        norm_probs = norm_probs / norm_probs.sum()
+    else:
+        norm_probs = np.array([1.0, 0.0, 0.0, 0.0])
+
     while current_step < total_steps:
-        state = rng.choice(states, p=state_probs)
+        state = rng.choice(states, p=norm_probs)
 
         if state == "NOMINAL":
             dur_steps = int(rng.integers(dur_nominal[0], dur_nominal[1]) / dt_min)
@@ -120,6 +150,16 @@ def _generate_fsm_flows(
             q_inlet_list.extend(ramp)
             q_inlet_list.extend(hold)
             curr_in = target
+
+            state_sequence.append(
+                {
+                    "state": "NOMINAL",
+                    "duration_steps": dur_steps,
+                    "target_flow": target,
+                    "ramp_steps": len(ramp),
+                }
+            )
+
             current_step += len(ramp) + len(hold)
 
         elif state == "SUSTAINED_DRAFT":
@@ -133,6 +173,16 @@ def _generate_fsm_flows(
             q_inlet_list.extend(ramp)
             q_inlet_list.extend(hold)
             curr_in = target
+
+            state_sequence.append(
+                {
+                    "state": "SUSTAINED_DRAFT",
+                    "duration_steps": dur_steps,
+                    "target_flow": target,
+                    "ramp_steps": len(ramp),
+                }
+            )
+
             current_step += len(ramp) + len(hold)
 
         elif state == "VOLATILE_CYCLE":
@@ -162,6 +212,16 @@ def _generate_fsm_flows(
                 q_inlet_list.extend(hold_high)
                 curr_in = high_target
 
+                state_sequence.append(
+                    {
+                        "state": "VOLATILE_CYCLE_HALF",
+                        "low_target_flow": low_target,
+                        "low_duration_steps": low_dur,
+                        "high_target_flow": high_target,
+                        "high_duration_steps": high_dur,
+                    }
+                )
+
             current_step = len(q_inlet_list)
 
         elif state == "TRIP":
@@ -177,6 +237,17 @@ def _generate_fsm_flows(
             q_inlet_list.extend(hold_down)
             q_inlet_list.extend(recover)
             curr_in = base_flow
+
+            state_sequence.append(
+                {
+                    "state": "TRIP",
+                    "trip_target_flow": trip_target,
+                    "down_duration_steps": down_dur,
+                    "crash_steps": len(crash),
+                    "recover_steps": len(recover),
+                }
+            )
+
             current_step = len(q_inlet_list)
 
     # Outlet should have 'way less volatility', so very slow, long-duration small drifts
@@ -207,7 +278,33 @@ def _generate_fsm_flows(
         if len(q_outlet_list) > 0
         else np.array([current_outlet])
     )
-    return final_inlet, final_outlet
+
+    noise_std_inlet = params.get("noise_std_inlet", 0.5)
+    noise_std_outlet = params.get("noise_std_outlet", 0.5)
+    noise_sigma_inlet = params.get("noise_sigma_inlet", 30.0)
+    noise_sigma_outlet = params.get("noise_sigma_outlet", 30.0)
+
+    if len(final_inlet) > 1 and noise_std_inlet > 0:
+        final_inlet += _generate_operational_noise(
+            rng, len(final_inlet), noise_std_inlet, noise_sigma_inlet
+        )
+        final_inlet = np.clip(final_inlet, env_inlet.min, env_inlet.max)
+
+    if len(final_outlet) > 1 and noise_std_outlet > 0:
+        final_outlet += _generate_operational_noise(
+            rng, len(final_outlet), noise_std_outlet, noise_sigma_outlet
+        )
+        final_outlet = np.clip(final_outlet, env_outlet.min, env_outlet.max)
+
+    metadata = {
+        "fsm_state_sequence": state_sequence,
+        "noise_std_inlet": noise_std_inlet,
+        "noise_std_outlet": noise_std_outlet,
+        "noise_sigma_inlet": noise_sigma_inlet,
+        "noise_sigma_outlet": noise_sigma_outlet,
+    }
+
+    return final_inlet, final_outlet, metadata
 
 
 def generate_event(
@@ -447,7 +544,7 @@ def generate_event(
         duration_hr = t_end_hr - event_time_hr
         dt_min = float(family_params.get("dt_minutes", 1.0))
 
-        flows_in, flows_out = _generate_fsm_flows(
+        flows_in, flows_out, fsm_meta = _generate_fsm_flows(
             rng,
             baseline,
             baseline,
@@ -480,6 +577,7 @@ def generate_event(
             fsm_values=flows_in.tolist(),
             fsm_outlet_times_hr=times_out_hr.tolist(),
             fsm_outlet_values=flows_out.tolist(),
+            fsm_metadata=fsm_meta,
         )
 
     else:

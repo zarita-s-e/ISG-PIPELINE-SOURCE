@@ -12,7 +12,7 @@
   "T_inlet": 319.15,
   "T_outlet": 291.01,
   "hrm_trip_pressure_barg": 40.0,
-  "t_end": 1339200.0,
+  "t_end": 324000.0,
   "simulation_start_datetime": "2026-02-06T00:00:00",
   "rtol": 1e-05,
   "atol": 1e-05,

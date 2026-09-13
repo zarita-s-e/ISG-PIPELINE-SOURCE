@@ -116,22 +116,22 @@ def make_absolute_bc(times_hr, values, transition):
             return v_arr[0]
         if t >= t_arr[-1]:
             return v_arr[-1]
-            
+
         idx = int(np.searchsorted(t_arr, t)) - 1
         idx = max(0, min(idx, len(t_arr) - 2))
-        
-        t0, t1 = t_arr[idx], t_arr[idx+1]
-        v0, v1 = v_arr[idx], v_arr[idx+1]
-        
+
+        t0, t1 = t_arr[idx], t_arr[idx + 1]
+        v0, v1 = v_arr[idx], v_arr[idx + 1]
+
         if t0 == t1:
             return v1
         if v0 == v1:
             return v0
-            
+
         norm_t = (t - t0) / (t1 - t0)
         x = (norm_t - 0.5) * 12.0
         s_raw = 1.0 / (1.0 + np.exp(-x))
-        
+
         s = (s_raw - s_min) / s_range
         return v0 + (v1 - v0) * s
 

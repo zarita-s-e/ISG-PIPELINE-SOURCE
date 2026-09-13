@@ -64,13 +64,26 @@ class ManifestManager:
                     "validation_status",
                     "reason",
                     "output_path",
+                    "generation_time_s",
+                    "timestamp",
+                    "hostname",
+                    "worker_pid",
+                    "initial_conditions_json",
+                    "pre_event_schedule_json",
+                    "event_schedule_json",
+                    "post_event_schedule_json",
+                    "scenario_metadata_json",
                 ]
             )
 
         return self._cache
 
     def append(
-        self, scenario: Scenario, val_result: ValidationResult, output_file: str
+        self,
+        scenario: Scenario,
+        val_result: ValidationResult,
+        output_file: str,
+        metadata: Dict[str, Any] = None,
     ):
         """
         Append a new simulation outcome record to the manifest.
@@ -95,7 +108,15 @@ class ManifestManager:
             "validation_status": "PASS" if val_result.status == "ACCEPTED" else "FAIL",
             "reason": val_result.reason,
             "output_path": str(output_file),
+            "initial_conditions_json": json.dumps(scenario.initial_conditions),
+            "pre_event_schedule_json": json.dumps(scenario.pre_event_schedule),
+            "event_schedule_json": json.dumps(scenario.event_schedule),
+            "post_event_schedule_json": json.dumps(scenario.post_event_schedule),
+            "scenario_metadata_json": json.dumps(scenario.metadata),
         }
+
+        if metadata:
+            record.update(metadata)
 
         df = self._load()
         # Create a new DataFrame for the single record
