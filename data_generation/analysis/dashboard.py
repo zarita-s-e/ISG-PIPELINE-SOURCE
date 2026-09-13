@@ -593,58 +593,111 @@ with tab_config:
                 config_data = json.load(f)
 
             # Create sub-tabs for refined metadata
-            tab_val, tab_norm, tab_raw = st.tabs(
+            tab_env, tab_val, tab_sim, tab_ml, tab_norm, tab_raw = st.tabs(
                 [
-                    "Validation Constraints",
+                    "Envelope & Events",
+                    "Physics Validation",
+                    "Simulator Settings",
+                    "ML Pipeline",
                     "Normalization Statistics",
                     "Raw JSON Config",
                 ]
             )
 
+            gen_config = config_data.get("generator_config", {})
+            sim_config = config_data.get("simulator_config", {})
+
+            with tab_env:
+                st.subheader("Operating Envelope & Scenarios")
+                
+                env = gen_config.get("envelope", {})
+                if env:
+                    st.markdown("#### Baseline Envelope (Nominal Values)")
+                    c1, c2, c3 = st.columns(3)
+                    c1.metric("Inlet Flow (kg/s)", env.get("inlet_flow_kg_s", {}).get("nominal"))
+                    c2.metric("Inlet Pressure (bar)", round(env.get("inlet_pressure_Pa", {}).get("nominal", 0) / 1e5, 2))
+                    c3.metric("Inlet Temp (K)", env.get("inlet_temperature_K", {}).get("nominal"))
+                    
+                    c4, c5, c6 = st.columns(3)
+                    c4.metric("Outlet Flow (kg/s)", env.get("outlet_flow_kg_s", {}).get("nominal"))
+                    c5.metric("Outlet Pressure (bar)", round(env.get("outlet_pressure_Pa", {}).get("nominal", 0) / 1e5, 2))
+                    c6.metric("Outlet Temp (K)", env.get("outlet_temperature_K", {}).get("nominal"))
+                
+                events = gen_config.get("events", {})
+                if events and "weights" in events:
+                    st.markdown("#### Scenario Family Distribution Weights")
+                    weights_df = pd.DataFrame.from_dict(events["weights"], orient="index", columns=["Probability"])
+                    st.dataframe(weights_df, use_container_width=True)
+
             with tab_val:
                 st.subheader("Physics & Numeric Validation Constraints")
-                val_config = config_data.get("generator_config", {}).get(
-                    "validation", {}
-                )
-                if val_config:
-                    # Flatten out some key constraints for a clean table
-                    constraints = {
-                        "Pressure Bounds (bar)": f"{val_config.get('pressure_bounds', {}).get('min_Pa', 0)/1e5} - {val_config.get('pressure_bounds', {}).get('max_Pa', 0)/1e5}",
-                        "Flow Max (kg/s)": val_config.get("flow_bounds", {}).get(
-                            "max_absolute_kg_s", "N/A"
-                        ),
-                        "Temp Bounds (K)": f"{val_config.get('temperature_bounds', {}).get('min_K', 0)} - {val_config.get('temperature_bounds', {}).get('max_K', 0)}",
-                        "Linepack Enabled": val_config.get("linepack_bounds", {}).get(
-                            "enabled", False
-                        ),
-                        "Linepack Bounds (tonnes)": f"{val_config.get('linepack_bounds', {}).get('min_tonnes', 0)} - {val_config.get('linepack_bounds', {}).get('max_tonnes', 0)}",
-                        "Numeric Instability Enabled": val_config.get(
-                            "numeric_instability", {}
-                        ).get("enabled", False),
-                    }
-                    st.dataframe(
-                        pd.DataFrame(
-                            list(constraints.items()), columns=["Constraint", "Value"]
-                        ),
-                        use_container_width=True,
-                    )
-
+                constraints = {
+                    "Pressure Bounds (bar)": f"{gen_config.get('pressure_bounds', {}).get('min_Pa', 0)/1e5} - {gen_config.get('pressure_bounds', {}).get('max_Pa', 0)/1e5}",
+                    "Flow Max (kg/s)": gen_config.get("flow_bounds", {}).get("max_absolute_kg_s", "N/A"),
+                    "Temp Bounds (K)": f"{gen_config.get('temperature_bounds', {}).get('min_K', 0)} - {gen_config.get('temperature_bounds', {}).get('max_K', 0)}",
+                    "Linepack Enabled": gen_config.get("linepack_bounds", {}).get("enabled", False),
+                    "Linepack Bounds (tonnes)": f"{gen_config.get('linepack_bounds', {}).get('min_tonnes', 0)} - {gen_config.get('linepack_bounds', {}).get('max_tonnes', 0)}",
+                    "Numeric Instability Enabled": gen_config.get("numeric_instability", {}).get("enabled", False),
+                }
+                st.dataframe(pd.DataFrame(list(constraints.items()), columns=["Constraint", "Value"]), use_container_width=True)
+                
+                thresholds = gen_config.get("numeric_instability", {}).get("thresholds", {})
+                if thresholds:
                     st.markdown("#### Numeric Instability Thresholds")
-                    thresholds = val_config.get("numeric_instability", {}).get(
-                        "thresholds", {}
-                    )
-                    if thresholds:
-                        thresh_df = pd.DataFrame.from_dict(thresholds, orient="index")
-                        st.dataframe(thresh_df, use_container_width=True)
+                    thresh_df = pd.DataFrame.from_dict(thresholds, orient="index")
+                    st.dataframe(thresh_df, use_container_width=True)
+
+            with tab_sim:
+                st.subheader("Fluid Dynamics Simulator Config")
+                c1, c2, c3 = st.columns(3)
+                c1.metric("Diameter (m)", sim_config.get("diameter"))
+                c2.metric("Roughness", sim_config.get("roughness"))
+                c3.metric("Spatial Nodes", sim_config.get("n_nodes"))
+                
+                c4, c5, c6 = st.columns(3)
+                c4.metric("Fluid", sim_config.get("fluid_name"))
+                c5.metric("Rel Tol", sim_config.get("rtol"))
+                c6.metric("Abs Tol", sim_config.get("atol"))
+                
+                gas = sim_config.get("gas_composition", {})
+                if gas:
+                    st.markdown("#### Gas Composition")
+                    gas_df = pd.DataFrame.from_dict(gas, orient="index", columns=["Fraction"])
+                    st.dataframe(gas_df[gas_df["Fraction"] > 0], use_container_width=True)
+                    
+            with tab_ml:
+                st.subheader("Machine Learning Window Extraction")
+                import yaml
+                windows_yaml_path = script_dir.parent / "configs" / "windows.yaml"
+                if windows_yaml_path.exists():
+                    try:
+                        with open(windows_yaml_path, "r") as fy:
+                            ml_conf = yaml.safe_load(fy)
+                        
+                        w = ml_conf.get("windows", {})
+                        c1, c2, c3, c4 = st.columns(4)
+                        c1.metric("History Context (min)", w.get("history_length_minutes"))
+                        c2.metric("Forecast Horizon (min)", w.get("forecast_horizon_minutes"))
+                        c3.metric("Window Stride (min)", w.get("stride_minutes"))
+                        c4.metric("Sampling DT (sec)", w.get("ml_sampling_dt_seconds"))
+                        
+                        splits = ml_conf.get("splitting", {})
+                        if splits:
+                            st.markdown("#### Dataset Splitting Ratios")
+                            splits_df = pd.DataFrame.from_dict(splits, orient="index", columns=["Ratio"])
+                            st.dataframe(splits_df, use_container_width=True)
+                    except Exception as e:
+                        st.error(f"Failed to load ML config: {e}")
                 else:
-                    st.info("Validation config not found in metadata.")
+                    st.info(f"Could not locate {windows_yaml_path} to render ML configurations.")
 
             with tab_norm:
                 st.subheader("Dataset Normalization Statistics")
-                st.markdown(
-                    "These statistics are calculated across the entire Training split and are used to scale data for ML models."
-                )
-                norm_path = ml_dir / "metadata" / "normalization_stats.json"
+                st.markdown("These statistics are calculated across the entire Training split and are used to scale data for ML models.")
+                norm_path_1 = ml_dir / "metadata" / "normalization.json"
+                norm_path_2 = ml_dir / "metadata" / "normalization_stats.json"
+                norm_path = norm_path_1 if norm_path_1.exists() else norm_path_2
+                
                 if norm_path.exists():
                     try:
                         with open(norm_path, "r") as f:
@@ -657,7 +710,7 @@ with tab_config:
                     except Exception as e:
                         st.error(f"Failed to load normalization stats: {e}")
                 else:
-                    st.info(f"No normalization stats found at {norm_path}.")
+                    st.info(f"No normalization stats found in {ml_dir / 'metadata'}.")
 
             with tab_raw:
                 st.subheader("Raw Generation Metadata")
