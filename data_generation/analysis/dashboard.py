@@ -8,7 +8,7 @@ from PIL import Image
 
 st.set_page_config(page_title="ISG PIPELINE SML Dataset Explorer", layout="wide")
 
-script_dir = Path(__file__).parent
+script_dir = Path(__file__).resolve().parent
 assets_path = script_dir.parent / "assets" / "In-Salah-Gas-Bordered.png"
 if assets_path.exists():
     img = Image.open(assets_path)
