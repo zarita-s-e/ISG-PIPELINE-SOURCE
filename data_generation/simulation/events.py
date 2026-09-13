@@ -612,16 +612,26 @@ def event_to_schedule(event: EventDefinition, t_end_hr: float) -> Dict[str, Any]
             values = list(v_list) if v_list else []
             if len(times) == 0:
                 return {
-                    "times_hr": [event.event_time_hr, t_end_hr],
-                    "values": [event.initial_value, event.initial_value],
-                    "transition_time": [0.0, 0.0],
+                    "times_hr": [0.0, event.event_time_hr, t_end_hr],
+                    "values": [event.initial_value, event.initial_value, event.initial_value],
+                    "transition_time": [0.0, 0.0, 0.0],
                 }
-            dt_hr = (times[1] - times[0]) if len(times) > 1 else 0.0
-            transitions = [dt_hr] * (len(times) - 1) + [0.0]
+            
+            # Prepend a steady state hold from t=0 to the event start time
+            if times[0] > 0.0:
+                times.insert(0, 0.0)
+                values.insert(0, values[0])
+
+            dt_hr = (times[2] - times[1]) if len(times) > 2 else 0.0
+            
+            # Transition for t=0 is 0.0. All FSM steps use dt_hr, except the last which is 0.0.
+            transitions = [0.0] + [dt_hr] * (len(times) - 2) + [0.0]
+            
             if times[-1] < t_end_hr - 1e-6:
                 times.append(t_end_hr)
                 values.append(values[-1])
                 transitions.append(0.0)
+                
             return {"times_hr": times, "values": values, "transition_time": transitions}
 
         return {

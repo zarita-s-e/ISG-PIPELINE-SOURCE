@@ -45,6 +45,7 @@ class SimulatorSettings:
     kc_multiplier: float
     drift_info: dict
     length: float = 450085.0  # Pipeline length in meters
+    t_end: float = 324000.0  # Simulation length in seconds
 
 
 @dataclass
@@ -214,6 +215,7 @@ def load_simulation_config(yaml_path: str | Path) -> SimulationConfig:
         kc_multiplier=float(sim_data.get("kc_multiplier", 1.0)),
         drift_info=sim_data.get("drift_info", {"enabled": False}),
         length=float(sim_data.get("length", 450085.0)),
+        t_end=float(sim_data.get("t_end", 324000.0)),
     )
 
     env_data = data["envelope"]

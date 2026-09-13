@@ -63,7 +63,7 @@ def generate_history(
     # ---------------------------------------------------------
     # H1: Stable (White Noise Perturbations)
     # ---------------------------------------------------------
-    if pattern == "stable":
+    if pattern in ["stable", "fsm_continuous"]:
         # Simulates a stable pipeline that experiences minor random fluctuations
         # due to measurement noise or minor grid instability.
         num_steps = max(1, int(duration_hr * 2))  # e.g., perturb every 30 mins

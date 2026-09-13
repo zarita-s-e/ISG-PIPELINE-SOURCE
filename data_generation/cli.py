@@ -79,7 +79,7 @@ def _sample_scenarios(config, n_scenarios, seed, args=None):
         if family == "fsm_continuous":
             # The FSM is its own complex dynamic history. It requires a clean flat entry.
             scenario_class = "A"
-            pattern = "stable"
+            pattern = "fsm_continuous"
             dyn_hist_dur_hr = s_rng.choice(config.history.duration_minutes) / 60.0
         elif scenario_class == "A":
             dyn_hist_dur_hr = 0.0
@@ -89,8 +89,8 @@ def _sample_scenarios(config, n_scenarios, seed, args=None):
 
         total_pre_incident_hr = steady_hold_dur_hr + dyn_hist_dur_hr
 
-        # Hardcoded to 12 hours of simulation *after* the event begins to observe the full transient
-        sim_end = total_pre_incident_hr * 3600 + 12 * 3600
+        # Use the explicit simulation duration specified in the simulator config
+        sim_end = config.simulator.t_end
 
         # Sample physical thermodynamics (P, T, Mass Flow)
         ic = sample_operating_point(s_rng, config.envelope)
