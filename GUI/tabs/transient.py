@@ -86,6 +86,19 @@ class TransientMatchingTabMixin:
         
         exec_layout.addSpacing(15)
         
+        # Add spatial segments control
+        seg_layout = QHBoxLayout()
+        seg_layout.addWidget(QLabel("Number of Spatial Segments:"))
+        self.tm_segments_spin = QSpinBox()
+        self.tm_segments_spin.setRange(10, 500)
+        self.tm_segments_spin.setValue(50)
+        self.tm_segments_spin.setSingleStep(10)
+        seg_layout.addWidget(self.tm_segments_spin)
+        seg_layout.addStretch()
+        exec_layout.addLayout(seg_layout)
+        
+        exec_layout.addSpacing(10)
+        
         self.tm_run_btn = QPushButton("⚙️ Run Calibration")
         self.tm_run_btn.setStyleSheet("""
             QPushButton { background-color: #2d7a2d; font-weight: bold; font-size: 11pt; padding: 10px; }
@@ -227,6 +240,7 @@ class TransientMatchingTabMixin:
             return
         try:
             config = self.get_config_dict()
+            config['n_segments'] = self.tm_segments_spin.value()
         except ValueError as e:
             QMessageBox.critical(self, "Config Error", str(e))
             return

@@ -171,8 +171,8 @@ def run_geo_calibration_gui(df, pipeline_config, npz_path, callback=None):
         
     if callback: callback("Discretizing and evaluating spatial PVT grids...")
     
-    # Define 50 computational segments for high-resolution integration
-    N_SEG = 50
+    # Define computational segments for high-resolution integration
+    N_SEG = pipeline_config.get('n_segments', 50)
     dx = pipeline_config['length'] / N_SEG
     x_centers = np.linspace(dx/2, pipeline_config['length'] - dx/2, N_SEG)
     s_centers = (x_centers / pipeline_config['length']).reshape(1, -1)
