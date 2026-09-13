@@ -32,6 +32,7 @@ import os
 # ==================================================================================
 from engine.utils import encode_logo_to_base64, r_squared, rmse
 from engine.pvt_helpers import load_density_interpolator, compute_density
+from engine.properties import temperature_profile
 
 # ==================================================================================
 # MODEL FITTING
@@ -168,10 +169,32 @@ def run_geo_calibration_gui(df, pipeline_config, npz_path, callback=None):
     for i in range(1, n):
         delta_M_dcs[i] = delta_M_dcs[i - 1] + 0.5 * (net_flow[i - 1] + net_flow[i]) * 3600.0
         
-    # 2. Compute theoretical mass via thermodynamic density
-    rho_all = compute_density(rho_interp, P_avg, T_avg)
-    rho_0 = rho_all[0]
-    delta_M_th = PIPE_VOLUME * (rho_all - rho_0)
+    if callback: callback("Discretizing and evaluating spatial PVT grids...")
+    
+    # Define 50 computational segments for high-resolution integration
+    N_SEG = 50
+    dx = pipeline_config['length'] / N_SEG
+    x_centers = np.linspace(dx/2, pipeline_config['length'] - dx/2, N_SEG)
+    s_centers = (x_centers / pipeline_config['length']).reshape(1, -1)
+    
+    # Non-linear Pressure Profile (P^2 is linear with distance)
+    p_in_sq = (p_in**2).reshape(-1, 1)
+    p_out_sq = (p_out**2).reshape(-1, 1)
+    P_grid = np.sqrt(p_in_sq - s_centers * (p_in_sq - p_out_sq))
+    
+    # Non-linear Temperature Profile (using PCHIP learned boundary layers)
+    T_grid = temperature_profile(
+        x_centers, 0.0, pipeline_config['length'], 
+        t_in.reshape(-1, 1), t_out.reshape(-1, 1)
+    )
+    
+    # Compute thermodynamic density for every segment at every time step
+    rho_1d = compute_density(rho_interp, P_grid.ravel(), T_grid.ravel())
+    rho_grid = rho_1d.reshape(n, N_SEG)
+    
+    # Integrate mass across all spatial segments
+    M_total = np.sum(rho_grid * (PIPE_AREA * dx), axis=1)
+    delta_M_th = M_total - M_total[0]
     
     if callback: callback("Fitting calibrated model...")
 
@@ -247,10 +270,10 @@ if __name__ == "__main__":
     # Standalone execution
     from pathlib import Path
     SCRIPT_DIR = Path(__file__).resolve().parent
-    df = pd.read_csv(SCRIPT_DIR / "TRANSIENT.csv", parse_dates=['DATE'])
+    df = pd.read_csv(SCRIPT_DIR.parent / "data" / "TRANSIENT.csv", parse_dates=['DATE'])
     df.columns = df.columns.str.strip()
     pipeline_config = {'length': 450000.0, 'diameter': 1.2192}
-    npz_path = SCRIPT_DIR / "lookup_tables" / "gas_properties_mixture_Methane_96.4pct_Nitrogen_2.2pct_Ethane_1.2pct_table.npz"
+    npz_path = SCRIPT_DIR.parent / "lookup_tables" / "gas_properties_mixture_Methane_96.4pct_Nitrogen_2.2pct_Ethane_1.2pct_table.npz"
     models = run_geo_calibration_gui(df, pipeline_config, str(npz_path))
     m = models['calibrated']
     print(f"Calibration finished. Calibrated k_c_mean={m['kc_mean']:.3f}, drift_kg_per_h={m['drift_kg_per_h']:.2f}, R2={m['r2']:.4f}")
