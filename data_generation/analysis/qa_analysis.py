@@ -70,7 +70,7 @@ def load_manifest(dataset_dir):
     path = dataset_dir / "manifest.parquet"
     if not path.exists():
         raise FileNotFoundError(f"Manifest not found: {path}")
-    return pd.read_parquet(path)
+    return pd.read_parquet(path, engine="fastparquet")
 
 
 def load_trajectory(path, dataset_dir):
@@ -80,7 +80,7 @@ def load_trajectory(path, dataset_dir):
     if not path.exists():
         return None
     try:
-        return pd.read_parquet(path)
+        return pd.read_parquet(path, engine="fastparquet")
     except Exception as e:
         print(f"  WARNING: Failed to load {path}: {e}")
         return None

@@ -1,6 +1,6 @@
 import pytest
 import numpy as np
-from data_generation.history import generate_history
+from data_generation.simulation.history import generate_history
 from data_generation.config import VariableBounds
 
 

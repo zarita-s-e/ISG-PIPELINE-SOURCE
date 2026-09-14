@@ -1,7 +1,7 @@
 import pytest
 import pandas as pd
 import numpy as np
-from data_generation.windows import generate_windows
+from data_generation.ml_prep.windows import generate_windows
 from data_generation.config import WindowsConfig
 
 

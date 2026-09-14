@@ -26,49 +26,90 @@ import numpy as np
 import pandas as pd
 from scipy.interpolate import RegularGridInterpolator, interp1d
 
+from numba import njit
+
 # Load the pre-trained non-isothermal temperature shape model
 _project_root = Path(__file__).resolve().parent.parent
 _pchip_model = joblib.load(str(_project_root / "data" / "temperature_shape_model.pkl"))
+
+@njit(cache=True)
+def bilinear_interp_2d_uniform(
+    P: np.ndarray,
+    T: np.ndarray,
+    grid: np.ndarray,
+    P_min: float,
+    dP: float,
+    nP: int,
+    T_min: float,
+    dT: float,
+    nT: int,
+) -> np.ndarray:
+    """
+    High-performance 2D bilinear interpolation kernel for uniform rectangular grids.
+    Executes in compiled C machine code via Numba, avoiding Python memory allocations.
+    """
+    n = len(P)
+    out = np.empty(n, dtype=np.float64)
+    P_max = P_min + (nP - 1) * dP
+    T_max = T_min + (nT - 1) * dT
+
+    for i in range(n):
+        p_val = P[i]
+        t_val = T[i]
+
+        # Clamp P to domain boundaries
+        if p_val <= P_min:
+            p_idx = 0
+            u = 0.0
+        elif p_val >= P_max:
+            p_idx = nP - 2
+            u = 1.0
+        else:
+            p_float = (p_val - P_min) / dP
+            p_idx = int(p_float)
+            if p_idx >= nP - 1:
+                p_idx = nP - 2
+                u = 1.0
+            else:
+                u = p_float - p_idx
+
+        # Clamp T to domain boundaries
+        if t_val <= T_min:
+            t_idx = 0
+            v = 0.0
+        elif t_val >= T_max:
+            t_idx = nT - 2
+            v = 1.0
+        else:
+            t_float = (t_val - T_min) / dT
+            t_idx = int(t_float)
+            if t_idx >= nT - 1:
+                t_idx = nT - 2
+                v = 1.0
+            else:
+                v = t_float - t_idx
+
+        # Bilinear interpolation weights over 4 cell corners
+        v00 = grid[p_idx, t_idx]
+        v10 = grid[p_idx + 1, t_idx]
+        v01 = grid[p_idx, t_idx + 1]
+        v11 = grid[p_idx + 1, t_idx + 1]
+
+        out[i] = (
+            (1.0 - u) * (1.0 - v) * v00
+            + u * (1.0 - v) * v10
+            + (1.0 - u) * v * v01
+            + u * v * v11
+        )
+    return out
 
 def temperature_profile(x, x_min, x_max, T_start, T_end):
     """
     Generates a non-linear temperature profile along the pipeline using a 
     learned PCHIP (Piecewise Cubic Hermite Interpolating Polynomial) shape.
-    
-    Context:
-    Standard simulations often assume an isothermal profile or a simplistic 
-    linear gradient. However, real-world field data indicates thermal boundary 
-    layers near compressor stations (due to discharge heating) and distinct 
-    Joule-Thomson cooling effects over long distances. This function applies 
-    a normalized shape learned from actual DCS temperature profiles to 
-    accurately capture these non-linearities without the computational overhead 
-    of solving the full energy conservation equation.
-    
-    Parameters
-    ----------
-    x : float or np.ndarray
-        The spatial position(s) along the pipeline [m].
-    x_min : float
-        The start position of the pipeline (typically 0.0) [m].
-    x_max : float
-        The end position of the pipeline (total length L) [m].
-    T_start : float
-        The boundary temperature at the inlet [K].
-    T_end : float
-        The boundary temperature at the outlet [K].
-        
-    Returns
-    -------
-    float or np.ndarray
-        The computed temperature(s) at the requested spatial position(s) [K].
     """
-    # Normalize the spatial coordinate to a dimensionless domain [0, 1]
     s = (x - x_min) / (x_max - x_min)
-    
-    # Retrieve the normalized shape function value from the trained model
     f = _pchip_model(s)
-    
-    # Scale the normalized shape to match the physical boundary conditions
     return T_start + f * (T_end - T_start)
 
 def load_elevation_profile(
@@ -78,29 +119,7 @@ def load_elevation_profile(
     """
     Loads pipeline elevation data from a survey CSV and maps it onto the 
     staggered computational mesh.
-    
-    Context:
-    The momentum conservation equation includes a source term for gravitational 
-    forces: F_g = -ρ * g * sin(θ). For discrete segments, this manifests as 
-    hydrostatic pressure changes: ΔP = ρ * g * Δz. 
-    Uphill sections (Δz > 0) impede flow and drop pressure; downhill sections 
-    (Δz < 0) assist flow. This function discretizes the high-resolution survey 
-    onto the (n_nodes - 1) momentum control volumes.
-
-    Parameters
-    ----------
-    data_files_config : DataFilesConfig
-        Configuration object containing the path to the elevation CSV.
-    pipeline_config : PipelineConfig
-        Pipeline configuration detailing total length and number of nodes.
-
-    Returns
-    -------
-    np.ndarray
-        An array of length (n_nodes - 1) containing the elevation change (Δz) 
-        across each spatial segment [m].
     """
-    
     print("")
     print(f" ELEVATION PROFILE ".center(80, '━'))
     
@@ -145,30 +164,7 @@ def create_property_functions_from_npz(
 ) -> Tuple[Callable, Callable, Callable]:
     """
     Instantiates fast, vectorized property lookup functions from a pre-computed NPZ table.
-    
-    Context:
-    The core differential equations require gas density (ρ), dynamic viscosity (μ), 
-    and the isothermal compressibility derivative (∂ρ/∂P)_T. Evaluating the 
-    Helmholtz Energy Equation of State (HEOS) at every node for thousands of time 
-    steps is computationally prohibitive. Instead, we use `RegularGridInterpolator` 
-    over a high-resolution (P, T) grid.
-
-    Parameters
-    ----------
-    data_files_config : DataFilesConfig
-        Configuration object containing the path to the PVT lookup NPZ file.
-    fluid_config : FluidConfig
-        Configuration object describing the fluid (used here for safety validation).
-
-    Returns
-    -------
-    Tuple[Callable, Callable, Callable]
-        Three functions (rho_func, drho_dp_func, viscosity_func) that accept 
-        pressure (P) in Pascals and temperature (T) in Kelvin, and return 
-        density [kg/m³], the density derivative w.r.t pressure [kg/m³/Pa], 
-        and viscosity [Pa·s] respectively. They handle both scalar and vectorized queries.
     """
-    
     print("")
     print(f" GAS PROPERTIES (PVT LOOKUP) ".center(80, '━'))
     
@@ -181,9 +177,9 @@ def create_property_functions_from_npz(
     
     P_grid = data['P_grid']
     T_grid = data['T_grid']
-    rho_grid = data['rho_grid']
-    drho_dp_grid = data['drho_dp_grid']
-    viscosity_grid = data['viscosity_grid']
+    rho_grid = np.ascontiguousarray(data['rho_grid'], dtype=np.float64)
+    drho_dp_grid = np.ascontiguousarray(data['drho_dp_grid'], dtype=np.float64)
+    viscosity_grid = np.ascontiguousarray(data['viscosity_grid'], dtype=np.float64)
     
     metadata = json.loads(str(data['metadata']))
     print(f"  Fluid: {metadata['fluid_name']}")
@@ -191,40 +187,39 @@ def create_property_functions_from_npz(
     
     if metadata['fluid_name'].lower() != fluid_config.name.lower():
         print(f"  ⚠️  WARNING: Fluid mismatch! NPZ={metadata['fluid_name']}, Config={fluid_config.name}")
-    
-    # We suppress bounds errors to prevent hard crashes if a transient spike 
-    # briefly pushes a node marginally outside the grid domain.
-    rho_interpolator = RegularGridInterpolator((P_grid, T_grid), rho_grid, method='linear', bounds_error=False, fill_value=None)
-    drhodp_interpolator = RegularGridInterpolator((P_grid, T_grid), drho_dp_grid, method='linear', bounds_error=False, fill_value=None)
-    viscosity_interpolator = RegularGridInterpolator((P_grid, T_grid), viscosity_grid, method='linear', bounds_error=False, fill_value=None)
-    
+
+    P_min = float(P_grid[0])
+    dP = float(P_grid[1] - P_grid[0])
+    nP = int(len(P_grid))
+
+    T_min = float(T_grid[0])
+    dT = float(T_grid[1] - T_grid[0])
+    nT = int(len(T_grid))
+
     def rho_func(P, T):
-        P = np.atleast_1d(P)
-        T = np.atleast_1d(T)
-        pts = np.column_stack([P, T])
-        vals = rho_interpolator(pts)
+        P_arr = np.atleast_1d(P)
+        T_arr = np.atleast_1d(T)
+        vals = bilinear_interp_2d_uniform(P_arr, T_arr, rho_grid, P_min, dP, nP, T_min, dT, nT)
         if np.isscalar(P) or P.shape == ():
             return float(vals[0])
         return vals
-    
+
     def drho_dp_func(P, T):
-        P = np.atleast_1d(P)
-        T = np.atleast_1d(T)
-        pts = np.column_stack([P, T])
-        vals = drhodp_interpolator(pts)
+        P_arr = np.atleast_1d(P)
+        T_arr = np.atleast_1d(T)
+        vals = bilinear_interp_2d_uniform(P_arr, T_arr, drho_dp_grid, P_min, dP, nP, T_min, dT, nT)
         if np.isscalar(P) or P.shape == ():
             return float(vals[0])
         return vals
-    
+
     def viscosity_func(P, T):
-        P = np.atleast_1d(P)
-        T = np.atleast_1d(T)
-        pts = np.column_stack([P, T])
-        vals = viscosity_interpolator(pts)
+        P_arr = np.atleast_1d(P)
+        T_arr = np.atleast_1d(T)
+        vals = bilinear_interp_2d_uniform(P_arr, T_arr, viscosity_grid, P_min, dP, nP, T_min, dT, nT)
         if np.isscalar(P) or P.shape == ():
             return float(vals[0])
         return vals
-    
-    print("  ✓ Properties loaded (vectorized interpolation enabled)")
+
+    print("  ✓ Properties loaded (Numba JIT uniform grid interpolation enabled)")
     
     return rho_func, drho_dp_func, viscosity_func

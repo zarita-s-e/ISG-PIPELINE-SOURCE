@@ -1,6 +1,6 @@
 import pytest
 import numpy as np
-from data_generation.events import generate_event
+from data_generation.simulation.events import generate_event
 from data_generation.config import VariableBounds, OperatingEnvelope
 
 

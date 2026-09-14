@@ -1,9 +1,9 @@
 {
   "diameter": 1.2192,
   "roughness": 7.47e-05,
-  "n_nodes": 80,
-  "pvt_file": "/home/zarita/Desktop/ISG PIPELINE/KBA-HRM PIPELINE data generation (copy)/lookup_tables/gas_properties_mixture_Methane_96.4pct_Nitrogen_2.2pct_Ethane_1.2pct_table.npz",
-  "elevation_file": "/home/zarita/Desktop/ISG PIPELINE/KBA-HRM PIPELINE data generation (copy)/data/BV_x_z.csv",
+  "n_nodes": 40,
+  "pvt_file": "lookup_tables/gas_properties_mixture_Methane_96.4pct_Nitrogen_2.2pct_Ethane_1.2pct_table.npz",
+  "elevation_file": "data/BV_x_z.csv",
   "elevation_data": null,
   "fluid_name": "Methane_96.4pct_Nitrogen_2.2pct_Ethane_1.2pct",
   "mass_flow": 160.0,
@@ -42,10 +42,10 @@
     "n-Nonane": 0.0,
     "n-Decane": 0.0
   },
-  "inlet_file": "/home/zarita/Desktop/ISG PIPELINE/KBA-HRM PIPELINE data generation (copy)/data/KBA-HRM - KBA.csv",
-  "outlet_file": "/home/zarita/Desktop/ISG PIPELINE/KBA-HRM PIPELINE data generation (copy)/data/KBA-HRM - HRM.csv",
+  "inlet_file": "data/KBA-HRM - KBA.csv",
+  "outlet_file": "data/KBA-HRM - HRM.csv",
   "ss_file": null,
-  "tm_file": "/home/zarita/Desktop/ISG PIPELINE/KBA-HRM PIPELINE data generation (copy)/data/TRANSIENT.csv",
+  "tm_file": "data/TRANSIENT.csv",
   "ss_matching_data": [
     [
       "113.3",
@@ -454,7 +454,7 @@
       "r2": 0.9834421640387432,
       "rmse": 185579.968929027
     },
-    "html_path": "/home/zarita/Desktop/ISG PIPELINE/KBA-HRM PIPELINE data generation (copy)/lookup_tables/geo_kc_calibration_result.html"
+    "html_path": "lookup_tables/geo_kc_calibration_result.html"
   },
   "bc_mode": "absolute",
   "inlet_times_hr": null,

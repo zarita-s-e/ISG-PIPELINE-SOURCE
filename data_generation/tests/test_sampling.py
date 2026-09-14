@@ -1,7 +1,7 @@
 import pytest
 import numpy as np
 from data_generation.config import load_simulation_config
-from data_generation.distributions import (
+from data_generation.simulation.distributions import (
     sample_operating_point,
     generate_lhs_operating_points,
     generate_grid_sweep_operating_points,

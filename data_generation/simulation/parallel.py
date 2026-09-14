@@ -36,7 +36,7 @@ def _worker_init():
 
 def _worker_run(
     args: Tuple[Scenario, SimulationConfig, Path]
-) -> Tuple[Scenario, SimulationResult, ValidationResult, Dict[str, Any]]:
+) -> Tuple[Scenario, ValidationResult, Dict[str, Any]]:
     """
     The isolated execution function for a single worker process.
 
@@ -71,8 +71,8 @@ def _worker_run(
     if sim_result.status == "SUCCESS":
         save_trajectory(sim_result, scenario, out_path)
 
-    # Return physics context to the main orchestrator (no ML labels)
-    return scenario, sim_result, val_result, metadata
+    # Return physics context to main orchestrator (strip heavy sim_result arrays to save memory/IPC)
+    return scenario, val_result, metadata
 
 
 def run_parallel(
@@ -101,37 +101,42 @@ def run_parallel(
     # Pack the arguments for the worker pool
     worker_args = [(s, config, output_dir) for s in pending_scenarios]
 
-    # Spawn the process pool.
-    with mp.Pool(processes=n_workers, initializer=_worker_init) as pool:
+    # Spawn the process pool with worker recycling to prevent memory leaks over thousands of runs
+    try:
+        with mp.Pool(
+            processes=n_workers, initializer=_worker_init, maxtasksperchild=50
+        ) as pool:
 
-        print(
-            f"Dispatching {len(pending_scenarios)} scenarios to pool (this may take ~40 seconds before the first result returns)..."
-        )
-
-        completed = 0
-        total = len(pending_scenarios)
-
-        # Use imap_unordered to yield results as soon as any worker finishes,
-        # providing a real-time progress update regardless of submission order.
-        for scenario, sim_result, val_result, metadata in pool.imap_unordered(
-            _worker_run, worker_args
-        ):
-            completed += 1
             print(
-                f"[{completed}/{total}] Completed scenario {scenario.scenario_id} ({val_result.status})"
+                f"Dispatching {len(pending_scenarios)} scenarios to pool (this may take ~40 seconds before the first result returns)..."
             )
 
-            if val_result.status == "ACCEPTED":
-                out_path = (
-                    output_dir / "trajectories" / f"{scenario.scenario_id}.parquet"
-                )
-            else:
-                out_path = (
-                    output_dir
-                    / "rejected"
-                    / "trajectories"
-                    / f"{scenario.scenario_id}.parquet"
+            completed = 0
+            total = len(pending_scenarios)
+
+            # Use imap_unordered to yield results as soon as any worker finishes,
+            # providing a real-time progress update regardless of submission order.
+            for scenario, val_result, metadata in pool.imap_unordered(
+                _worker_run, worker_args, chunksize=1
+            ):
+                completed += 1
+                print(
+                    f"[{completed}/{total}] Completed scenario {scenario.scenario_id} ({val_result.status})"
                 )
 
-            # Immediately commit the result to the simulation manifest ledger
-            manifest.append(scenario, val_result, str(out_path), metadata=metadata)
+                if val_result.status == "ACCEPTED":
+                    out_path = (
+                        output_dir / "trajectories" / f"{scenario.scenario_id}.parquet"
+                    )
+                else:
+                    out_path = (
+                        output_dir
+                        / "rejected"
+                        / "trajectories"
+                        / f"{scenario.scenario_id}.parquet"
+                    )
+
+                # Immediately commit the result to the simulation manifest ledger
+                manifest.append(scenario, val_result, str(out_path), metadata=metadata)
+    finally:
+        manifest.flush()

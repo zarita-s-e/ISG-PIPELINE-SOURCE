@@ -77,29 +77,83 @@ def run_transient_simulation(
 
     print("")
     print(f" TRANSIENT SIMULATION ".center(80, '━'))
+def build_staggered_jacobian_sparsity(n_nodes: int):
+    """
+    Constructs the exact sparse banded Jacobian topology matrix (jac_sparsity)
+    for a 1D staggered grid Navier-Stokes system (N pressure nodes, N-1 mass flow segments).
+    
+    State vector y = [P_0, ..., P_{N-1}, m_0, ..., m_{N-2}] (length 2N - 1)
+    - Row i (0 <= i < N): dP_i/dt depends on P_i, m_{i-1} (if i > 0), m_i (if i < N-1)
+    - Row N+j (0 <= j < N-1): dm_j/dt depends on m_j, P_j, P_{j+1}
+    """
+    from scipy.sparse import lil_matrix
+    
+    dim = 2 * n_nodes - 1
+    J = lil_matrix((dim, dim), dtype=int)
+    
+    # Mass conservation rows (pressures P_i)
+    for i in range(n_nodes):
+        J[i, i] = 1
+        if i > 0:
+            J[i, n_nodes + i - 1] = 1
+        if i < n_nodes - 1:
+            J[i, n_nodes + i] = 1
+            
+    # Momentum conservation rows (mass flows m_j)
+    for j in range(n_nodes - 1):
+        row = n_nodes + j
+        J[row, row] = 1
+        J[row, j] = 1
+        J[row, j + 1] = 1
+        
+    return J.tocsc()
+
+
+def run_transient_simulation(
+    rhs_func: Callable,
+    y0: np.ndarray,
+    t_end: float,
+    sim_config: SimulationConfig,
+    progress_callback: Optional[Callable[[float], None]] = None
+) -> dict:
+    """
+    Run the transient simulation using an adaptive Ordinary Differential Equation (ODE) solver.
+    """
+
+    print("")
+    print(f" TRANSIENT SIMULATION ".center(80, '━'))
     print("  Integrating ODEs...")
     start_time = time.time()
 
-    # Progress tracking wrapper
-    last_p = [0.0]
-    def tracked_rhs(t, y):
-        if progress_callback and t_end > 0:
+    # Progress tracking wrapper (only active if progress_callback is explicitly provided)
+    if progress_callback and t_end > 0:
+        last_p = [0.0]
+        def tracked_rhs(t, y):
             p = (t / t_end) * 100
-            # Only update every 1% to avoid overhead
             if p - last_p[0] >= 1.0:
                 progress_callback(p)
                 last_p[0] = p
-        return rhs_func(t, y)
+            return rhs_func(t, y)
+        target_rhs = tracked_rhs
+    else:
+        target_rhs = rhs_func
+
+    method = getattr(sim_config, "method", "RK45")
+    solve_kwargs = {
+        "method": method,
+        "rtol": sim_config.rtol,
+        "atol": sim_config.atol,
+        "max_step": sim_config.max_step,
+    }
+    if method in ("BDF", "Radau") and hasattr(sim_config, "n_nodes"):
+        solve_kwargs["jac_sparsity"] = build_staggered_jacobian_sparsity(sim_config.n_nodes)
 
     # Solve ODE system
     sol = solve_ivp(
-        tracked_rhs,                 # Wrapped function
-        [0, t_end],                  # Time span [t0, tf]
-        y0,                          # Initial conditions
-        method='RK45',               # Runge-Kutta 4/5 adaptive method
-        rtol=sim_config.rtol,        # Relative tolerance
-        atol=sim_config.atol,        # Absolute tolerance
-        max_step=sim_config.max_step # Maximum time step [s]
+        target_rhs,
+        [0, t_end],
+        y0,
+        **solve_kwargs
     )
 
     end_time = time.time()
@@ -312,17 +366,19 @@ def run_pipeline_simulation(
     fluid_config: FluidConfig,
     operating_cond: OperatingConditions,
     sim_config: SimulationConfig,
-    data_files_config: DataFilesConfig,  # NEW PARAMETER
+    data_files_config: DataFilesConfig,
     inlet_schedule_override: Optional[dict] = None,
     outlet_schedule_override: Optional[dict] = None,
     inlet_temp_schedule_override: Optional[dict] = None,
     outlet_temp_schedule_override: Optional[dict] = None,
     boundary_conditions_override: Optional[BoundaryConditions] = None,
     kc_multiplier: float = 1.0,
+    kc_model: Optional[Any] = None,
     drift_info: Optional[dict] = None,
     verbose: bool = True,
     progress_callback: Optional[Callable[[float], None]] = None,
-    fixed_mass_flow: bool = False
+    fixed_mass_flow: bool = False,
+    **kwargs
 ) -> dict:
     """
     Main orchestration function for the complete transient pipeline simulation workflow.

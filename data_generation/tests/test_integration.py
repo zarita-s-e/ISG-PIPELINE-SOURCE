@@ -3,8 +3,8 @@ import numpy as np
 import sys
 from unittest.mock import MagicMock, patch
 from pathlib import Path
-from data_generation.runner import run_single_scenario
-from data_generation.scenario import Scenario
+from data_generation.simulation.runner import run_single_scenario
+from data_generation.simulation.scenario import Scenario
 from data_generation.config import load_simulation_config
 
 
@@ -39,7 +39,7 @@ def test_run_single_scenario_integration(dummy_config):
     )
 
     # We mock Engine entirely so we don't need the real C-extension ISG
-    with patch("data_generation.runner.ISG") as mock_isg:
+    with patch("data_generation.simulation.runner.ISG") as mock_isg:
         # Define what run_pipeline_simulation returns
         times = np.arange(0, 7200, 60)
         n_nodes = 40

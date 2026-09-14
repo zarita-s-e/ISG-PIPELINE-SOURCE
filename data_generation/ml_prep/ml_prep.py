@@ -95,33 +95,63 @@ def assign_splits(
     return res[["scenario_id", "split"]]
 
 
+def _process_single_label_task(args):
+    scenario_id, data_dir, nominal_target_linepack_kg = args
+    traj_path = Path(data_dir) / "trajectories" / f"{scenario_id}.parquet"
+
+    if traj_path.exists():
+        df = pd.read_parquet(traj_path, engine="fastparquet")
+        df = compute_derived_features(df)
+
+        crit_time = compute_critical_pressure_time(df)
+        rec_time = compute_linepack_recovery_time(df, nominal_target_linepack_kg)
+
+        return {
+            "scenario_id": scenario_id,
+            "critical_pressure_time_s": crit_time,
+            "linepack_recovery_time_s": rec_time,
+        }
+    return None
+
+
+def _process_single_split_copy(args):
+    scenario_id, split, source_dir, output_dir = args
+    src = Path(source_dir) / "trajectories" / f"{scenario_id}.parquet"
+    dst = Path(output_dir) / split / "trajectories" / f"{scenario_id}.parquet"
+
+    if src.exists():
+        if dst.exists() or dst.is_symlink():
+            dst.unlink()
+        try:
+            os.symlink(src, dst)
+        except (OSError, NotImplementedError):
+            shutil.copy2(src, dst)
+
+
 def compute_all_derived_labels(
     sim_manifest_df: pd.DataFrame, data_dir: Path, nominal_target_linepack_kg: float
 ) -> pd.DataFrame:
     """
-    Computes derived labels for each accepted scenario.
+    Computes derived labels for each accepted scenario concurrently.
     """
     data_dir = Path(data_dir)
+    tasks = [
+        (row["scenario_id"], data_dir, nominal_target_linepack_kg)
+        for _, row in sim_manifest_df.iterrows()
+    ]
+
     results = []
+    if tasks:
+        import multiprocessing as mp
 
-    for _, row in sim_manifest_df.iterrows():
-        scenario_id = row["scenario_id"]
-        traj_path = data_dir / "trajectories" / f"{scenario_id}.parquet"
+        num_processes = min(len(tasks), max(1, os.cpu_count() or 4))
+        if num_processes > 1:
+            with mp.Pool(processes=num_processes) as pool:
+                res = pool.map(_process_single_label_task, tasks)
+        else:
+            res = [_process_single_label_task(t) for t in tasks]
 
-        if traj_path.exists():
-            df = pd.read_parquet(traj_path, engine="fastparquet")
-            df = compute_derived_features(df)
-
-            crit_time = compute_critical_pressure_time(df)
-            rec_time = compute_linepack_recovery_time(df, nominal_target_linepack_kg)
-
-            results.append(
-                {
-                    "scenario_id": scenario_id,
-                    "critical_pressure_time_s": crit_time,
-                    "linepack_recovery_time_s": rec_time,
-                }
-            )
+        results = [r for r in res if r is not None]
 
     return pd.DataFrame(
         results,
@@ -158,7 +188,7 @@ def organize_by_split(
     output_dir: Path,
 ) -> None:
     """
-    Organizes files into a split-aware directory structure via symlinks or copies.
+    Organizes files into a split-aware directory structure via symlinks or copies in parallel.
     """
     source_dir = Path(source_dir)
     output_dir = Path(output_dir)
@@ -167,21 +197,21 @@ def organize_by_split(
         (output_dir / split / "trajectories").mkdir(parents=True, exist_ok=True)
 
     merged = sim_manifest_df.merge(split_assignments, on="scenario_id", how="inner")
+    tasks = [
+        (row["scenario_id"], row["split"], source_dir, output_dir)
+        for _, row in merged.iterrows()
+    ]
 
-    for _, row in merged.iterrows():
-        scenario_id = row["scenario_id"]
-        split = row["split"]
+    if tasks:
+        import multiprocessing as mp
 
-        src = source_dir / "trajectories" / f"{scenario_id}.parquet"
-        dst = output_dir / split / "trajectories" / f"{scenario_id}.parquet"
-
-        if src.exists():
-            if dst.exists() or dst.is_symlink():
-                dst.unlink()
-            try:
-                os.symlink(src, dst)
-            except (OSError, NotImplementedError):
-                shutil.copy2(src, dst)
+        num_processes = min(len(tasks), max(1, os.cpu_count() or 4))
+        if num_processes > 1:
+            with mp.Pool(processes=num_processes) as pool:
+                pool.map(_process_single_split_copy, tasks)
+        else:
+            for t in tasks:
+                _process_single_split_copy(t)
 
 
 def compute_and_save_normalization(
@@ -300,15 +330,35 @@ def validate_window_distributions(meta_df: pd.DataFrame) -> None:
                     )
 
 
+def _process_single_window_scenario(args):
+    """Worker task for processing a single trajectory file for window extraction."""
+    scenario_id, split, seed, windows_config, source_dir, output_dir = args
+    src = source_dir / "trajectories" / f"{scenario_id}.parquet"
+    dst = output_dir / split / "windows" / f"{scenario_id}_windows.parquet"
+
+    if not src.exists():
+        return 0, []
+
+    df = pd.read_parquet(src, engine="fastparquet")
+    df = compute_derived_features(df)
+
+    windows = generate_windows(df, scenario_id, windows_config, seed=seed)
+    save_windows(windows, dst)
+
+    meta = [{"split": split, "window_class": w.window_class} for w in windows]
+    return len(windows), meta
+
+
 def extract_all_windows(
     sim_manifest_df: pd.DataFrame,
     split_assignments: pd.DataFrame,
     windows_config,
     source_dir: Path,
     output_dir: Path,
+    n_workers: int = 0,
 ) -> Tuple[int, pd.DataFrame]:
     """
-    Extracts feature windows from trajectories for the ML dataset.
+    Extracts feature windows from trajectories for the ML dataset using multiprocessing.
     """
     source_dir = Path(source_dir)
     output_dir = Path(output_dir)
@@ -317,29 +367,36 @@ def extract_all_windows(
         (output_dir / split / "windows").mkdir(parents=True, exist_ok=True)
 
     merged = sim_manifest_df.merge(split_assignments, on="scenario_id", how="inner")
-    total_windows = 0
 
-    window_meta = []
+    tasks = []
     for _, row in merged.iterrows():
         scenario_id = row["scenario_id"]
         split = row["split"]
+        scenario_seed = int(row.get("seed", 42)) if "seed" in row.index else 42
+        tasks.append(
+            (scenario_id, split, scenario_seed, windows_config, source_dir, output_dir)
+        )
 
-        src = source_dir / "trajectories" / f"{scenario_id}.parquet"
-        dst = output_dir / split / "windows" / f"{scenario_id}_windows.parquet"
+    total_windows = 0
+    window_meta = []
 
-        if src.exists():
-            df = pd.read_parquet(src, engine="fastparquet")
-            df = compute_derived_features(df)
+    if tasks:
+        import multiprocessing as mp
 
-            scenario_seed = int(row.get("seed", 42)) if "seed" in row.index else 42
-            windows = generate_windows(
-                df, scenario_id, windows_config, seed=scenario_seed
-            )
-            save_windows(windows, dst)
-            total_windows += len(windows)
+        worker_count = (
+            n_workers if n_workers > 0 else max(1, os.cpu_count() or 4)
+        )
+        num_processes = min(len(tasks), worker_count)
 
-            for w in windows:
-                window_meta.append({"split": split, "window_class": w.window_class})
+        if num_processes > 1:
+            with mp.Pool(processes=num_processes) as pool:
+                results = pool.map(_process_single_window_scenario, tasks)
+        else:
+            results = [_process_single_window_scenario(t) for t in tasks]
+
+        for num_w, meta_list in results:
+            total_windows += num_w
+            window_meta.extend(meta_list)
 
     meta_df = pd.DataFrame(window_meta)
     return total_windows, meta_df

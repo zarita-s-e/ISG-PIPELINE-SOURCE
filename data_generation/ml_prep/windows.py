@@ -62,7 +62,7 @@ def generate_windows(
     rng = np.random.default_rng(seed)
 
     # 1. Resample trajectory to ml_sampling_dt (e.g. 1 sample every 60s)
-    df = trajectory_df.copy()
+    df = trajectory_df
 
     t_min = df["time_s"].min()
     t_max = df["time_s"].max()

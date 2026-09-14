@@ -80,6 +80,26 @@ def haaland_friction_factor(Re: float, eps_D: float) -> float:
     # The Haaland equation solves for 1/√f. Square and invert to isolate f.
     return (1.0 / f_inv_sqrt)**2
 
+@njit(cache=True)
+def compute_haaland_vectorized(Re: np.ndarray, eps_D: float) -> np.ndarray:
+    """
+    Vectorized computation of Haaland Darcy friction factor over an array of Reynolds numbers.
+    Fully JIT-compiled with Numba to eliminate Python loop overhead per spatial node.
+    """
+    f = np.zeros_like(Re, dtype=np.float64)
+    term1 = (eps_D / 3.7)**1.11
+    
+    for i in range(len(Re)):
+        r = Re[i]
+        if r >= 1e-3 and np.isfinite(r):
+            if r < 2300.0:
+                f[i] = 64.0 / r
+            else:
+                term2 = 6.9 / r
+                f_inv_sqrt = -1.8 * np.log10(term1 + term2 + 1e-30)
+                f[i] = (1.0 / f_inv_sqrt)**2
+    return f
+
 def create_friction_factor_function(
     pipeline_config: PipelineConfig,
     fluid_config: FluidConfig,
@@ -152,22 +172,14 @@ def create_friction_factor_function(
         rho = rho_func(p, T)
         mu = mu_func(p, T)
         
-        f = np.zeros_like(m, dtype=float)
-        
         # Velocity derived from mass conservation (v = m / ρA)
         v = m / (rho * A)
         
         # Absolute Reynolds number (friction is symmetric w.r.t flow direction)
         Re = np.abs(rho * v * D / mu)
         
-        # We only compute friction where there is meaningful flow to avoid 
-        # singularity traps when flow approaches exactly zero.
-        valid = (Re >= 1e-3) & np.isfinite(Re) & (rho > 0)
-        
-        if np.any(valid):
-            # Iterate only over valid indices; Numba function handles the math
-            for i in np.where(valid)[0]:
-                f[i] = haaland_friction_factor(Re[i], eps_D)
+        # Compute friction factor via vectorized JIT kernel
+        f = compute_haaland_vectorized(Re, eps_D)
         
         # Automatically unpack scalars if the input was not an array
         if f.shape == (1,):

@@ -504,149 +504,52 @@ def create_rhs_function(
     # Pre-calculate segment inertance (or its inverse)
     inv_L_seg = A / dx
     
-    # Pre-calculate node positions
-    x_nodes = np.linspace(0, L, N)
+    # Pre-calculate node positions and normalized shape function for temperature profile
+    # Pre-computing f_shape avoids calling the PCHIP interpolator inside the ODE solver loop
+    s_nodes = np.linspace(0.0, 1.0, N)
+    from .properties import _pchip_model
+    f_shape = _pchip_model(s_nodes)
 
-    
+    # Pre-allocate elevation array once in closure scope
+    if hasattr(dz, '__len__') and len(dz) == nM:
+        dz_array = np.ascontiguousarray(dz, dtype=np.float64)
+    else:
+        dz_array = np.full(nM, float(dz), dtype=np.float64)
+
     def rhs(t: float, y: np.ndarray) -> np.ndarray:
         """
         RIGHT-HAND SIDE FUNCTION for the ODE system.
         
         This is the core function that the ODE solver calls repeatedly.
-        
-        WHAT THIS FUNCTION DOES:
-        ------------------------
-        Given the current time 't' and current state 'y', it computes how
-        fast each state variable is changing (dy/dt).
-        
-        The ODE solver uses this to step the solution forward in time:
-            y(t + Δt) ≈ y(t) + dy/dt * Δt
-        
-        INPUT:
-        ------
-        t: Current simulation time [seconds]
-        y: Current state vector [2N-1 values]
-           y = [P[0], P[1], ..., P[N-1], m[0], m[1], ..., m[N-2]]
-        
-        OUTPUT:
-        -------
-        dy/dt: Time derivatives of state vector [2N-1 values]
-               dy/dt = [dP[0]/dt, dP[1]/dt, ..., dP[N-1]/dt, 
-                        dm[0]/dt, dm[1]/dt, ..., dm[N-2]/dt]
-        
-        COMPUTATION STRATEGY:
-        ---------------------
-        1. Unpack the state vector into pressures and mass flows
-        4. Calculate dP/dt from mass conservation (N equations)
-        5. Calculate dm/dt from momentum conservation (N-1 equations)
-        6. Pack results back into a single derivative vector
-        
-
         """
         
         # ═════════════════════════════════════════════════════════════════════
         # STEP 1: UNPACK THE STATE VECTOR
         # ═════════════════════════════════════════════════════════════════════
-        # The ODE solver gives us a single vector 'y' containing all state variables.
-        # We need to split it into pressures and mass flows for easier manipulation.
-        #
-        # Structure of state vector y (length = 2N-1):
-        #   - First N elements: pressures at nodes P[0] through P[N-1]
-        #   - Last N-1 elements: mass flows in segments m[0] through m[N-2]
-        #
-        # WHY THIS ORDERING?
-        # - Convention: put all variables of one type together
-        # - Makes it easy to extract: p = y[:N], m = y[N:]
-        # - When we return derivatives, we use the same ordering
-        
         p = y[:N]    # Extract pressures at N nodes [Pa]
         m = y[N:]    # Extract mass flows in N-1 segments [kg/s]
 
         # ═════════════════════════════════════════════════════════════════════
         # STEP 2: COMPUTE CURRENT TEMPERATURE PROFILE T(x, t)
         # ═════════════════════════════════════════════════════════════════════
-        # Temperature affects gas properties (density, viscosity), so we need
-        # to know T at each location and the current time.
-        #
-        # ASSUMPTION: Data-driven non-linear temperature profile
-        # We use a learned PCHIP interpolator to model temperature distribution:
-        #   T(x, t) = T_inlet(t) + f(x/L) * [T_outlet(t) - T_inlet(t)]
-        #
-        # WHY LEARNED SHAPE?
-        # - Captures real physics: non-uniform heat transfer, boundary layers, soil effects
-        # - More accurate than linear assumption for buried pipelines
-        # - Still avoids solving energy equation (much more complex)
-        # - Allows time-varying inlet/outlet temperatures (e.g., diurnal cycles)
-        #
-        # STEP 2.1: Get boundary temperatures at current time
-        # The boundary condition functions return temperature [K] at time t
         T_in_t = T_in_func(t)    # Inlet temperature [K] at current time
         T_out_t = T_out_func(t)  # Outlet temperature [K] at current time
         
-        # STEP 2.2: Apply learned temperature profile shape
-        # Using data-driven PCHIP model that captures non-linear temperature distribution
-        # The model interpolates between T_inlet and T_outlet using learned shape from data
-        #
-        # This is vectorized: all N temperatures computed at once
-        T_nodes = temperature_profile(x_nodes, 0, L, T_in_t, T_out_t)
-        # Result: T_nodes[0] = T_in_t (inlet), T_nodes[N-1] = T_out_t (outlet)
+        # Apply pre-computed learned temperature shape function:
+        # T(x, t) = T_inlet(t) + f(x/L) * [T_outlet(t) - T_inlet(t)]
+        T_nodes = T_in_t + f_shape * (T_out_t - T_in_t)
 
         # ═════════════════════════════════════════════════════════════════════
         # STEP 3: GET CURRENT BOUNDARY CONDITIONS FOR FLOW
         # ═════════════════════════════════════════════════════════════════════
-        # The mass flow rates at the pipeline ends may change with time
-        # (e.g., scheduled ramp-ups, shutdowns, valve operations).
-        #
-        # These boundary conditions tell us:
-        # - How much gas is being injected at the inlet (from compressor/source)
-        # - How much gas is being withdrawn at the outlet (to customers/storage)
-        #
-        # The boundary condition functions were created earlier and handle
-        # schedules, smooth transitions, etc.
-        
         m_in = m_in_func(t)    # Inlet mass flow [kg/s] at current time
         m_out = m_out_func(t)  # Outlet mass flow [kg/s] at current time
 
         # ═════════════════════════════════════════════════════════════════════
         # PART 1: COMPUTE dP/dt FROM MASS CONSERVATION
         # ═════════════════════════════════════════════════════════════════════
-        # Mass conservation tells us how pressure changes due to flow imbalances.
-        #
-        # EQUATION: dP/dt = (ṁ_in - ṁ_out) / C
-        # where C = capacitance = (dρ/dP) * V
-        #
-        # PHYSICAL MEANING:
-        # - If more gas flows in than out → gas accumulates → pressure rises
-        # - If more gas flows out than in → gas depletes → pressure drops
-        # - The capacitance C determines how sensitive pressure is to flow changes
-        #
-        # IMPLEMENTATION STRATEGY:
-        # We use a JIT-compiled function for speed, but we need to prepare
-        # inputs first (vectorized operations are fast in NumPy).
-        
-        # STEP 1.1: Pre-compute capacitance at all nodes
-        # -----------------------------------------------
-        # Capacitance depends on local pressure and temperature:
-        #   C[i] = (dρ/dP)[P[i], T[i]] * V_node
-        #
-        # We compute all N capacitance values at once (vectorized).
         capacitance_values = capacitance_func(p, T_nodes)
-        # Result: array of length N, one capacitance per node [kg/Pa]
         
-        # STEP 1.2: Call JIT-compiled mass conservation kernel
-        # -----------------------------------------------------
-        # This function implements the discretized mass conservation equation
-        # for all N nodes. It's JIT-compiled with Numba for 5-10x speedup.
-        #
-        # Inputs:
-        #   - p: current pressures at all nodes
-        #   - m: current mass flows in all segments
-        #   - m_in, m_out: boundary mass flows
-        #   - T_nodes: temperatures at all nodes (affects properties)
-        #   - capacitance_values: pre-computed capacitances
-        #
-        # Output:
-        #   - dpdt: pressure time derivatives at all N nodes [Pa/s]
         dpdt = compute_mass_conservation_derivatives(
             p, m, m_in, m_out, T_nodes, capacitance_values
         )
@@ -654,85 +557,12 @@ def create_rhs_function(
         # ═════════════════════════════════════════════════════════════════════
         # PART 2: COMPUTE dm/dt FROM MOMENTUM CONSERVATION
         # ═════════════════════════════════════════════════════════════════════
-        # Momentum conservation tells us how mass flow changes due to forces.
-        #
-        # EQUATION: dm/dt = (A/dx) * [ΔP - ΔP_friction - ΔP_gravity]
-        #
-        # THREE FORCES:
-        # 1. Pressure gradient: pushes gas from high to low pressure
-        # 2. Friction: opposes flow, dissipates energy
-        # 3. Gravity: opposes flow uphill, assists flow downhill
-        #
-        # IMPLEMENTATION STRATEGY:
-        # Gas properties (density, viscosity) are needed for friction calculation.
-        # These properties vary with P and T, so we need to evaluate them at
-        # each segment's average conditions.
-        
-        # STEP 2.1: Compute average conditions at segment centers
-        # --------------------------------------------------------
-        # Mass flows are defined at segment centers (staggered grid).
-        # We need P and T at these centers for property evaluation.
-        #
-        # Segment j is between nodes j and j+1.
-        # We approximate segment conditions as the average of the two nodes.
-        #
-        # For all N-1 segments, compute:
-        #   T_avg[j] = (T[j] + T[j+1]) / 2
-        #   P_avg[j] = (P[j] + P[j+1]) / 2
-        #
-        # This is vectorized using NumPy slicing:
-        #   T_nodes[:-1] = [T[0], T[1], ..., T[N-2]]  (all nodes except last)
-        #   T_nodes[1:]  = [T[1], T[2], ..., T[N-1]]  (all nodes except first)
         T_avg_segments = 0.5 * (T_nodes[:-1] + T_nodes[1:])  # N-1 values
         p_avg_segments = 0.5 * (p[:-1] + p[1:])              # N-1 values
         
-        # STEP 2.2: Evaluate gas properties at segment centers
-        # -----------------------------------------------------
-        # We need density and friction factor at each segment.
-        # Both depend on local pressure, temperature, and mass flow.
-        #
-        # DENSITY: ρ(P, T)
-        # - Higher pressure → higher density (compression)
-        # - Higher temperature → lower density (thermal expansion)
-        # - Computed from equation of state (via lookup table or CoolProp)
         rho_values = rho_func(p_avg_segments, T_avg_segments)  # N-1 values [kg/m³]
-        
-        # FRICTION FACTOR: f(m, P, T)
-        # - Depends on Reynolds number Re = ρvD/μ
-        # - Reynolds number depends on m (via v = m/(ρA)), P, T (via ρ, μ)
-        # - Calculated using Haaland approximation
         f_values = friction_func(m, p_avg_segments, T_avg_segments)  # N-1 values [-]
         
-        # STEP 2.3: Prepare elevation data
-        # ---------------------------------
-        # Elevation change can be:
-        # - A single scalar (uniform slope) → convert to array
-        # - An array (variable elevation from CSV) → use directly
-        #
-        # We need an array of length N-1 (one elevation change per segment)
-        if hasattr(dz, '__len__') and len(dz) == nM:
-            # Already an array of the right length
-            dz_array = dz
-        else:
-            # Scalar or wrong length: create uniform array
-            dz_array = np.full(nM, dz)
-        
-        # STEP 2.4: Call JIT-compiled momentum conservation kernel
-        # ---------------------------------------------------------
-        # This function implements the discretized momentum equation
-        # for all N-1 segments. It's JIT-compiled with Numba for speed.
-        #
-        # Inputs:
-        #   - p: current pressures at all nodes (needed for pressure gradient)
-        #   - m: current mass flows in all segments
-        #   - T_nodes: temperatures at all nodes (for reference, may not be used)
-        #   - rho_values: pre-computed densities at segments
-        #   - f_values: pre-computed friction factors at segments
-        #   - dz_array: elevation changes for segments
-        #   - A, D, dx, g: geometry and physical constants
-        #
-        # Output:
-        #   - dmdt: mass flow time derivatives at all N-1 segments [kg/s²]
         dmdt = compute_momentum_derivatives(
             p, m, T_nodes, rho_values, f_values, dz_array, A, D, dx, g
         )

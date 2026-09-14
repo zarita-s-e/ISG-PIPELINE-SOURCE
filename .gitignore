@@ -20,7 +20,15 @@ data_generation/event_showcase/
 .idea/
 .vscode/
 
-# Generated Datasets
+# Generated Datasets & Zip Archives
+dataset_output/
+dataset_output_ml/
+kaggle_zips/
+*.zip
 data/*_run*/
 data/*_dataset*/
 data/test_generation/
+test_fsm/
+test_fsm2/
+test_fsm_ml/
+test_output/

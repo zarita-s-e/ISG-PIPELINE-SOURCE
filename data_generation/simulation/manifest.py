@@ -33,6 +33,8 @@ class ManifestManager:
         self.output_dir = output_dir
         self.manifest_path = output_dir / "manifest.parquet"
         self._cache = None
+        self._pending_records = []
+        self._completed_ids = None
         self.generator_version = generator_version
         self.simulator_version = simulator_version
         self.config_hash = config_hash
@@ -41,42 +43,62 @@ class ManifestManager:
 
     def _load(self) -> pd.DataFrame:
         """Load the manifest from disk into memory, creating it if it doesn't exist."""
-        if self._cache is not None:
-            return self._cache
-
-        if self.manifest_path.exists():
-            self._cache = pd.read_parquet(self.manifest_path, engine="fastparquet")
-        else:
-            self._cache = pd.DataFrame(
-                columns=[
-                    "scenario_id",
-                    "seed",
-                    "scenario_family",
-                    "history_pattern",
-                    "generator_version",
-                    "simulator_version",
-                    "config_hash",
-                    "event_time",
-                    "simulation_end",
-                    "history_duration",
-                    "forecast_horizon",
-                    "status",
-                    "validation_status",
-                    "reason",
-                    "output_path",
-                    "generation_time_s",
-                    "timestamp",
-                    "hostname",
-                    "worker_pid",
-                    "initial_conditions_json",
-                    "pre_event_schedule_json",
-                    "event_schedule_json",
-                    "post_event_schedule_json",
-                    "scenario_metadata_json",
-                ]
-            )
+        if self._cache is None:
+            if self.manifest_path.exists():
+                self._cache = pd.read_parquet(self.manifest_path, engine="fastparquet")
+            else:
+                self._cache = pd.DataFrame(
+                    columns=[
+                        "scenario_id",
+                        "seed",
+                        "scenario_family",
+                        "history_pattern",
+                        "generator_version",
+                        "simulator_version",
+                        "config_hash",
+                        "event_time",
+                        "simulation_end",
+                        "history_duration",
+                        "forecast_horizon",
+                        "status",
+                        "validation_status",
+                        "reason",
+                        "output_path",
+                        "generation_time_s",
+                        "timestamp",
+                        "hostname",
+                        "worker_pid",
+                        "initial_conditions_json",
+                        "pre_event_schedule_json",
+                        "event_schedule_json",
+                        "post_event_schedule_json",
+                        "scenario_metadata_json",
+                    ]
+                )
+            if self._completed_ids is None:
+                if not self._cache.empty and "status" in self._cache.columns:
+                    accepted_df = self._cache[self._cache["status"] == "ACCEPTED"]
+                    self._completed_ids = set(accepted_df["scenario_id"].values)
+                else:
+                    self._completed_ids = set()
 
         return self._cache
+
+    def flush(self):
+        """Commit pending records to the Parquet manifest on disk."""
+        if not self._pending_records:
+            return
+
+        df = self._load()
+        new_df = pd.DataFrame(self._pending_records)
+        self._pending_records.clear()
+
+        if df.empty or df.isna().all().all():
+            self._cache = new_df
+        else:
+            self._cache = pd.concat([df, new_df], ignore_index=True)
+
+        self._cache.to_parquet(self.manifest_path)
 
     def append(
         self,
@@ -118,27 +140,23 @@ class ManifestManager:
         if metadata:
             record.update(metadata)
 
-        df = self._load()
-        # Create a new DataFrame for the single record
-        new_row = pd.DataFrame([record])
+        if self._completed_ids is None:
+            self._load()
 
-        # Concatenate gracefully handling empty manifests
-        if df.empty or df.isna().all().all():
-            self._cache = new_row
-        else:
-            self._cache = pd.concat([df, new_row], ignore_index=True)
+        if val_result.status == "ACCEPTED":
+            self._completed_ids.add(scenario.scenario_id)
 
-        # Commit back to disk as highly compressed Parquet
-        self._cache.to_parquet(self.manifest_path)
+        self._pending_records.append(record)
+
+        # Commit back to disk as highly compressed Parquet every 50 records
+        if len(self._pending_records) >= 50:
+            self.flush()
 
     def is_completed(self, scenario_id: str) -> bool:
         """Check if a scenario was already generated AND successfully validated."""
-        df = self._load()
-        if df.empty:
-            return False
-
-        mask = (df["scenario_id"] == scenario_id) & (df["status"] == "ACCEPTED")
-        return mask.any()
+        if self._completed_ids is None:
+            self._load()
+        return scenario_id in self._completed_ids
 
     def get_statistics(self) -> Dict[str, Any]:
         """Returns analytical stats regarding generation success rates."""

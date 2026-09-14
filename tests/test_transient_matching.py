@@ -26,9 +26,9 @@ class TestTransientMatching(unittest.TestCase):
         
         pipeline_config = {'length': 100_000.0, 'diameter': 1.0}
         
-        # Mock density interpolator to return a constant-ish values
+        # Mock density interpolator to return constant values matching input shape
         mock_interp = MagicMock()
-        mock_interp.return_value = np.array([50.0, 51.0, 52.0, 51.0, 50.0])
+        mock_interp.side_effect = lambda pts: np.full(len(pts), 50.0)
         mock_load_density.return_value = mock_interp
         
         models = run_geo_calibration_gui(df, pipeline_config, 'dummy.npz')

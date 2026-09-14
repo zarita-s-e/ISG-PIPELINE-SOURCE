@@ -103,25 +103,31 @@ def make_absolute_bc(times_hr, values, transition):
     time_points.append(1e10)
     flow_vals.append(current_val)
 
-    t_arr = np.array(time_points)
-    v_arr = np.array(flow_vals)
+    import math
+
+    t_list = [float(x) for x in time_points]
+    v_list = [float(x) for x in flow_vals]
+    n_pts = len(t_list)
 
     # Pre-calculate sigmoid bounds for x in [-6, 6] to ensure exact 0 to 1 transition
-    s_min = 1.0 / (1.0 + np.exp(6.0))
-    s_max = 1.0 / (1.0 + np.exp(-6.0))
+    s_min = 1.0 / (1.0 + math.exp(6.0))
+    s_max = 1.0 / (1.0 + math.exp(-6.0))
     s_range = s_max - s_min
 
-    def sigmoid_interp(t):
-        if t <= t_arr[0]:
-            return v_arr[0]
-        if t >= t_arr[-1]:
-            return v_arr[-1]
+    def sigmoid_interp(t: float) -> float:
+        if t <= t_list[0]:
+            return v_list[0]
+        if t >= t_list[-1]:
+            return v_list[-1]
 
-        idx = int(np.searchsorted(t_arr, t)) - 1
-        idx = max(0, min(idx, len(t_arr) - 2))
+        # Fast linear scan for small boundary condition arrays (4-8 points)
+        idx = 0
+        while idx < n_pts - 1 and t_list[idx + 1] <= t:
+            idx += 1
+        idx = min(idx, n_pts - 2)
 
-        t0, t1 = t_arr[idx], t_arr[idx + 1]
-        v0, v1 = v_arr[idx], v_arr[idx + 1]
+        t0, t1 = t_list[idx], t_list[idx + 1]
+        v0, v1 = v_list[idx], v_list[idx + 1]
 
         if t0 == t1:
             return v1
@@ -130,12 +136,12 @@ def make_absolute_bc(times_hr, values, transition):
 
         norm_t = (t - t0) / (t1 - t0)
         x = (norm_t - 0.5) * 12.0
-        s_raw = 1.0 / (1.0 + np.exp(-x))
+        s_raw = 1.0 / (1.0 + math.exp(-x))
 
         s = (s_raw - s_min) / s_range
         return v0 + (v1 - v0) * s
 
-    return lambda t: float(sigmoid_interp(t))
+    return sigmoid_interp
 
 
 def build_boundary_conditions(

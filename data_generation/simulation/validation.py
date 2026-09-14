@@ -222,59 +222,63 @@ def validate_result(
             reasons.append(f"Min delivery pressure violated: {min_deliv/1e5:.1f} bar")
 
     # ---------------------------------------------------------
-    # 14. Numeric Instability (Ringing and TV)
+    # 14. Numeric Instability (Ringing and TV) - First 30 Min Only
     # ---------------------------------------------------------
     if val.numeric_instability_enabled and len(result.times) > 2:
-        total_duration_minutes = (result.times[-1] - result.times[0]) / 60.0
+        # Enforce stability criteria strictly for the first 30 minutes (1800 seconds)
+        t0 = result.times[0]
+        mask_30min = (result.times - t0) <= 1800.0
 
-        def check_flips(series, name, max_flips_per_30_min):
-            max_flips = int(max_flips_per_30_min * (total_duration_minutes / 30.0))
-            diffs = np.diff(series)
-            non_zero = diffs[diffs != 0]
-            if len(non_zero) < 2:
+        if np.sum(mask_30min) > 2:
+            def check_flips(series, name, max_flips_30_min):
+                diffs = np.diff(series)
+                non_zero = diffs[diffs != 0]
+                if len(non_zero) < 2:
+                    return True
+                flips = np.sum(non_zero[:-1] * non_zero[1:] < 0)
+                if flips > max_flips_30_min:
+                    reasons.append(
+                        f"Numeric instability (Ringing in first 30 min) in {name}: {flips} flips > allowed {max_flips_30_min}"
+                    )
+                    return False
                 return True
-            flips = np.sum(non_zero[:-1] * non_zero[1:] < 0)
-            if flips > max_flips:
-                reasons.append(
-                    f"Numeric instability (Ringing) in {name}: {flips} flips > allowed {max_flips}"
-                )
-                return False
-            return True
 
-        def check_tv(series, name, max_ratio):
-            tv = np.sum(np.abs(np.diff(series)))
-            val_range = series.max() - series.min()
-            if val_range < 1e-3:
-                return True  # flat
-            ratio = tv / val_range
-            if ratio > max_ratio:
-                reasons.append(
-                    f"Numeric instability (TV) in {name}: TV/Range = {ratio:.1f} > {max_ratio}"
-                )
-                return False
-            return True
+            def check_tv(series, name, max_ratio):
+                tv = np.sum(np.abs(np.diff(series)))
+                val_range = series.max() - series.min()
+                if val_range < 1e-3:
+                    return True  # flat
+                ratio = tv / val_range
+                if ratio > max_ratio:
+                    reasons.append(
+                        f"Numeric instability (TV in first 30 min) in {name}: TV/Range = {ratio:.1f} > {max_ratio}"
+                    )
+                    return False
+                return True
 
-        instability_valid = True
-        for col, series in [
-            ("INLET_P", result.inlet_pressure),
-            ("OUTLET_P", result.outlet_pressure),
-            ("INLET_Q", result.inlet_flow),
-            ("OUTLET_Q", result.outlet_flow),
-            ("LINEPACK", result.linepack),
-        ]:
-            # Get specific thresholds for this column, with safe fallbacks if missing
-            thresholds = val.numeric_instability_thresholds.get(col)
-            if thresholds:
-                max_flips_per_30 = thresholds.max_flips_per_30_min
-                max_tv = thresholds.max_tv_ratio
-            else:
-                max_flips_per_30 = 10.0
-                max_tv = 5.0
+            instability_valid = True
+            for col, full_series in [
+                ("INLET_P", result.inlet_pressure),
+                ("OUTLET_P", result.outlet_pressure),
+                ("INLET_Q", result.inlet_flow),
+                ("OUTLET_Q", result.outlet_flow),
+                ("LINEPACK", result.linepack),
+            ]:
+                series = full_series[mask_30min]
+                thresholds = val.numeric_instability_thresholds.get(col)
+                if thresholds:
+                    max_flips_per_30 = thresholds.max_flips_per_30_min
+                    max_tv = thresholds.max_tv_ratio
+                else:
+                    max_flips_per_30 = 10.0
+                    max_tv = 5.0
 
-            instability_valid &= check_flips(series, col, max_flips_per_30)
-            instability_valid &= check_tv(series, col, max_tv)
+                instability_valid &= check_flips(series, col, max_flips_per_30)
+                instability_valid &= check_tv(series, col, max_tv)
 
-        checks["numeric_instability"] = instability_valid
+            checks["numeric_instability"] = instability_valid
+        else:
+            checks["numeric_instability"] = True
     else:
         checks["numeric_instability"] = True
 

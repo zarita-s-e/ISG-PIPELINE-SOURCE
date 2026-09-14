@@ -22,8 +22,8 @@ st.markdown(
 )
 st.markdown("---")
 
-default_sim_path = "/home/zarita/Desktop/ISG PIPELINE/KBA-HRM PIPELINE (STABLE 3-9-26)/dataset_output"
-default_ml_path = "/home/zarita/Desktop/ISG PIPELINE/KBA-HRM PIPELINE (STABLE 3-9-26)/dataset_output_ml"
+default_sim_path = "dataset_output"
+default_ml_path = "dataset_output_ml"
 
 col_sim, col_ml, col_split = st.columns([2, 2, 1])
 with col_sim:
