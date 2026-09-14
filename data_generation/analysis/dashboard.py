@@ -532,7 +532,12 @@ with tab_traj:
 # ==========================================
 with tab_windows:
     st.header("ML Windows Explorer")
-    windows_dir = ml_dir / split / "windows"
+    win_split = split if split in ["train", "validation", "test"] else "train"
+    if split in ["raw_simulation", "rejected"]:
+        st.info(
+            f"ℹ️ ML sliding windows are created during Phase 2 ML preparation for ML splits ('train', 'validation', 'test'). Currently displaying **{win_split}** split windows."
+        )
+    windows_dir = ml_dir / win_split / "windows"
     if not windows_dir.exists():
         st.warning(f"No windows directory found at {windows_dir}")
     else:
