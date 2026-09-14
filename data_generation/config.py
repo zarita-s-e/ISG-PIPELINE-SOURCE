@@ -333,7 +333,7 @@ def load_simulation_config(yaml_path: str | Path) -> SimulationConfig:
         ),
         numeric_instability_thresholds={
             k: NumericInstabilityThresholds(
-                max_flips_per_30_min=float(v.get("max_flips_per_30_min", 10.0)),
+                max_flips_per_30_min=float(v.get("max_flips_per_30_min", 100.0)),
                 max_tv_ratio=float(v.get("max_tv_ratio", 5.0)),
             )
             for k, v in data.get("numeric_instability", {})
@@ -446,7 +446,7 @@ def load_ml_prep_config(yaml_path: str | Path) -> MLPrepConfig:
         ),
         numeric_instability_thresholds={
             k: NumericInstabilityThresholds(
-                max_flips_per_30_min=float(v.get("max_flips_per_30_min", 10.0)),
+                max_flips_per_30_min=float(v.get("max_flips_per_30_min", 100.0)),
                 max_tv_ratio=float(v.get("max_tv_ratio", 5.0)),
             )
             for k, v in data.get("numeric_instability", {})

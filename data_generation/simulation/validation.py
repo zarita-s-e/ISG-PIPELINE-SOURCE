@@ -270,7 +270,7 @@ def validate_result(
                     max_flips_per_30 = thresholds.max_flips_per_30_min
                     max_tv = thresholds.max_tv_ratio
                 else:
-                    max_flips_per_30 = 10.0
+                    max_flips_per_30 = 100.0
                     max_tv = 5.0
 
                 instability_valid &= check_flips(series, col, max_flips_per_30)

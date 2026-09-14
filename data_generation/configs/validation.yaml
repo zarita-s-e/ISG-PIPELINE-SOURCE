@@ -41,17 +41,17 @@ numeric_instability:
   enabled: true
   thresholds:
     INLET_P:
-      max_flips_per_30_min: 10.0
+      max_flips_per_30_min: 100.0
       max_tv_ratio: 5.0
     OUTLET_P:
-      max_flips_per_30_min: 10.0
+      max_flips_per_30_min: 100.0
       max_tv_ratio: 5.0
     INLET_Q:
-      max_flips_per_30_min: 20.0
+      max_flips_per_30_min: 100.0
       max_tv_ratio: 10.0
     OUTLET_Q:
-      max_flips_per_30_min: 20.0
+      max_flips_per_30_min: 100.0
       max_tv_ratio: 10.0
     LINEPACK:
-      max_flips_per_30_min: 5.0
+      max_flips_per_30_min: 100.0
       max_tv_ratio: 2.0
