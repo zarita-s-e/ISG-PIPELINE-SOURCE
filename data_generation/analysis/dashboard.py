@@ -34,14 +34,21 @@ with col_split:
     splits = ["raw_simulation", "train", "validation", "test", "rejected"]
     split = st.selectbox("Select Split for Trajectories/Windows", splits)
     
+project_root = Path(__file__).resolve().parent.parent.parent
+
 sim_dir = Path(sim_path)
+if not sim_dir.exists() and (project_root / sim_path).exists():
+    sim_dir = project_root / sim_path
+
 ml_dir = Path(ml_path)
+if not ml_dir.exists() and (project_root / ml_path).exists():
+    ml_dir = project_root / ml_path
 
 if not sim_dir.exists():
-    st.error(f"Simulation Directory not found: {sim_dir}")
+    st.error(f"Simulation Directory not found: {sim_dir} (searched CWD and {project_root / sim_path})")
     st.stop()
 if not ml_dir.exists():
-    st.error(f"ML Directory not found: {ml_dir}")
+    st.error(f"ML Directory not found: {ml_dir} (searched CWD and {project_root / ml_path})")
     st.stop()
 
 
@@ -91,9 +98,10 @@ if ml_manifest_path.exists():
     ml_df = load_parquet_duckdb(str(ml_manifest_path))
 
 # Create tabs
-tab_global, tab_traj, tab_windows, tab_config = st.tabs(
+tab_global, tab_rej, tab_traj, tab_windows, tab_config = st.tabs(
     [
         "Global Overview",
+        "Rejection & QA Analytics",
         "Scenario Trajectories",
         "Window Explorer",
         "Configuration Parameters",
@@ -228,10 +236,167 @@ with tab_global:
         st.warning("Manifest file is empty or not found.")
 
 # ==========================================
+# TAB 2: REJECTION & QA ANALYTICS
+# ==========================================
+with tab_rej:
+    st.header("Comprehensive Rejection & QA Diagnostics")
+    st.markdown(
+        "In-depth physical rejection metrics, category distributions, failure mode histograms, and scenario family vulnerability analysis."
+    )
+    if not m_df.empty:
+        rejected_df = m_df[m_df["status"] == "REJECTED"].copy()
+        accepted_df = m_df[m_df["status"] == "ACCEPTED"].copy()
+        
+        # Metric Summary Cards
+        r_col1, r_col2, r_col3, r_col4 = st.columns(4)
+        total_rej = len(rejected_df)
+        total_scen = len(m_df)
+        rej_rate = (total_rej / total_scen * 100) if total_scen > 0 else 0
+        r_col1.metric("Total Rejected Scenarios", total_rej)
+        r_col2.metric("Rejection Rate", f"{rej_rate:.1f}%")
+        r_col3.metric("Accepted Scenarios", len(accepted_df))
+        
+        # Parse individual rejection reasons
+        all_reasons = []
+        parsed_reason_counts = {}
+        for r in rejected_df.get("reason", pd.Series()).dropna():
+            parts = [p.strip() for p in str(r).split("|") if p.strip()]
+            for p in parts:
+                all_reasons.append(p)
+                cat = p.split(":")[0] if ":" in p else p
+                parsed_reason_counts[cat] = parsed_reason_counts.get(cat, 0) + 1
+                
+        most_common_cat = (
+            max(parsed_reason_counts, key=parsed_reason_counts.get)
+            if parsed_reason_counts
+            else "None"
+        )
+        r_col4.metric("Top Failure Category", most_common_cat)
+        
+        st.markdown("---")
+        
+        # Row 1: Charts (Rejection Category Pie Chart & Rejection by Family Stacked Bar)
+        rc1, rc2 = st.columns(2)
+        with rc1:
+            st.markdown("### Rejection Categories Distribution")
+            if parsed_reason_counts:
+                cat_df = pd.DataFrame(
+                    list(parsed_reason_counts.items()), columns=["Category", "Count"]
+                )
+                fig_cat_pie = px.pie(
+                    cat_df,
+                    values="Count",
+                    names="Category",
+                    hole=0.4,
+                    color_discrete_sequence=px.colors.sequential.Reds_r,
+                )
+                st.plotly_chart(fig_cat_pie, use_container_width=True)
+            else:
+                st.info("No detailed rejection categories logged.")
+
+        with rc2:
+            st.markdown("### Acceptance vs Rejection by Scenario Family")
+            if "scenario_family" in m_df.columns:
+                fam_status_df = (
+                    m_df.groupby(["scenario_family", "status"])
+                    .size()
+                    .reset_index(name="Count")
+                )
+                fig_fam_stack = px.bar(
+                    fam_status_df,
+                    x="scenario_family",
+                    y="Count",
+                    color="status",
+                    barmode="stack",
+                    color_discrete_map={"ACCEPTED": "#00CC96", "REJECTED": "#EF553B"},
+                )
+                fig_fam_stack.update_layout(xaxis_title="Scenario Family")
+                st.plotly_chart(fig_fam_stack, use_container_width=True)
+            else:
+                st.info("Scenario family metadata not available.")
+
+        st.markdown("---")
+        
+        # Row 2: Fine-grained Reason Bar Chart & Pre-Event Pattern Stacked Bar
+        rc3, rc4 = st.columns(2)
+        with rc3:
+            st.markdown("### Top Specific Rejection Root Causes")
+            if all_reasons:
+                reason_series = pd.Series(all_reasons).value_counts().reset_index()
+                reason_series.columns = ["Detailed Reason", "Count"]
+                fig_reason_bar = px.bar(
+                    reason_series.head(10),
+                    x="Count",
+                    y="Detailed Reason",
+                    orientation="h",
+                    color="Count",
+                    color_continuous_scale="Reds",
+                )
+                fig_reason_bar.update_layout(yaxis={"categoryorder": "total ascending"})
+                st.plotly_chart(fig_reason_bar, use_container_width=True)
+            else:
+                st.info("No specific rejection details found.")
+
+        with rc4:
+            st.markdown("### Rejection Distribution by Pre-Event Pattern")
+            if "pattern" in m_df.columns:
+                pat_status_df = (
+                    m_df.groupby(["pattern", "status"])
+                    .size()
+                    .reset_index(name="Count")
+                )
+                fig_pat_stack = px.bar(
+                    pat_status_df,
+                    x="pattern",
+                    y="Count",
+                    color="status",
+                    barmode="group",
+                    color_discrete_map={"ACCEPTED": "#2CA02C", "REJECTED": "#D62728"},
+                )
+                st.plotly_chart(fig_pat_stack, use_container_width=True)
+            else:
+                st.info("History pattern data not available.")
+
+        # Row 3: Rejection Data Table & Inspector
+        st.markdown("---")
+        st.markdown("### Interactive Rejected Scenario Inspector")
+        if not rejected_df.empty:
+            sel_families = st.multiselect(
+                "Filter by Scenario Family",
+                options=sorted(rejected_df["scenario_family"].unique()),
+                default=[],
+            )
+            search_query = st.text_input("Search Scenario ID or Reason", "")
+
+            filtered_rej = rejected_df.copy()
+            if sel_families:
+                filtered_rej = filtered_rej[
+                    filtered_rej["scenario_family"].isin(sel_families)
+                ]
+            if search_query:
+                q = search_query.lower()
+                filtered_rej = filtered_rej[
+                    filtered_rej["scenario_id"].astype(str).str.lower().str.contains(q)
+                    | filtered_rej["reason"].astype(str).str.lower().str.contains(q)
+                ]
+
+            st.markdown(f"**Showing {len(filtered_rej)} of {len(rejected_df)} Rejected Scenarios**")
+            cols_to_show = [
+                c
+                for c in ["scenario_id", "scenario_family", "pattern", "reason", "seed"]
+                if c in filtered_rej.columns
+            ]
+            st.dataframe(filtered_rej[cols_to_show], use_container_width=True)
+        else:
+            st.success("🎉 No scenarios rejected in this dataset!")
+    else:
+        st.warning("Manifest file is empty or not loaded.")
+
+# ==========================================
 # (Sidebar controls moved to top header)
 # ==========================================
 # ==========================================
-# TAB 2: SCENARIO TRAJECTORIES
+# TAB 3: SCENARIO TRAJECTORIES
 # ==========================================
 with tab_traj:
     st.header("Raw Physics Trajectories")

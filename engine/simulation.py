@@ -148,6 +148,18 @@ def run_transient_simulation(
     if method in ("BDF", "Radau") and hasattr(sim_config, "n_nodes"):
         solve_kwargs["jac_sparsity"] = build_staggered_jacobian_sparsity(sim_config.n_nodes)
 
+    # Early termination event if pressure drops below configured envelope minimum
+    min_p_val = getattr(sim_config, "min_pressure_Pa", None)
+    if min_p_val is not None and min_p_val > 0:
+        n_nodes = getattr(sim_config, "n_nodes", (len(y0) + 1) // 2)
+        def pressure_envelope_event(t, y):
+            p_nodes = y[:n_nodes]
+            return float(np.min(p_nodes) - min_p_val)
+
+        pressure_envelope_event.terminal = True
+        pressure_envelope_event.direction = -1
+        solve_kwargs["events"] = [pressure_envelope_event]
+
     # Solve ODE system
     sol = solve_ivp(
         target_rhs,

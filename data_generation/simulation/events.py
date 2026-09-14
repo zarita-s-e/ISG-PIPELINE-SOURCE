@@ -359,7 +359,7 @@ def generate_event(
         envelope_bounds = envelope.inlet_flow_kg_s
 
     # ---------------------------------------------------------
-    # E1: INLET Shutdown (Complete Inlet Loss)
+    # E1: INLET Shutdown (Complete Inlet Loss with ESD Outlet Protection)
     # ---------------------------------------------------------
     if family == "inlet_shutdown":
         # The target flow is strictly defined by the config (usually 0.0 kg/s)
@@ -370,14 +370,30 @@ def generate_event(
         # The maximum allowable ramp, bounded by the simulation end time
         max_r = min(abs_max_ramp, float(family_params.get("max_ramp_hr", 0.2)))
         min_ramp = min(min_ramp, max_r)
+        ramp_dur = float(rng.uniform(min_ramp, max_r))
 
-        # Construct and return the definition
+        # ESD Protection: Outlet valve trips/ramps down shortly after inlet shutdown
+        # to prevent complete linepack exhaustion and unphysical negative pressure drop.
+        outlet_delay = float(rng.uniform(0.05, 0.15))
+        outlet_ramp = float(rng.uniform(min_ramp, max_r))
+
+        t_out_start = min(t_end_hr - 0.1, event_time_hr + outlet_delay)
+        times_in = [event_time_hr, min(t_end_hr, event_time_hr + ramp_dur)]
+        vals_in = [baseline, target]
+
+        times_out = [t_out_start, min(t_end_hr, t_out_start + outlet_ramp)]
+        vals_out = [baseline, target]
+
         return EventDefinition(
             event_type="inlet_flow",
             event_time_hr=event_time_hr,
             initial_value=baseline,
             target_value=target,
-            ramp_duration_hr=float(rng.uniform(min_ramp, max_r)),
+            ramp_duration_hr=ramp_dur,
+            fsm_times_hr=times_in,
+            fsm_values=vals_in,
+            fsm_outlet_times_hr=times_out,
+            fsm_outlet_values=vals_out,
         )
 
     # ---------------------------------------------------------
@@ -604,8 +620,8 @@ def event_to_schedule(event: EventDefinition, t_end_hr: float) -> Dict[str, Any]
             "transition_time": [0.0, 0.0],
         }
 
-    # For FSM events, dump the dense arrays
-    if event.event_type == "fsm_continuous":
+    # For FSM and dual-boundary events, dump the dense arrays
+    if event.event_type == "fsm_continuous" or event.fsm_times_hr is not None:
 
         def build_sched(t_list, v_list):
             times = list(t_list) if t_list else []
@@ -620,12 +636,16 @@ def event_to_schedule(event: EventDefinition, t_end_hr: float) -> Dict[str, Any]
             # Prepend a steady state hold from t=0 to the event start time
             if times[0] > 0.0:
                 times.insert(0, 0.0)
-                values.insert(0, values[0])
+                values.insert(0, event.initial_value)
 
             dt_hr = (times[2] - times[1]) if len(times) > 2 else 0.0
             
-            # Transition for t=0 is 0.0. All FSM steps use dt_hr, except the last which is 0.0.
-            transitions = [0.0] + [dt_hr] * (len(times) - 2) + [0.0]
+            # Steady hold from t=0 to times[1] (event_time_hr) must have transition 0.0.
+            # Step transitions for FSM steps after event_time_hr use dt_hr.
+            if len(times) > 2:
+                transitions = [0.0, 0.0] + [dt_hr] * (len(times) - 3) + [0.0]
+            else:
+                transitions = [0.0] * len(times)
             
             if times[-1] < t_end_hr - 1e-6:
                 times.append(t_end_hr)

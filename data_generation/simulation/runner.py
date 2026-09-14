@@ -249,6 +249,8 @@ def run_single_scenario(
             use_lru_cache=False,
             lookup_table_points=2000,
         )
+        setattr(simulation, "min_pressure_Pa", config.validation.pressure_min_Pa)
+        setattr(simulation, "n_nodes", config.simulator.n_nodes)
 
         # 5. Translate Data File Paths
         data_files = ISG.DataFilesConfig(
@@ -275,6 +277,13 @@ def run_single_scenario(
                 boundary_conditions_override=bc,
                 fixed_mass_flow=True,
             )
+
+        # Synchronize initial conditions with the solved steady-state operating point from engine
+        if "config" in results and "operating" in results["config"]:
+            solved_op = results["config"]["operating"]
+            scenario.initial_conditions["mass_flow"] = float(solved_op.mass_flow)
+            scenario.initial_conditions["p_outlet"] = float(solved_op.p_outlet)
+            scenario.initial_conditions["p_inlet"] = float(solved_op.p_inlet)
 
         # -------------------------------------------------------------
         # EXTRACT RELEVANT DATA FROM SIMULATOR OUTPUT
