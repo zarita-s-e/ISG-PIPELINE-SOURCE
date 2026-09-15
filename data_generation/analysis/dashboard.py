@@ -418,117 +418,154 @@ with tab_traj:
 
             import random
 
-            col_sel, col_btn = st.columns([4, 1])
-            with col_btn:
-                st.write("")
-                st.write("")
-                if st.button("🎲 Random Scenario", key="btn_rand_traj"):
-                    st.session_state.traj_select = random.choice(traj_names)
-            with col_sel:
-                selected_traj_name = st.selectbox(
-                    "Select Trajectory", traj_names, key="traj_select"
+            # Mapping scenario_id -> scenario_family
+            id_to_family = {}
+            if not m_df.empty and "scenario_id" in m_df.columns and "scenario_family" in m_df.columns:
+                id_to_family = dict(zip(m_df["scenario_id"], m_df["scenario_family"]))
+
+            # Family filter list
+            all_traj_families = ["All Families"]
+            if id_to_family:
+                families_present = sorted(list(set(id_to_family.get(s, "Unknown") for s in traj_names)))
+                all_traj_families.extend(families_present)
+
+            col_fam_t, col_sel_t, col_btn_t = st.columns([2, 3, 1])
+            with col_fam_t:
+                selected_traj_fam = st.selectbox(
+                    "Filter by Family", all_traj_families, key="traj_fam_filter"
                 )
 
-            t_file = traj_dir / f"{selected_traj_name}.parquet"
-            with st.spinner(f"Loading {selected_traj_name}..."):
-                t_df = load_parquet_duckdb(str(t_file))
+            if selected_traj_fam != "All Families":
+                filtered_traj_names = [
+                    s for s in traj_names if id_to_family.get(s, "Unknown") == selected_traj_fam
+                ]
+            else:
+                filtered_traj_names = traj_names
 
-            if not t_df.empty:
-                scenario_type = "Unknown"
-                scenario_pattern = "Unknown"
-                scenario_split = "Unknown"
-                rejection_reason = None
-                if not m_df.empty:
-                    m_row = m_df[m_df["scenario_id"] == selected_traj_name]
-                    if not m_row.empty:
-                        scenario_type = m_row.iloc[0]["scenario_family"]
-                        if "pattern" in m_row.columns:
-                            scenario_pattern = m_row.iloc[0]["pattern"]
-                            
-                        if not ml_df.empty:
-                            ml_row = ml_df[ml_df["scenario_id"] == selected_traj_name]
-                            if not ml_row.empty and "split" in ml_row.columns:
-                                scenario_split = ml_row.iloc[0]["split"]
-                                
-                        if m_row.iloc[0]["status"] != "ACCEPTED":
-                            rejection_reason = m_row.iloc[0].get(
-                                "reason", "Unknown failure"
-                            )
-
-                st.markdown(f"### Exploring Scenario: {selected_traj_name}")
-                if rejection_reason:
-                    st.error(f"🚨 **REJECTED SCENARIO:** {rejection_reason}")
-                st.markdown(
-                    f"**Family:** {scenario_type} | **Pattern:** {scenario_pattern} | **Split:** {scenario_split}"
+            if not filtered_traj_names:
+                st.warning(f"No trajectories match family '{selected_traj_fam}' in split '{split}'.")
+            else:
+                current_traj_select = st.session_state.get("traj_select", None)
+                default_traj_idx = (
+                    filtered_traj_names.index(current_traj_select)
+                    if current_traj_select in filtered_traj_names
+                    else 0
                 )
 
-                col1, col2 = st.columns(2)
-                col1.metric("Total Datapoints (Simulation Steps)", len(t_df))
-                col2.metric(
-                    "Simulation Duration (Hours)",
-                    f"{t_df['time_s'].max() / 3600.0:.2f}",
-                )
+                with col_btn_t:
+                    st.write("")
+                    st.write("")
+                    if st.button("🎲 Random Scenario", key="btn_rand_traj"):
+                        st.session_state.traj_select = random.choice(filtered_traj_names)
 
-                # Plot Continuous Physics
-                def plot_continuous(df, y_cols, title, y_label, scale=1.0):
-                    fig = go.Figure()
-                    colors = ["#00BFFF", "#FF8C00", "#00FF7F", "#FF1493"]
-                    valid_cols = [c for c in y_cols if c in df.columns]
-                    if not valid_cols:
-                        return None
-
-                    for i, col in enumerate(valid_cols):
-                        fig.add_trace(
-                            go.Scatter(
-                                x=df["time_s"] / 3600.0,
-                                y=df[col] * scale,
-                                mode="lines",
-                                name=col,
-                                line=dict(color=colors[i % len(colors)]),
-                            )
-                        )
-                    fig.update_layout(
-                        title=title,
-                        xaxis_title="Time (hours)",
-                        yaxis_title=y_label,
-                        template="plotly_dark",
-                        height=400,
-                        margin=dict(l=20, r=20, t=40, b=20),
+                with col_sel_t:
+                    selected_traj_name = st.selectbox(
+                        "Select Trajectory",
+                        filtered_traj_names,
+                        index=default_traj_idx,
+                        key="traj_select",
                     )
-                    return fig
 
-                fig_p = plot_continuous(
-                    t_df,
-                    ["inlet_pressure_Pa", "outlet_pressure_Pa"],
-                    "Continuous Pressures (bar)",
-                    "Pressure (bar)",
-                    scale=1e-5,
-                )
-                if fig_p:
-                    st.plotly_chart(fig_p, use_container_width=True)
+                t_file = traj_dir / f"{selected_traj_name}.parquet"
+                with st.spinner(f"Loading {selected_traj_name}..."):
+                    t_df = load_parquet_duckdb(str(t_file))
 
-                fig_f = plot_continuous(
-                    t_df,
-                    ["inlet_flow_kg_s", "outlet_flow_kg_s"],
-                    "Continuous Mass Flow (tonnes/hour)",
-                    "Flow (tonnes/hour)",
-                    scale=3.6,
-                )
-                if fig_f:
-                    st.plotly_chart(fig_f, use_container_width=True)
+                if not t_df.empty:
+                    scenario_type = "Unknown"
+                    scenario_pattern = "Unknown"
+                    scenario_split = "Unknown"
+                    rejection_reason = None
+                    if not m_df.empty:
+                        m_row = m_df[m_df["scenario_id"] == selected_traj_name]
+                        if not m_row.empty:
+                            scenario_type = m_row.iloc[0]["scenario_family"]
+                            if "pattern" in m_row.columns:
+                                scenario_pattern = m_row.iloc[0]["pattern"]
+                                
+                            if not ml_df.empty:
+                                ml_row = ml_df[ml_df["scenario_id"] == selected_traj_name]
+                                if not ml_row.empty and "split" in ml_row.columns:
+                                    scenario_split = ml_row.iloc[0]["split"]
+                                    
+                            if m_row.iloc[0]["status"] != "ACCEPTED":
+                                rejection_reason = m_row.iloc[0].get(
+                                    "reason", "Unknown failure"
+                                )
 
-                fig_l = plot_continuous(
-                    t_df,
-                    ["linepack_kg"],
-                    "Continuous Linepack (tonnes)",
-                    "Linepack (tonnes)",
-                    scale=1e-3,
-                )
-                if fig_l:
-                    st.plotly_chart(fig_l, use_container_width=True)
+                    st.markdown(f"### Exploring Scenario: {selected_traj_name}")
+                    if rejection_reason:
+                        st.error(f"🚨 **REJECTED SCENARIO:** {rejection_reason}")
+                    st.markdown(
+                        f"**Family:** {scenario_type} | **Pattern:** {scenario_pattern} | **Split:** {scenario_split}"
+                    )
+
+                    col1, col2 = st.columns(2)
+                    col1.metric("Total Datapoints (Simulation Steps)", len(t_df))
+                    col2.metric(
+                        "Simulation Duration (Hours)",
+                        f"{t_df['time_s'].max() / 3600.0:.2f}",
+                    )
+
+                    # Plot Continuous Physics
+                    def plot_continuous(df, y_cols, title, y_label, scale=1.0):
+                        fig = go.Figure()
+                        colors = ["#00BFFF", "#FF8C00", "#00FF7F", "#FF1493"]
+                        valid_cols = [c for c in y_cols if c in df.columns]
+                        if not valid_cols:
+                            return None
+
+                        for i, col in enumerate(valid_cols):
+                            fig.add_trace(
+                                go.Scatter(
+                                    x=df["time_s"] / 3600.0,
+                                    y=df[col] * scale,
+                                    mode="lines",
+                                    name=col,
+                                    line=dict(color=colors[i % len(colors)]),
+                                )
+                            )
+                        fig.update_layout(
+                            title=title,
+                            xaxis_title="Time (hours)",
+                            yaxis_title=y_label,
+                            template="plotly_dark",
+                            height=400,
+                            margin=dict(l=20, r=20, t=40, b=20),
+                        )
+                        return fig
+
+                    fig_p = plot_continuous(
+                        t_df,
+                        ["inlet_pressure_Pa", "outlet_pressure_Pa"],
+                        "Continuous Pressures (bar)",
+                        "Pressure (bar)",
+                        scale=1e-5,
+                    )
+                    if fig_p:
+                        st.plotly_chart(fig_p, use_container_width=True)
+
+                    fig_f = plot_continuous(
+                        t_df,
+                        ["inlet_flow_kg_s", "outlet_flow_kg_s"],
+                        "Continuous Mass Flow (tonnes/hour)",
+                        "Flow (tonnes/hour)",
+                        scale=3.6,
+                    )
+                    if fig_f:
+                        st.plotly_chart(fig_f, use_container_width=True)
+
+                    fig_l = plot_continuous(
+                        t_df,
+                        ["linepack_kg"],
+                        "Continuous Linepack (tonnes)",
+                        "Linepack (tonnes)",
+                        scale=1e-3,
+                    )
+                    if fig_l:
+                        st.plotly_chart(fig_l, use_container_width=True)
 
 # ==========================================
-# TAB 3: WINDOW EXPLORER
+# TAB 4: WINDOW EXPLORER
 # ==========================================
 with tab_windows:
     st.header("ML Windows Explorer")
@@ -550,53 +587,111 @@ with tab_windows:
 
             import random
 
-            # Use same scenario if possible, else first
-            default_idx = (
-                scenario_names.index(f"{selected_traj_name}_windows")
-                if "selected_traj_name" in locals()
-                and f"{selected_traj_name}_windows" in scenario_names
-                else 0
-            )
+            # Mapping scenario_id -> scenario_family
+            id_to_family = {}
+            if not m_df.empty and "scenario_id" in m_df.columns and "scenario_family" in m_df.columns:
+                id_to_family = dict(zip(m_df["scenario_id"], m_df["scenario_family"]))
 
-            col_sel_s, col_btn_s = st.columns([4, 1])
-            with col_btn_s:
-                st.write("")
-                st.write("")
-                if st.button("🎲 Global Random Window", key="btn_rand_global_win"):
-                    st.session_state.win_select = random.choice(scenario_names)
-                    st.session_state.force_random_win = True
+            # Available families present in this split's window files
+            win_families = ["All Families"]
+            if id_to_family:
+                families_present = sorted(list(set(
+                    id_to_family.get(s.replace("_windows", ""), "Unknown") for s in scenario_names
+                )))
+                win_families.extend(families_present)
 
-            with col_sel_s:
-                selected_scenario_name = st.selectbox(
-                    "Select Scenario Window File",
-                    scenario_names,
-                    index=default_idx,
-                    key="win_select",
+            col_fam_w, col_sel_s, col_btn_s = st.columns([2, 3, 1])
+            with col_fam_w:
+                selected_win_fam = st.selectbox(
+                    "Filter by Family", win_families, key="win_fam_filter"
                 )
 
-            w_file = windows_dir / f"{selected_scenario_name}.parquet"
-            with st.spinner(f"Loading {selected_scenario_name}..."):
-                df = load_parquet_duckdb(str(w_file))
+            if selected_win_fam != "All Families":
+                filtered_scenario_names = [
+                    s for s in scenario_names
+                    if id_to_family.get(s.replace("_windows", ""), "Unknown") == selected_win_fam
+                ]
+            else:
+                filtered_scenario_names = scenario_names
 
-            if not df.empty and "window_id" in df.columns:
-                window_ids = sorted(df["window_id"].unique().tolist())
+            if not filtered_scenario_names:
+                st.warning(f"No window files match family '{selected_win_fam}' in the '{win_split}' split.")
+            else:
+                current_win_select = st.session_state.get("win_select", None)
+                if current_win_select in filtered_scenario_names:
+                    default_idx = filtered_scenario_names.index(current_win_select)
+                elif "selected_traj_name" in locals() and f"{selected_traj_name}_windows" in filtered_scenario_names:
+                    default_idx = filtered_scenario_names.index(f"{selected_traj_name}_windows")
+                else:
+                    default_idx = 0
 
-                if st.session_state.get("force_random_win", False):
-                    st.session_state.win_id_select = random.choice(window_ids)
-                    st.session_state.force_random_win = False
-
-                col_sel_w, col_btn_w = st.columns([4, 1])
-                with col_btn_w:
+                with col_btn_s:
                     st.write("")
                     st.write("")
-                    if st.button(
-                        "🎲 Random Window (Current Scenario)", key="btn_rand_win"
-                    ):
-                        st.session_state.win_id_select = random.choice(window_ids)
-                with col_sel_w:
-                    selected_window = st.selectbox(
-                        "Select Window ID", window_ids, key="win_id_select"
+                    if st.button("🎲 Global Random Window", key="btn_rand_global_win"):
+                        st.session_state.win_select = random.choice(filtered_scenario_names)
+                        st.session_state.force_random_win = True
+
+                with col_sel_s:
+                    selected_scenario_name = st.selectbox(
+                        "Select Scenario Window File",
+                        filtered_scenario_names,
+                        index=default_idx,
+                        key="win_select",
                     )
+
+                w_file = windows_dir / f"{selected_scenario_name}.parquet"
+                with st.spinner(f"Loading {selected_scenario_name}..."):
+                    df = load_parquet_duckdb(str(w_file))
+
+                if not df.empty and "window_id" in df.columns:
+                    # Optional Class Filter within scenario
+                    available_classes = ["All Classes"]
+                    if "window_class" in df.columns:
+                        available_classes.extend(sorted(df["window_class"].dropna().unique().tolist()))
+
+                    col_cls_w, col_sel_w, col_btn_w = st.columns([2, 3, 1])
+                    with col_cls_w:
+                        selected_class = st.selectbox(
+                            "Filter by Window Class", available_classes, key="win_class_filter"
+                        )
+
+                    if selected_class != "All Classes" and "window_class" in df.columns:
+                        sub_df = df[df["window_class"] == selected_class]
+                    else:
+                        sub_df = df
+
+                    window_ids = sorted(sub_df["window_id"].unique().tolist()) if not sub_df.empty else []
+
+                    if not window_ids:
+                        st.warning(f"No windows match class '{selected_class}' in scenario '{selected_scenario_name}'.")
+                    else:
+                        if st.session_state.get("force_random_win", False):
+                            st.session_state.win_id_select = random.choice(window_ids)
+                            st.session_state.force_random_win = False
+
+                        current_win_id = st.session_state.get("win_id_select", None)
+                        default_win_id_idx = (
+                            window_ids.index(current_win_id)
+                            if current_win_id in window_ids
+                            else 0
+                        )
+
+                        with col_btn_w:
+                            st.write("")
+                            st.write("")
+                            if st.button(
+                                "🎲 Random Window (Current)", key="btn_rand_win"
+                            ):
+                                st.session_state.win_id_select = random.choice(window_ids)
+
+                        with col_sel_w:
+                            selected_window = st.selectbox(
+                                "Select Window ID",
+                                window_ids,
+                                index=default_win_id_idx,
+                                key="win_id_select",
+                            )
 
                 w_df = df[df["window_id"] == selected_window]
 
