@@ -898,13 +898,13 @@ with tab_config:
                 st.subheader("Physics & Numeric Validation Constraints")
                 constraints = {
                     "Pressure Bounds (bar)": f"{gen_config.get('pressure_bounds', {}).get('min_Pa', 0)/1e5} - {gen_config.get('pressure_bounds', {}).get('max_Pa', 0)/1e5}",
-                    "Flow Max (kg/s)": gen_config.get("flow_bounds", {}).get("max_absolute_kg_s", "N/A"),
+                    "Flow Max (kg/s)": str(gen_config.get("flow_bounds", {}).get("max_absolute_kg_s", "N/A")),
                     "Temp Bounds (K)": f"{gen_config.get('temperature_bounds', {}).get('min_K', 0)} - {gen_config.get('temperature_bounds', {}).get('max_K', 0)}",
-                    "Linepack Enabled": gen_config.get("linepack_bounds", {}).get("enabled", False),
+                    "Linepack Enabled": str(gen_config.get("linepack_bounds", {}).get("enabled", False)),
                     "Linepack Bounds (tonnes)": f"{gen_config.get('linepack_bounds', {}).get('min_tonnes', 0)} - {gen_config.get('linepack_bounds', {}).get('max_tonnes', 0)}",
-                    "Numeric Instability Enabled": gen_config.get("numeric_instability", {}).get("enabled", False),
+                    "Numeric Instability Enabled": str(gen_config.get("numeric_instability", {}).get("enabled", False)),
                 }
-                st.dataframe(pd.DataFrame(list(constraints.items()), columns=["Constraint", "Value"]), use_container_width=True)
+                st.dataframe(pd.DataFrame([(k, str(v)) for k, v in constraints.items()], columns=["Constraint", "Value"]), use_container_width=True)
                 
                 thresholds = gen_config.get("numeric_instability", {}).get("thresholds", {})
                 if thresholds:
