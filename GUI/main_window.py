@@ -10,6 +10,7 @@
 import sys
 import os
 import json
+import webbrowser
 import numpy as np
 import pandas as pd
 from pathlib import Path
@@ -24,7 +25,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, QTimer, QDateTime, QUrl
 from PyQt6.QtGui import QPalette, QColor, QFont, QPixmap, QDesktopServices, QPainter, QPen
 import matplotlib.pyplot as plt
-from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 
 from GUI.tabs.pipeline import PipelineTabMixin
@@ -102,6 +103,7 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
         
         # Create splitter for resizable panels
         splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.splitter = splitter
         
         # Left panel: Input controls
         left_panel = self.create_input_panel()
@@ -109,10 +111,11 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
         
         # Right panel: Output display
         right_panel = self.create_output_panel()
+        right_panel.setMinimumWidth(420)
         splitter.addWidget(right_panel)
         
-        # Set initial sizes (60% inputs, 40% output)
-        splitter.setSizes([840, 560])
+        # Set initial sizes (66% inputs, 34% output so all 8 tabs fit cleanly at 10pt Fusion with zero horizontal clipping)
+        splitter.setSizes([930, 470])
         
         main_layout.addWidget(splitter)
         
@@ -161,9 +164,47 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
         
         self.setPalette(palette)
         
-        # Set stylesheet for additional styling
+        # Set stylesheet for consistent dark theme across all containers and tabs
         self.setStyleSheet("""
+            QMainWindow, QWidget {
+                background-color: #1e1e1e;
+                color: #e0e0e0;
+            }
+            QScrollArea, QScrollArea > QWidget > QWidget {
+                background-color: #1e1e1e;
+                border: none;
+            }
+            QTabWidget::pane {
+                border: 1px solid #4a4a4a;
+                border-radius: 4px;
+                background-color: #232323;
+            }
+            QTabBar::tab {
+                background-color: #2d2d2d;
+                color: #cccccc;
+                border: 1px solid #4a4a4a;
+                border-bottom: none;
+                border-top-left-radius: 4px;
+                border-top-right-radius: 4px;
+                padding: 5px 8px;
+                margin-right: 2px;
+                font-size: 9pt;
+            }
+            QTabBar::tab:selected {
+                background-color: #3a3a3a;
+                color: #ffffff;
+                font-weight: bold;
+            }
+            QTabBar::tab:hover {
+                background-color: #353535;
+            }
+            QLabel, QCheckBox {
+                color: #e0e0e0;
+                background-color: transparent;
+            }
             QGroupBox {
+                background-color: #252526;
+                color: #f0f0f0;
                 border: 1px solid #555;
                 border-radius: 5px;
                 margin-top: 10px;
@@ -173,14 +214,16 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
             QGroupBox::title {
                 subcontrol-origin: margin;
                 left: 10px;
-                padding: 0 3px;
+                padding: 0 4px;
+                color: #f0f0f0;
             }
             QPushButton {
                 background-color: #4a4a4a;
+                color: #ffffff;
                 border: 1px solid #666;
                 border-radius: 4px;
-                padding: 6px 12px;
-                min-height: 25px;
+                padding: 5px 10px;
+                min-height: 24px;
             }
             QPushButton:hover {
                 background-color: #5a5a5a;
@@ -193,27 +236,36 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
                 color: #666;
             }
             QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {
-                background-color: #3a3a3a;
+                background-color: #333333;
+                color: #ffffff;
                 border: 1px solid #555;
                 border-radius: 3px;
-                padding: 4px;
+                padding: 3px 5px;
                 min-height: 20px;
             }
-            QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus {
+            QComboBox QAbstractItemView {
+                background-color: #2d2d2d;
+                color: #ffffff;
+                selection-background-color: #2a82da;
+            }
+            QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {
                 border: 1px solid #2a82da;
             }
             QTextEdit {
-                background-color: #2a2a2a;
+                background-color: #1a1a1a;
+                color: #dcdcdc;
                 border: 1px solid #555;
                 border-radius: 3px;
             }
             QTableWidget {
-                background-color: #3a3a3a;
-                alternate-background-color: #404040;
+                background-color: #2d2d2d;
+                color: #e0e0e0;
+                alternate-background-color: #363636;
                 gridline-color: #555;
             }
             QHeaderView::section {
-                background-color: #4a4a4a;
+                background-color: #3c3c3c;
+                color: #f0f0f0;
                 border: 1px solid #555;
                 padding: 4px;
             }
@@ -225,10 +277,11 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
                 padding: 5px;
             }
             QDateTimeEdit {
-                background-color: #3a3a3a;
+                background-color: #333333;
+                color: #ffffff;
                 border: 1px solid #555;
                 border-radius: 3px;
-                padding: 4px;
+                padding: 3px 5px;
                 min-height: 20px;
             }
             QDateTimeEdit:focus {
@@ -352,7 +405,7 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
 
         self.original_logo_pixmap = self.load_logo_pixmap("assets/In-Salah-Gas-Bordered.png")
         if self.original_logo_pixmap is not None:
-            base_height_px = 150  # slightly smaller to reduce header height
+            base_height_px = 58  # Fit cleanly inside the 75 px header without vertical clipping
             pix = self.original_logo_pixmap.scaledToHeight(
                 base_height_px, Qt.TransformationMode.SmoothTransformation
             )
@@ -507,7 +560,8 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
             
             # Disable global input
             global_input_row['spinbox'].setEnabled(False)
-            global_input_row['label'].setEnabled(False)
+            if 'label' in global_input_row and global_input_row['label'] is not None:
+                global_input_row['label'].setEnabled(False)
         else:
             # Revert to 2 columns
             table.setColumnCount(2)
@@ -515,7 +569,8 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
             
             # Enable global input
             global_input_row['spinbox'].setEnabled(True)
-            global_input_row['label'].setEnabled(True)
+            if 'label' in global_input_row and global_input_row['label'] is not None:
+                global_input_row['label'].setEnabled(True)
 
     def remove_table_row(self, table):
         """Remove selected row from the table."""
@@ -730,6 +785,8 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
         self.info_roughness = create_info_row(2, "Roughness:")
         self.info_nodes = create_info_row(3, "Nodes:")
         self.info_fluid = create_info_row(4, "Fluid:")
+        self.info_fluid.setWordWrap(True)
+        self.info_fluid.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.info_duration = create_info_row(5, "Duration:")
         
         # Initial Conditions Label
@@ -812,6 +869,18 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
                 if not self.get_table_data(self.outlet_table):
                     bc_ok = False
                     bc_reasons.append("Missing outlet data")
+            if hasattr(self, 'get_temp_bc_mode'):
+                t_mode = self.get_temp_bc_mode()
+                if t_mode == 'diurnal':
+                    if self.diurnal_t_in_min.value() >= self.diurnal_t_in_max.value():
+                        bc_ok = False
+                        bc_reasons.append("Invalid KBA T corridor")
+                    if self.diurnal_t_out_min.value() >= self.diurnal_t_out_max.value():
+                        bc_ok = False
+                        bc_reasons.append("Invalid HRM T corridor")
+                elif t_mode == 'csv_lookahead' and getattr(self, 'thermal_scada_df', None) is None:
+                    bc_ok = False
+                    bc_reasons.append("Missing SCADA thermal CSV")
         else:
             bc_ok = False
             bc_reasons.append("Initializing...")
@@ -924,7 +993,7 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
         layout.addWidget(label)
         layout.addWidget(spinbox)
         layout.addStretch()  # Push to left
-        return {'layout': layout, 'spinbox': spinbox}
+        return {'layout': layout, 'spinbox': spinbox, 'label': label}
 
     def create_spinbox_row(self, label_text, default_value, min_val, max_val, tooltip=""):
         """Helper to create a labeled input row with QSpinBox."""
@@ -943,7 +1012,7 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
         layout.addWidget(label)
         layout.addWidget(spinbox)
         layout.addStretch()  # Push to left
-        return {'layout': layout, 'spinbox': spinbox}
+        return {'layout': layout, 'spinbox': spinbox, 'label': label}
 
     def on_bc_mode_changed(self, index):
         """Handle boundary condition mode change safely."""
@@ -1107,14 +1176,34 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
             default_end = current_dt.addSecs(9 * 3600)
             self.end_datetime.setDateTime(default_end)
             self.max_step_input['spinbox'].setValue(120.0)
+            self.hrm_trip_pressure_input['spinbox'].setValue(40.0)
             self.rtol_input.setValue(1e-5)
             self.atol_input.setValue(1e-5)
-            # Removed: use_lookup_check (now always uses NPZ)
-            # Removed: lookup_points_input (fixed at 2000)
+            if hasattr(self, 'set_solver_method'):
+                self.set_solver_method("RK45")
+            if hasattr(self, 'set_thermal_mode'):
+                self.set_thermal_mode("pchip_instant")
             self.use_cache_check.setChecked(True)
             
             # Boundary defaults
             self.bc_mode_combo.setCurrentIndex(0)
+            if hasattr(self, 'set_temp_bc_mode'):
+                self.set_temp_bc_mode("constant")
+                self.diurnal_t_in_min.setValue(38.0)
+                self.diurnal_t_in_max.setValue(54.0)
+                self.diurnal_t_out_min.setValue(14.0)
+                self.diurnal_t_out_max.setValue(22.5)
+                self.diurnal_start_hour.setValue(0)
+                self.diurnal_steady_prefix.setValue(0.5)
+                self.diurnal_stochastic_scale.setValue(1.0)
+                self.diurnal_seed.setValue(42)
+                self.lookahead_t0_spin.setValue(120.0)
+                self.set_lookahead_source("kalman")
+                self.thermal_scada_df = None
+                self.thermal_scada_file_path = None
+                self.temp_csv_label.setText("No SCADA CSV loaded")
+                self.temp_csv_label.setStyleSheet("color: #aaa; font-style: italic; font-size: 9pt;")
+                self._render_empty_thermal_preview()
             
             # Reinitialize boundary tables with new datetime
             self.initialize_boundary_tables()
@@ -1175,8 +1264,14 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
                 if 'mass_flow' in config:
                     self.mass_flow_input['spinbox'].setValue(config['mass_flow'])
             
-                if 'hrm_trip_pressure_barg' in config:
-                    self.hrm_trip_pressure_input['spinbox'].setValue(config['hrm_trip_pressure_barg'])
+                # Unified trip pressure key: accept both outlet_trip_pressure_barg (canonical)
+                # and hrm_trip_pressure_barg (legacy alias). Precedence: outlet_trip_pressure_barg
+                # when both are present and non-null.
+                trip_barg = config.get('outlet_trip_pressure_barg')
+                if trip_barg is None:
+                    trip_barg = config.get('hrm_trip_pressure_barg')
+                if trip_barg is not None:
+                    self.hrm_trip_pressure_input['spinbox'].setValue(float(trip_barg))
             
                 # Set simulation parameters
                 if 'simulation_start_datetime' in config:
@@ -1192,8 +1287,19 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
                     self.rtol_input.setValue(config['rtol'])
                 if 'atol' in config:
                     self.atol_input.setValue(config['atol'])
+                if hasattr(self, 'set_solver_method'):
+                    self.set_solver_method(config.get('method', 'RK45'))
+                if hasattr(self, 'set_thermal_mode'):
+                    self.set_thermal_mode(config.get('thermal_mode', 'pchip_instant'))
                 if 'use_lru_cache' in config:
                     self.use_cache_check.setChecked(config['use_lru_cache'])
+
+                # Restore thermal boundary settings (defaults gracefully for legacy JSONs)
+                if hasattr(self, 'apply_thermal_bc_settings'):
+                    if 'thermal_bc' in config and isinstance(config['thermal_bc'], dict):
+                        self.apply_thermal_bc_settings(config['thermal_bc'])
+                    else:
+                        self.set_temp_bc_mode('constant')
             
                 # Set boundary condition mode
                 if 'bc_mode' in config:
@@ -1309,6 +1415,8 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
                     # Update label
                     top_components = sorted(self.gas_composition.items(), key=lambda x: x[1], reverse=True)[:3]
                     comp_str = ", ".join([f"{comp}: {frac:.1%}" for comp, frac in top_components])
+                    self.composition_label.setWordWrap(True)
+                    self.composition_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
                     self.composition_label.setText(f"  ✔  {comp_str} (Imported)")
                     self.composition_label.setStyleSheet("color: #88ccff; font-weight: bold;")
             
@@ -1366,6 +1474,8 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
                             start_date = df['DATE'].iloc[0].strftime('%Y-%m-%d %H:%M')
                             end_date = df['DATE'].iloc[-1].strftime('%Y-%m-%d %H:%M')
                             self.tm_data_summary.setText(f"Records: {len(df)} | Span: {start_date} → {end_date}")
+                            if hasattr(self, 'validate_transient_csv_df'):
+                                self.validate_transient_csv_df(df)
                     except Exception as e:
                         self.output_text.append(f"⚠️ Warning: Could not fully reconstruct Transient DataFrame during import: {e}")
                 elif 'tm_matching_data' in config:
@@ -1380,7 +1490,7 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
                     self.tm_val_box.setValue(s.get('kc_value', 1.0))
             
                 # Restore Steady State Results
-                if 'ss_results' in config:
+                if 'ss_results' in config and config['ss_results']:
                     res = config['ss_results']
                     self.ss_matching_results = res
                     self.ss_result_roughness.setText(f"Calibrated Roughness: {res['optimal_roughness_mm']:.4f} mm")
@@ -1391,24 +1501,14 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
                     self.ss_status_label.setStyleSheet("color: #00ff00;")
 
                 # Restore Transient Matching Models and Labels
-                if 'tm_models' in config:
+                if 'tm_models' in config and config['tm_models']:
                     self.tm_models = config['tm_models']
                     self.tm_calibrated_model = self.tm_models.get('calibrated')
                     self.tm_html_path = self.tm_models.get('html_path')
                 
                     if self.tm_calibrated_model:
-                        m = self.tm_calibrated_model
-                        kc_coeff = m['kc_mean'] if abs(m['kc_mean']) > 0.001 else 1.0
-                        self.tm_res_cal.setText(
-                            f"k_c = {kc_coeff:.4f} | R² = {m['r2']:.4f} | RMSE = {m['rmse']/1000:.1f}t"
-                        )
-                        self.tm_res_cal.setStyleSheet("color: #00ff00; font-weight: bold;")
-
-                        self.tm_res_drift.setText(
-                            f"b = {m['drift_kg_per_h']:.2f} kg/h | eps_inlet = {m['eps_inlet_kg_per_s']:.4f} kg/s"
-                        )
-                        self.tm_res_drift.setStyleSheet("color: #00ff00; font-weight: bold;")
-                    
+                        if hasattr(self, 'update_tm_result_labels'):
+                            self.update_tm_result_labels(self.tm_calibrated_model, imported=True)
                         self.tm_view_plots_btn.setEnabled(True)
                         self.tm_export_btn.setEnabled(True)
                         self.tm_exec_status.setText("Calibration Loaded  ✔  ")
@@ -1582,6 +1682,8 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
             # Simulation - calculated from datetime
             't_end': t_end_seconds,
             'simulation_start_datetime': start_dt,  # Store for plotting
+            'method': self.get_solver_method() if hasattr(self, 'get_solver_method') else 'RK45',
+            'thermal_mode': self.get_thermal_mode() if hasattr(self, 'get_thermal_mode') else 'pchip_instant',
             'rtol': self.rtol_input.value(),
             'atol': self.atol_input.value(),
             'max_step': self.max_step_input['spinbox'].value(),
@@ -1592,6 +1694,27 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
             'kc_model': None,
             'drift_info': drift_info,
         }
+
+        # Temperature boundary conditions
+        if hasattr(self, 'get_thermal_bc_settings'):
+            thermal_bc = self.get_thermal_bc_settings(relative_paths=False)
+            t_mode = thermal_bc['mode']
+            if t_mode == 'diurnal':
+                d_cfg = thermal_bc['diurnal']
+                if d_cfg['T_in_min_C'] >= d_cfg['T_in_max_C']:
+                    raise ValueError("Diurnal KBA T_in_min must be strictly less than T_in_max.")
+                if d_cfg['T_out_min_C'] >= d_cfg['T_out_max_C']:
+                    raise ValueError("Diurnal HRM T_out_min must be strictly less than T_out_max.")
+            elif t_mode == 'csv_lookahead':
+                if getattr(self, 'thermal_scada_df', None) is None:
+                    raise ValueError(
+                        "CSV Look-Ahead Split mode requires a loaded historical SCADA CSV "
+                        "(e.g., data/TRANSIENT.csv)."
+                    )
+                thermal_bc['scada_df'] = self.thermal_scada_df
+            config['thermal_bc'] = thermal_bc
+        else:
+            config['thermal_bc'] = {'mode': 'constant'}
 
         # Boundary conditions
         bc_mode_index = self.bc_mode_combo.currentIndex()
@@ -1706,7 +1829,7 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
                 QMessageBox.critical(self, "Validation Error", 
                                     f"Configuration validation failed:\n\n{str(e)}")
                 self.run_button.setEnabled(True)
-                self.run_button.setText("▶ Start Simulation")
+                self.run_button.setText("▶ Run Simulation")
                 return
             
             # Display configuration summary
@@ -1729,7 +1852,8 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
 
 
             self.output_text.append(f"  Simulation time: {config['t_end']/3600:.1f} hours")
-            self.output_text.append(f"  BC Mode: {config['bc_mode']}\n")
+            self.output_text.append(f"  Solver: {config.get('method', 'RK45')} | Spatial Thermal: {config.get('thermal_mode', 'pchip_instant')}")
+            self.output_text.append(f"  BC Mode: {config['bc_mode']} | Thermal BC: {config.get('thermal_bc', {}).get('mode', 'constant')}\n")
             
             # Create and start worker thread
             self.simulation_thread = SimulationThread(config)
@@ -2185,6 +2309,7 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
             }
 
         paths_only = getattr(self, 'export_paths_only_cb', None) and self.export_paths_only_cb.isChecked()
+        trip_barg = float(self.hrm_trip_pressure_input['spinbox'].value())
 
         config = {
             'diameter': self.diameter_input['spinbox'].value(),
@@ -2199,9 +2324,12 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
             'p_outlet': p_out_pa,
             'T_inlet': T_in_K,
             'T_outlet': T_out_K,
-            'hrm_trip_pressure_barg': float(self.hrm_trip_pressure_input['spinbox'].value()),
+            'outlet_trip_pressure_barg': trip_barg,
+            'hrm_trip_pressure_barg': trip_barg,
             't_end': t_end_seconds,
             'simulation_start_datetime': start_dt,
+            'method': self.get_solver_method() if hasattr(self, 'get_solver_method') else 'RK45',
+            'thermal_mode': self.get_thermal_mode() if hasattr(self, 'get_thermal_mode') else 'pchip_instant',
             'rtol': self.rtol_input.value(),
             'atol': self.atol_input.value(),
             'max_step': self.max_step_input['spinbox'].value(),
@@ -2209,6 +2337,7 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
             'kc_model': None,
             'drift_info': drift_info,
             'use_lru_cache': self.use_cache_check.isChecked(),
+            'thermal_bc': self.get_thermal_bc_settings(relative_paths=True) if hasattr(self, 'get_thermal_bc_settings') else {'mode': 'constant'},
             'gas_composition': self.gas_composition,
             'inlet_file': self.get_relative_path(getattr(self, 'inlet_file_path', None)),
             'outlet_file': self.get_relative_path(getattr(self, 'outlet_file_path', None)),
@@ -2321,7 +2450,10 @@ class PipelineSimulatorGUI(QMainWindow, PipelineTabMixin, FluidTabMixin, Simulat
             self.loaded_mixture_name = metadata.get('mixture_name')
             
             fluid_display = self.loaded_mixture_name or self.loaded_fluid_name
-            self.pvt_file_label.setText(f"  ✔  {os.path.basename(file_path)} ({fluid_display})")
+            self.pvt_file_label.setWordWrap(True)
+            self.pvt_file_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            self.pvt_file_label.setText(f"  ✔  {os.path.basename(file_path)}")
+            self.pvt_file_label.setToolTip(f"{file_path}\nFluid: {fluid_display}")
             self.pvt_file_label.setStyleSheet("color: #00ff00; font-style: normal;")
             if hasattr(self, 'output_text'):
                 self.output_text.append(f"✅ Imported fluid properties from {os.path.basename(file_path)}\n")

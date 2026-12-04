@@ -35,15 +35,15 @@ def haaland_friction_factor(Re: float, eps_D: float) -> float:
 
     Context:
     The calculation bifurcates based on the flow regime:
-    1. Laminar Flow (Re < 2300):
-       Viscous forces dominate inertial forces. The velocity profile is a 
-       perfect parabola (Hagen-Poiseuille flow). The friction factor is exactly 
-       f = 64 / Re, independent of pipe roughness.
-    2. Turbulent Flow (Re >= 2300):
-       Inertial forces dominate, causing chaotic eddies. The sub-layer boundary 
-       thickness shrinks, exposing surface asperities (roughness) to the bulk 
-       flow. The friction factor depends on both the Reynolds number and the 
-       relative roughness (ε/D).
+    1. Quiescent Flow (0 <= Re < 1e-3):
+       Returns 0.0 to avoid singular 64/Re division at zero velocity.
+    2. Laminar Flow (1e-3 <= Re < 2300):
+       Viscous forces dominate inertial forces (Hagen-Poiseuille flow): f = 64 / Re.
+    3. Turbulent Flow (Re >= 2300):
+       Explicit Haaland approximation to Colebrook-White.
+    4. Non-finite Re (NaN or ±Inf):
+       Falls back to the fully-rough turbulent Haaland limit rather than
+       silently collapsing to f = 0.
 
     Parameters
     ----------
@@ -59,25 +59,24 @@ def haaland_friction_factor(Re: float, eps_D: float) -> float:
     float
         The dimensionless Darcy friction factor (f).
     """
+    eps_safe = eps_D if (np.isfinite(eps_D) and eps_D > 0.0) else 1e-7
+    term1 = (eps_safe / 3.7)**1.11
+
+    if not np.isfinite(Re):
+        f_inv_sqrt_rough = -1.8 * np.log10(term1 + 1e-30)
+        return (1.0 / f_inv_sqrt_rough)**2
+
+    r = abs(Re)
+    if r < 1e-3:
+        return 0.0
+
     # LAMINAR REGIME
-    if Re < 2300:
-        return 64.0 / Re
+    if r < 2300.0:
+        return 64.0 / r
 
     # TURBULENT REGIME (Haaland Approximation)
-    # The term (eps_D / 3.7)^1.11 represents the physical intrusion of wall 
-    # roughness elements into the turbulent boundary layer.
-    term1 = (eps_D / 3.7)**1.11
-    
-    # The term 6.9 / Re represents the viscous effects. In fully turbulent 
-    # rough pipes (very high Re), this term vanishes and friction becomes 
-    # independent of Re.
-    term2 = 6.9 / Re
-    
-    # We add 1e-30 to prevent division by zero or log10(0) exceptions during 
-    # extreme numerical excursions by the ODE solver.
+    term2 = 6.9 / r
     f_inv_sqrt = -1.8 * np.log10(term1 + term2 + 1e-30)
-    
-    # The Haaland equation solves for 1/√f. Square and invert to isolate f.
     return (1.0 / f_inv_sqrt)**2
 
 @njit(cache=True)
@@ -85,34 +84,46 @@ def compute_haaland_vectorized(Re: np.ndarray, eps_D: float) -> np.ndarray:
     """
     Vectorized computation of Haaland Darcy friction factor over an array of Reynolds numbers.
     Fully JIT-compiled with Numba to eliminate Python loop overhead per spatial node.
+
+    Non-finite Reynolds entries (NaN or ±Inf) fall back to the fully-rough turbulent
+    Haaland limit instead of silently returning f = 0.0.
     """
     f = np.zeros_like(Re, dtype=np.float64)
-    term1 = (eps_D / 3.7)**1.11
+    eps_safe = eps_D if (np.isfinite(eps_D) and eps_D > 0.0) else 1e-7
+    term1 = (eps_safe / 3.7)**1.11
+    f_inv_sqrt_rough = -1.8 * np.log10(term1 + 1e-30)
+    f_rough = (1.0 / f_inv_sqrt_rough)**2
     
     for i in range(len(Re)):
         r = Re[i]
-        if r >= 1e-3 and np.isfinite(r):
-            if r < 2300.0:
-                f[i] = 64.0 / r
-            else:
-                term2 = 6.9 / r
-                f_inv_sqrt = -1.8 * np.log10(term1 + term2 + 1e-30)
-                f[i] = (1.0 / f_inv_sqrt)**2
+        if not np.isfinite(r):
+            f[i] = f_rough
+        elif r >= 2300.0:
+            term2 = 6.9 / r
+            f_inv_sqrt = -1.8 * np.log10(term1 + term2 + 1e-30)
+            f[i] = (1.0 / f_inv_sqrt)**2
+        elif r >= 1e-3:
+            f[i] = 64.0 / r
+        else:
+            f[i] = 0.0
     return f
+
+DEFAULT_FALLBACK_VISCOSITY_PA_S = 1.2e-5
 
 def create_friction_factor_function(
     pipeline_config: PipelineConfig,
     fluid_config: FluidConfig,
     rho_func: Callable,
-    use_cache: bool = True,
-    verbose: bool = True
+    verbose: bool = True,
+    roughness_multiplier: float = 1.0
 ) -> Callable:
     """
     Constructs a vectorized friction factor evaluator for the pipeline.
     
     This factory encapsulates the pipeline geometry (Area, Diameter, Roughness) 
-    and handles dynamic viscosity lookup (or constant fallback) so that the 
-    core ODE solver only needs to provide thermodynamic states and mass flows.
+    and handles dynamic viscosity lookup (or constant fallback) with strict
+    guards against non-finite/non-positive viscosity or Reynolds inputs so
+    turbulent flow (|m_dot| > 0) can never silently collapse to f = 0.
 
     Parameters
     ----------
@@ -122,10 +133,10 @@ def create_friction_factor_function(
         The fluid configuration, dictating if viscosity is dynamic or constant.
     rho_func : Callable
         A vectorized function to compute density given pressure and temperature.
-    use_cache : bool, optional
-        Legacy flag for caching; vectorized calls typically circumvent this.
     verbose : bool, optional
         Whether to print diagnostic setup information to stdout.
+    roughness_multiplier : float, optional
+        Multiplicative calibration scaling factor applied to pipe wall roughness.
 
     Returns
     -------
@@ -136,7 +147,19 @@ def create_friction_factor_function(
     
     A = pipeline_config.area
     D = pipeline_config.diameter
-    eps_D = pipeline_config.roughness / D
+    eps_D = (pipeline_config.roughness * roughness_multiplier) / D
+    eps_safe = eps_D if (np.isfinite(eps_D) and eps_D > 0.0) else 1e-7
+    f_rough_fallback = float((1.0 / (-1.8 * np.log10((eps_safe / 3.7)**1.11 + 1e-30)))**2)
+
+    mu_fallback = (
+        float(fluid_config.viscosity)
+        if (
+            fluid_config.viscosity is not None
+            and np.isfinite(fluid_config.viscosity)
+            and fluid_config.viscosity > 0.0
+        )
+        else DEFAULT_FALLBACK_VISCOSITY_PA_S
+    )
     
     # Check if a dynamic viscosity function is provided via the PVT grid
     use_variable_viscosity = fluid_config.viscosity_func is not None
@@ -147,8 +170,8 @@ def create_friction_factor_function(
         mu_func = fluid_config.viscosity_func
     else:
         if verbose:
-            print(f"Using constant viscosity: {fluid_config.viscosity:.6e} Pa·s")
-        mu_const = fluid_config.viscosity
+            print(f"Using constant viscosity: {mu_fallback:.6e} Pa·s")
+        mu_const = mu_fallback
         def mu_func(P, T):
             P = np.atleast_1d(P)
             result = np.full_like(P, mu_const, dtype=float)
@@ -163,23 +186,25 @@ def create_friction_factor_function(
         """
         Calculates the friction factor simultaneously for all spatial nodes.
         Vectorized design avoids expensive Python for-loops during integration.
+        Guards non-finite/non-positive viscosity and Reynolds numbers so
+        non-zero turbulent flow never collapses into f = 0.
         """
-        # Ensure inputs are NumPy arrays for vectorized operations
-        m = np.atleast_1d(m)
-        p = np.atleast_1d(p)
-        T = np.atleast_1d(T)
+        m_arr = np.atleast_1d(np.asarray(m, dtype=np.float64))
+        p_arr = np.atleast_1d(np.asarray(p, dtype=np.float64))
+        T_arr = np.atleast_1d(np.asarray(T, dtype=np.float64))
         
-        rho = rho_func(p, T)
-        mu = mu_func(p, T)
+        mu_raw = np.atleast_1d(np.asarray(mu_func(p_arr, T_arr), dtype=np.float64))
+        mu_safe = np.where(np.isfinite(mu_raw) & (mu_raw > 0.0), mu_raw, mu_fallback)
         
-        # Velocity derived from mass conservation (v = m / ρA)
-        v = m / (rho * A)
-        
-        # Absolute Reynolds number (friction is symmetric w.r.t flow direction)
-        Re = np.abs(rho * v * D / mu)
+        # Absolute Reynolds number: |rho * v * D / mu| = |m| * D / (A * mu)
+        Re = np.abs(m_arr) * D / (A * mu_safe)
         
         # Compute friction factor via vectorized JIT kernel
         f = compute_haaland_vectorized(Re, eps_D)
+
+        # Guarantee non-finite outputs never propagate
+        if not np.all(np.isfinite(f)):
+            f = np.where(np.isfinite(f), f, f_rough_fallback)
         
         # Automatically unpack scalars if the input was not an array
         if f.shape == (1,):

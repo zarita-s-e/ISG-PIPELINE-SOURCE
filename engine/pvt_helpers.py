@@ -14,6 +14,8 @@ preserving high accuracy over the operational domain.
 import numpy as np
 from scipy.interpolate import RegularGridInterpolator
 
+ATMOSPHERIC_PRESSURE_BAR = 1.01325
+
 
 def load_density_interpolator(npz_path):
     """
@@ -51,36 +53,51 @@ def load_density_interpolator(npz_path):
     )
     return interpolator
 
-def compute_density(interpolator, P_bar, T_degC):
+
+def compute_density(interpolator, P_bar, T_degC, unit: str = "barg"):
     """
     Computes the gas density at given conditions by querying the PVT interpolator.
     
-    This function handles the necessary unit conversions from the standard 
-    engineering units (barg/bar and Celsius) used throughout the UI to the 
-    absolute SI units (Pascals and Kelvin) required by the underlying 
+    This function handles the necessary unit conversions from plant/engineering
+    units (gauge bar ``"barg"`` or absolute bar ``"bara"``, and degrees Celsius)
+    to the absolute SI units (Pascals and Kelvin) required by the underlying
     thermodynamic grid.
 
     Parameters
     ----------
     interpolator : RegularGridInterpolator
-        The pre-loaded PVT grid interpolator.
+        The pre-loaded PVT grid interpolator expecting ``(P_Pa, T_K)``.
     P_bar : float or np.ndarray
-        The gas pressure in absolute bar (or barg, depending on the UI context 
-        convention, though typically absolute bar is passed here).
+        Gas pressure in ``barg`` (gauge bar, default) or ``bara`` (absolute bar),
+        controlled by ``unit``.
     T_degC : float or np.ndarray
-        The gas temperature in degrees Celsius.
+        Gas temperature in degrees Celsius.
+    unit : {"barg", "bara"}, optional
+        Pressure unit convention for ``P_bar``. Defaults to ``"barg"``, converting
+        via ``P_Pa = (P_bar + 1.01325) * 1e5``. Pass ``unit="bara"`` for absolute
+        bar (``P_Pa = P_bar * 1e5``).
 
     Returns
     -------
-    float or np.ndarray
+    np.ndarray
         The interpolated gas density in kg/m^3.
     """
-    # Convert pressure to Pascals (SI)
-    P_pa = P_bar * 1e5
-    
+    unit_norm = str(unit).strip().lower()
+    P_arr = np.asarray(P_bar, dtype=np.float64)
+    T_arr = np.asarray(T_degC, dtype=np.float64)
+
+    if unit_norm == "barg":
+        P_pa = (P_arr + ATMOSPHERIC_PRESSURE_BAR) * 1e5
+    elif unit_norm == "bara":
+        P_pa = P_arr * 1e5
+    else:
+        raise ValueError(
+            f"Unsupported pressure unit '{unit}'. Expected 'barg' or 'bara'."
+        )
+
     # Convert temperature to Kelvin (SI)
-    T_K = T_degC + 273.15
-    
+    T_K = T_arr + 273.15
+
     # Column stack forms the (N, 2) array required by RegularGridInterpolator
     pts = np.column_stack([P_pa, T_K])
     return interpolator(pts)

@@ -10,6 +10,7 @@
 from PyQt6.QtWidgets import *
 from PyQt6.QtCore import *
 from PyQt6.QtGui import *
+from datetime import timedelta
 import os
 import pandas as pd
 import numpy as np
@@ -391,8 +392,8 @@ class ExportTabMixin:
             df.to_csv(filepath, sep=separator, index=False, header=include_headers)
 
     def _export_temperatures_data(self, filepath, separator, include_headers, include_timestamps, start_dt, convert_units=True):
-        """Export the temperature boundary conditions."""
-        times = self.results['times']
+        """Export dynamic nodal and boundary temperature profiles from simulation results."""
+        times = np.asarray(self.results['times'], dtype=float)
         
         data = {'Time_seconds': times}
         
@@ -400,17 +401,58 @@ class ExportTabMixin:
             timestamps = [start_dt + timedelta(seconds=float(t)) for t in times]
             data['DateTime'] = [dt.strftime('%Y-%m-%d %H:%M:%S') for dt in timestamps]
         
-        config = self.results.get('config', {})
-        operating = config.get('operating')
-        if operating:
-            if convert_units:
-                T_inlet_C = operating.T_inlet - 273.15
-                T_outlet_C = operating.T_outlet - 273.15
-                data['Inlet_Temp_C'] = [T_inlet_C] * len(times)
-                data['Outlet_Temp_C'] = [T_outlet_C] * len(times)
+        temps = self.results.get('temperatures')
+        if temps is not None:
+            temps_arr = np.asarray(temps, dtype=float)
+            if temps_arr.ndim == 2:
+                if temps_arr.shape[0] == len(times):
+                    temp_data = temps_arr
+                elif temps_arr.shape[1] == len(times):
+                    temp_data = temps_arr.T
+                else:
+                    temp_data = None
             else:
-                data['Inlet_Temp_K'] = [operating.T_inlet] * len(times)
-                data['Outlet_Temp_K'] = [operating.T_outlet] * len(times)
+                temp_data = None
+
+            if temp_data is not None and temp_data.shape[1] >= 1:
+                n_nodes = temp_data.shape[1]
+                if convert_units:
+                    temp_out = temp_data - 273.15
+                    data['Inlet_Temp_C'] = temp_out[:, 0]
+                    data['Outlet_Temp_C'] = temp_out[:, -1]
+                    for i in range(n_nodes):
+                        data[f'Temp_Node_{i+1}_C'] = temp_out[:, i]
+                else:
+                    data['Inlet_Temp_K'] = temp_data[:, 0]
+                    data['Outlet_Temp_K'] = temp_data[:, -1]
+                    for i in range(n_nodes):
+                        data[f'Temp_Node_{i+1}_K'] = temp_data[:, i]
+            else:
+                temps = None
+
+        if temps is None:
+            boundaries = self.results.get('boundaries')
+            if boundaries is not None and hasattr(boundaries, 'Tinlet_func') and hasattr(boundaries, 'Toutlet_func'):
+                t_in_k = np.array([float(boundaries.Tinlet_func(float(t))) for t in times], dtype=float)
+                t_out_k = np.array([float(boundaries.Toutlet_func(float(t))) for t in times], dtype=float)
+                if convert_units:
+                    data['Inlet_Temp_C'] = t_in_k - 273.15
+                    data['Outlet_Temp_C'] = t_out_k - 273.15
+                else:
+                    data['Inlet_Temp_K'] = t_in_k
+                    data['Outlet_Temp_K'] = t_out_k
+            else:
+                config = self.results.get('config', {})
+                operating = config.get('operating')
+                if operating:
+                    if convert_units:
+                        T_inlet_C = operating.T_inlet - 273.15
+                        T_outlet_C = operating.T_outlet - 273.15
+                        data['Inlet_Temp_C'] = [T_inlet_C] * len(times)
+                        data['Outlet_Temp_C'] = [T_outlet_C] * len(times)
+                    else:
+                        data['Inlet_Temp_K'] = [operating.T_inlet] * len(times)
+                        data['Outlet_Temp_K'] = [operating.T_outlet] * len(times)
         
         df = pd.DataFrame(data)
         

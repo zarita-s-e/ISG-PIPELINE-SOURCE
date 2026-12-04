@@ -26,10 +26,206 @@ from typing import Tuple, Callable, Dict, Any, List, Optional
 from engine.data_structures import *
 from engine.boundary_conditions import *
 
+import math
 import numpy as np
 from numba import njit, prange
 
 from .properties import temperature_profile
+
+
+@njit(cache=True)
+def compute_staggered_rhs_fused(
+    y: np.ndarray,
+    N: int,
+    m_in: float,
+    m_out: float,
+    T_in_t: float,
+    T_out_t: float,
+    T_in_syn_t: float,
+    T_out_syn_t: float,
+    use_damped_buried: bool,
+    f_shape: np.ndarray,
+    w_damp: np.ndarray,
+    V_nodes: np.ndarray,
+    dz_array: np.ndarray,
+    A: float,
+    D: float,
+    dx: float,
+    eps_D: float,
+    kc_multiplier: float,
+    g: float,
+    P_min: float,
+    dP: float,
+    nP: int,
+    T_min: float,
+    dT: float,
+    nT: int,
+    rho_grid: np.ndarray,
+    drho_dp_grid: np.ndarray,
+    mu_grid: np.ndarray,
+    mu_fallback: float,
+) -> np.ndarray:
+    """
+    Single-pass JIT-compiled RHS kernel computing [dP/dt, dm/dt] directly from
+    the uniform 2-D PVT lookup grids with exact mathematical parity to the
+    modular Numba kernels (`bilinear_interp_2d_uniform`, `compute_haaland_vectorized`,
+    `compute_mass_conservation_derivatives`, `compute_momentum_derivatives`).
+    """
+    nM = N - 1
+    dydt = np.empty(2 * N - 1, dtype=np.float64)
+    T_nodes = np.empty(N, dtype=np.float64)
+
+    dT_inst = T_out_t - T_in_t
+    if use_damped_buried:
+        dT_syn = T_out_syn_t - T_in_syn_t
+        for i in range(N):
+            t_inst = T_in_t + f_shape[i] * dT_inst
+            t_syn = T_in_syn_t + f_shape[i] * dT_syn
+            T_nodes[i] = t_syn + w_damp[i] * (t_inst - t_syn)
+    else:
+        for i in range(N):
+            T_nodes[i] = T_in_t + f_shape[i] * dT_inst
+
+    P_max = P_min + (nP - 1) * dP
+    T_max = T_min + (nT - 1) * dT
+    inv_dP = 1.0 / dP
+    inv_dT = 1.0 / dT
+
+    # PART 1: Mass conservation across N pressure nodes
+    for i in range(N):
+        p_val = y[i]
+        t_val = T_nodes[i]
+
+        if p_val <= P_min:
+            p_idx = 0
+            u = 0.0
+        elif p_val >= P_max:
+            p_idx = nP - 2
+            u = 1.0
+        else:
+            p_float = (p_val - P_min) * inv_dP
+            p_idx = int(p_float)
+            if p_idx >= nP - 1:
+                p_idx = nP - 2
+                u = 1.0
+            else:
+                u = p_float - p_idx
+
+        if t_val <= T_min:
+            t_idx = 0
+            v = 0.0
+        elif t_val >= T_max:
+            t_idx = nT - 2
+            v = 1.0
+        else:
+            t_float = (t_val - T_min) * inv_dT
+            t_idx = int(t_float)
+            if t_idx >= nT - 1:
+                t_idx = nT - 2
+                v = 1.0
+            else:
+                v = t_float - t_idx
+
+        drho = (
+            (1.0 - u) * (1.0 - v) * drho_dp_grid[p_idx, t_idx]
+            + u * (1.0 - v) * drho_dp_grid[p_idx + 1, t_idx]
+            + (1.0 - u) * v * drho_dp_grid[p_idx, t_idx + 1]
+            + u * v * drho_dp_grid[p_idx + 1, t_idx + 1]
+        )
+        if not np.isfinite(drho) or drho <= 0.0:
+            drho = 1e-10
+
+        C_local = kc_multiplier * V_nodes[i] * drho
+        inflow = m_in if i == 0 else y[N + i - 1]
+        outflow = m_out if i == nM else y[N + i]
+        dydt[i] = (inflow - outflow) / C_local
+
+    # PART 2: Momentum conservation across N - 1 segments
+    inv_L_seg = A / dx
+    fric_geom = dx / (2.0 * D * A * A)
+    eps_safe = eps_D if (np.isfinite(eps_D) and eps_D > 0.0) else 1e-7
+    term1 = (eps_safe / 3.7) ** 1.11
+    f_inv_sqrt_rough = -1.8 * math.log10(term1 + 1e-30)
+    f_rough = (1.0 / f_inv_sqrt_rough) ** 2
+
+    for j in range(nM):
+        p_j = y[j]
+        p_jp1 = y[j + 1]
+        p_seg = 0.5 * (p_j + p_jp1)
+        t_seg = 0.5 * (T_nodes[j] + T_nodes[j + 1])
+
+        if p_seg <= P_min:
+            p_idx = 0
+            u = 0.0
+        elif p_seg >= P_max:
+            p_idx = nP - 2
+            u = 1.0
+        else:
+            p_float = (p_seg - P_min) * inv_dP
+            p_idx = int(p_float)
+            if p_idx >= nP - 1:
+                p_idx = nP - 2
+                u = 1.0
+            else:
+                u = p_float - p_idx
+
+        if t_seg <= T_min:
+            t_idx = 0
+            v = 0.0
+        elif t_seg >= T_max:
+            t_idx = nT - 2
+            v = 1.0
+        else:
+            t_float = (t_seg - T_min) * inv_dT
+            t_idx = int(t_float)
+            if t_idx >= nT - 1:
+                t_idx = nT - 2
+                v = 1.0
+            else:
+                v = t_float - t_idx
+
+        w00 = (1.0 - u) * (1.0 - v)
+        w10 = u * (1.0 - v)
+        w01 = (1.0 - u) * v
+        w11 = u * v
+        p1 = p_idx + 1
+        t1 = t_idx + 1
+
+        rho_avg = (
+            w00 * rho_grid[p_idx, t_idx]
+            + w10 * rho_grid[p1, t_idx]
+            + w01 * rho_grid[p_idx, t1]
+            + w11 * rho_grid[p1, t1]
+        )
+        if not np.isfinite(rho_avg) or rho_avg <= 0.0:
+            dydt[N + j] = 0.0
+            continue
+
+        mu_raw = (
+            w00 * mu_grid[p_idx, t_idx]
+            + w10 * mu_grid[p1, t_idx]
+            + w01 * mu_grid[p_idx, t1]
+            + w11 * mu_grid[p1, t1]
+        )
+        mu_safe = mu_raw if (np.isfinite(mu_raw) and mu_raw > 0.0) else mu_fallback
+
+        m_j = y[N + j]
+        re = abs(m_j) * D / (A * mu_safe)
+        if not np.isfinite(re):
+            f_val = f_rough
+        elif re >= 2300.0:
+            f_inv_sqrt = -1.8 * math.log10(term1 + 6.9 / re + 1e-30)
+            f_val = (1.0 / f_inv_sqrt) ** 2
+        elif re >= 1e-3:
+            f_val = 64.0 / re
+        else:
+            f_val = 0.0
+
+        friction_term = (f_val * fric_geom / rho_avg) * m_j * abs(m_j)
+        gravity_term = rho_avg * g * dz_array[j]
+        dydt[N + j] = inv_L_seg * (p_j - p_jp1 - friction_term - gravity_term)
+
+    return dydt
 
 @njit(cache=True)  # JIT compilation for 5-10x speedup on this critical loop
 def compute_mass_conservation_derivatives(
@@ -362,40 +558,162 @@ def compute_momentum_derivatives(
     # This array will be used by the ODE solver to update mass flows
     return dmdt
 
+def compute_node_volume_weights(
+    n_nodes: int,
+    endpoint_half_volume: bool = True,
+) -> np.ndarray:
+    """
+    Compute nodal finite-volume weights w of shape (N,).
+
+    When `endpoint_half_volume=True` (default):
+        w = [0.5, 1.0, ..., 1.0, 0.5] for N >= 2 (and [1.0] for N == 1),
+    so that sum(w) * A * dx == A * L identically.
+
+    When `endpoint_half_volume=False` (legacy ablation):
+        w = [1.0, 1.0, ..., 1.0] (effective volume N/(N-1) * A * L).
+    """
+    if n_nodes <= 0:
+        raise ValueError(f"n_nodes must be >= 1, got {n_nodes}")
+    weights = np.ones(n_nodes, dtype=np.float64)
+    if endpoint_half_volume and n_nodes >= 2:
+        weights[0] = 0.5
+        weights[-1] = 0.5
+    return weights
+
+
+def compute_node_volumes(
+    pipeline_config: PipelineConfig,
+    endpoint_half_volume: bool = True,
+) -> np.ndarray:
+    """
+    Compute nodal control volumes V_i = w_i * A * dx [m^3] of shape (N,).
+    When `endpoint_half_volume=True`, sum(V_i) == A * L identically.
+    """
+    weights = compute_node_volume_weights(
+        pipeline_config.n_nodes, endpoint_half_volume=endpoint_half_volume
+    )
+    return weights * (pipeline_config.area * pipeline_config.dx)
+
+
+def resolve_spatial_damping_weights(
+    n_nodes: int,
+    spatial_damping_weights: Optional[np.ndarray] = None,
+) -> np.ndarray:
+    """
+    Return spatial diurnal damping weights d(s_i) in [0, 1] of shape (N,) for
+    `thermal_mode="pchip_damped_buried"`.
+
+    Delegates to `engine.thermal_model.compute_buried_damping_weights` when
+    no custom array is passed:
+    - d[0] = d[N-1] = 1.0 applies full instantaneous station temperatures at KBA & HRM.
+    - Interior nodes decay exponentially toward 0.0 so buried pipe segments track the
+      24h low-pass / synoptic temperature profile instead of artificial mid-line breathing.
+    """
+    if spatial_damping_weights is not None:
+        w = np.ascontiguousarray(spatial_damping_weights, dtype=np.float64).ravel()
+        if w.shape != (n_nodes,):
+            raise ValueError(
+                f"spatial_damping_weights must have shape ({n_nodes},), got {w.shape}"
+            )
+        return w
+    if n_nodes <= 1:
+        return np.ones(max(n_nodes, 0), dtype=np.float64)
+    from .thermal_model import compute_buried_damping_weights
+    s_nodes = np.linspace(0.0, 1.0, n_nodes, dtype=np.float64)
+    return np.ascontiguousarray(compute_buried_damping_weights(s_nodes), dtype=np.float64)
+
+
+def evaluate_temperature_field(
+    times: np.ndarray,
+    pipeline_config: PipelineConfig,
+    boundary_conditions: BoundaryConditions,
+    thermal_mode: str = "pchip_instant",
+    spatial_damping_weights: Optional[np.ndarray] = None,
+) -> np.ndarray:
+    """
+    Evaluate the exact spatiotemporal nodal temperature matrix T[i, k] [K] of
+    shape `(N, len(times))` matching the ODE RHS spatial thermal closure.
+    """
+    if thermal_mode not in VALID_THERMAL_MODES:
+        raise ValueError(
+            f"Unsupported thermal_mode {thermal_mode!r}. Expected one of {VALID_THERMAL_MODES}."
+        )
+
+    N = pipeline_config.n_nodes
+    t_arr = np.asarray(times, dtype=np.float64).ravel()
+    s_nodes = np.linspace(0.0, 1.0, N)
+    from .properties import _pchip_model
+    f_shape = np.ascontiguousarray(_pchip_model(s_nodes), dtype=np.float64)
+
+    T_in = eval_boundary_over_times(boundary_conditions.Tinlet_func, t_arr)
+    T_out = eval_boundary_over_times(boundary_conditions.Toutlet_func, t_arr)
+    T_inst = T_in[None, :] + f_shape[:, None] * (T_out - T_in)[None, :]
+
+    if thermal_mode == "pchip_instant":
+        return np.ascontiguousarray(T_inst, dtype=np.float64)
+
+    T_in_syn_fn = (
+        boundary_conditions.Tinlet_synoptic_func
+        if boundary_conditions.Tinlet_synoptic_func is not None
+        else boundary_conditions.Tinlet_func
+    )
+    T_out_syn_fn = (
+        boundary_conditions.Toutlet_synoptic_func
+        if boundary_conditions.Toutlet_synoptic_func is not None
+        else boundary_conditions.Toutlet_func
+    )
+    T_in_syn = eval_boundary_over_times(T_in_syn_fn, t_arr)
+    T_out_syn = eval_boundary_over_times(T_out_syn_fn, t_arr)
+    T_syn = T_in_syn[None, :] + f_shape[:, None] * (T_out_syn - T_in_syn)[None, :]
+
+    w_damp = resolve_spatial_damping_weights(N, spatial_damping_weights)
+    T_field = T_syn + w_damp[:, None] * (T_inst - T_syn)
+    return np.ascontiguousarray(T_field, dtype=np.float64)
+
+
 @njit(cache=True, parallel=True)
 def compute_line_pack_kernel(
     p_solution: np.ndarray,
     rho_grid: np.ndarray,  # Pre-computed densities [N × T]
-    V_node: float
+    V_node: float,
+    endpoint_half_volume: bool = True,
 ) -> np.ndarray:
     """
-    JIT-compiled parallel line pack computation.
-    
+    JIT-compiled parallel line pack computation with staggered endpoint
+    half-volume weighting w = [0.5, 1.0, ..., 1.0, 0.5].
+
     Args:
         p_solution: Pressure at nodes over time [N × T]
         rho_grid: Pre-computed densities at nodes over time [N × T]
-        V_node: Volume of each node's control volume [m³]
-    
+        V_node: Nominal interior cell volume A * dx [m³]
+        endpoint_half_volume: When True (default), applies 0.5 weight to
+            boundary nodes i=0 and i=N-1 (for N >= 2) so total volume == A * L.
+            Set False for legacy full-cell comparison.
+
     Returns:
         pack: Total line pack at each time [T] [kg]
     """
     N, n_times = p_solution.shape
     pack = np.zeros(n_times)
-    
+
     for j in prange(n_times):
         total_mass = 0.0
         for i in range(N):
             rho_i = rho_grid[i, j]
             if np.isfinite(rho_i):
-                total_mass += rho_i * V_node
+                if endpoint_half_volume and N >= 2 and (i == 0 or i == N - 1):
+                    total_mass += rho_i * (0.5 * V_node)
+                else:
+                    total_mass += rho_i * V_node
         pack[j] = total_mass
-    
+
     return pack
 
 def create_capacitance_function(
     pipeline_config: PipelineConfig,
     drho_dp_func: Callable,
-    kc_multiplier: float = 1.0
+    kc_multiplier: float = 1.0,
+    endpoint_half_volume: bool = True,
 ) -> Callable:
     """
     Create capacitance function for mass conservation equation.
@@ -405,43 +723,62 @@ def create_capacitance_function(
     Capacitance C relates pressure change to net mass flow:
         dP/dt = (ṁ_in - ṁ_out) / C
 
-    DERIVATION:
-    C = (dρ/dP)_T · V_node
-    C = (dρ/dP)_T · (A·dx)
+    DERIVATION (staggered finite volume):
+        C_i = k_c · V_i · (dρ/dP)_T
+        V_i = w_i · A · dx,  w = [0.5, 1.0, ..., 1.0, 0.5]  =>  Σ V_i = A · L
 
     Args:
         pipeline_config: Pipeline geometry
         drho_dp_func: Function returning dρ/dP(P, T)
+        kc_multiplier: Scalar capacitance multiplier k_c
+        endpoint_half_volume: When True (default), uses half-cell boundary
+            volumes so Σ V_i = A * L identically. Set False for legacy ablation.
 
     Returns:
         Function C(p, T) returning capacitance [kg/Pa]
     """
+    N = pipeline_config.n_nodes
     A = pipeline_config.area
     dx = pipeline_config.dx
+    V_nom = A * dx
+    weights = compute_node_volume_weights(N, endpoint_half_volume=endpoint_half_volume)
+    V_nodes = weights * V_nom
+    k_val = float(kc_multiplier)
 
     def capacitance_func(p, T):
         """
-        Computes C_i = k_c * A * dx * (dρ/dP)
+        Computes C_i = k_c * w_i * A * dx * (dρ/dP)_i
         """
-        # Standard scalar multiplier
-        k_val = kc_multiplier
-        
+        is_scalar = np.isscalar(p) and np.isscalar(T)
         drho_dp = drho_dp_func(p, T)
-        
+
         # Handle vectorized case
-        drho_dp = np.atleast_1d(drho_dp)
-        
+        drho_dp_arr = np.atleast_1d(np.asarray(drho_dp, dtype=np.float64))
+
         # Replace non-finite or non-positive values
-        drho_dp = np.where((np.isfinite(drho_dp) & (drho_dp > 0)), drho_dp, 1e-10)
-        
-                
-        result = k_val * A * dx * drho_dp
-        
-        # Return scalar if input was scalar
+        drho_dp_arr = np.where(
+            (np.isfinite(drho_dp_arr) & (drho_dp_arr > 0.0)),
+            drho_dp_arr,
+            1e-10,
+        )
+
+        if is_scalar or (drho_dp_arr.shape == (1,) and N > 1):
+            return float(k_val * V_nom * drho_dp_arr[0])
+
+        if drho_dp_arr.shape == (N,):
+            result = k_val * V_nodes * drho_dp_arr
+        elif drho_dp_arr.ndim == 2 and drho_dp_arr.shape[0] == N:
+            result = k_val * V_nodes[:, None] * drho_dp_arr
+        else:
+            result = k_val * V_nom * drho_dp_arr
+
         if result.shape == (1,):
             return float(result[0])
         return result
 
+    capacitance_func.volume_weights = weights
+    capacitance_func.node_volumes = V_nodes
+    capacitance_func.endpoint_half_volume = bool(endpoint_half_volume)
     return capacitance_func
 
 def create_rhs_function(
@@ -452,7 +789,11 @@ def create_rhs_function(
     friction_func: Callable,
     capacitance_func: Callable,
     kc_multiplier: float = 1.0,
-    g: float = 9.80665
+    g: float = 9.80665,
+    thermal_mode: str = "pchip_instant",
+    spatial_damping_weights: Optional[np.ndarray] = None,
+    fused_pvt: Optional[Dict[str, Any]] = None,
+    roughness_multiplier: float = 1.0,
 ) -> Callable:
     """
     Create right-hand side function for the ODE system.
@@ -464,8 +805,12 @@ def create_rhs_function(
     - N-1 mass flows: m[0], m[1], ..., m[N-2] between nodes
 
     The ODE solver needs a function that computes dy/dt = f(t, y).
-    
-    At each time 't', we first compute the temperature profile T(x, t).
+
+    At each time 't', we first compute the temperature profile T(x, t) under
+    `thermal_mode`:
+    - `"pchip_instant"`: T_i(t) = T_in(t) + f_shape(s_i) * [T_out(t) - T_in(t)]
+    - `"pchip_damped_buried"`: endpoints track instantaneous station temperatures
+      while buried interior nodes follow the 24h low-pass / synoptic PCHIP closure.
 
     1. MASS CONSERVATION at each node i (yields dP[i]/dt):
        T_node_i = T(x_i, t)
@@ -477,7 +822,7 @@ def create_rhs_function(
        P_seg_j = P_avg(x_j, t)
        ρ_avg = ρ(P_seg_j, T_seg_j)
        f_avg = f(m[j], P_seg_j, T_seg_j)
-       
+
        dm[j]/dt = (A/dx) · [ (P[j] - P[j+1]) - Friction_term - Gravity_term ]
        where Friction and Gravity terms depend on ρ_avg and f_avg.
 
@@ -485,6 +830,10 @@ def create_rhs_function(
     y = [P[0], P[1], ..., P[N-1],   m[0], m[1], ..., m[N-2]]
         <---- N pressures ---->    <-- N-1 mass flows -->
     """
+    if thermal_mode not in VALID_THERMAL_MODES:
+        raise ValueError(
+            f"Unsupported thermal_mode {thermal_mode!r}. Expected one of {VALID_THERMAL_MODES}."
+        )
 
     # Extract parameters
     N = pipeline_config.n_nodes
@@ -493,7 +842,6 @@ def create_rhs_function(
     D = pipeline_config.diameter
     dx = pipeline_config.dx
     dz = pipeline_config.dz
-    L = pipeline_config.length
 
     # Boundary condition functions
     m_in_func = boundary_conditions.inlet_flow_func
@@ -501,14 +849,29 @@ def create_rhs_function(
     T_in_func = boundary_conditions.Tinlet_func
     T_out_func = boundary_conditions.Toutlet_func
 
-    # Pre-calculate segment inertance (or its inverse)
-    inv_L_seg = A / dx
-    
+    use_damped_buried = (thermal_mode == "pchip_damped_buried")
+    if use_damped_buried:
+        T_in_syn_func = (
+            boundary_conditions.Tinlet_synoptic_func
+            if boundary_conditions.Tinlet_synoptic_func is not None
+            else T_in_func
+        )
+        T_out_syn_func = (
+            boundary_conditions.Toutlet_synoptic_func
+            if boundary_conditions.Toutlet_synoptic_func is not None
+            else T_out_func
+        )
+        w_damp = resolve_spatial_damping_weights(N, spatial_damping_weights)
+    else:
+        T_in_syn_func = None
+        T_out_syn_func = None
+        w_damp = None
+
     # Pre-calculate node positions and normalized shape function for temperature profile
     # Pre-computing f_shape avoids calling the PCHIP interpolator inside the ODE solver loop
     s_nodes = np.linspace(0.0, 1.0, N)
     from .properties import _pchip_model
-    f_shape = _pchip_model(s_nodes)
+    f_shape = np.ascontiguousarray(_pchip_model(s_nodes), dtype=np.float64)
 
     # Pre-allocate elevation array once in closure scope
     if hasattr(dz, '__len__') and len(dz) == nM:
@@ -516,72 +879,132 @@ def create_rhs_function(
     else:
         dz_array = np.full(nM, float(dz), dtype=np.float64)
 
+    state_dim = 2 * N - 1
+
+    # Fast fused single-pass Numba RHS path when uniform PVT grids are supplied
+    if fused_pvt is not None:
+        P_min = float(fused_pvt["P_min"])
+        dP = float(fused_pvt["dP"])
+        nP = int(fused_pvt["nP"])
+        T_min = float(fused_pvt["T_min"])
+        dT = float(fused_pvt["dT"])
+        nT = int(fused_pvt["nT"])
+        rho_grid = np.ascontiguousarray(fused_pvt["rho_grid"], dtype=np.float64)
+        drho_dp_grid = np.ascontiguousarray(fused_pvt["drho_dp_grid"], dtype=np.float64)
+        mu_grid = np.ascontiguousarray(fused_pvt["mu_grid"], dtype=np.float64)
+        eps_D = (pipeline_config.roughness * float(roughness_multiplier)) / D
+        mu_fallback = (
+            float(fluid_config.viscosity)
+            if (
+                fluid_config.viscosity is not None
+                and np.isfinite(fluid_config.viscosity)
+                and fluid_config.viscosity > 0.0
+            )
+            else 1.2e-5
+        )
+        if hasattr(capacitance_func, "node_volumes"):
+            V_nodes_arr = np.ascontiguousarray(capacitance_func.node_volumes, dtype=np.float64)
+        else:
+            V_nodes_arr = np.ascontiguousarray(
+                compute_node_volumes(pipeline_config, endpoint_half_volume=True),
+                dtype=np.float64,
+            )
+        w_damp_arr = (
+            np.ascontiguousarray(w_damp, dtype=np.float64)
+            if w_damp is not None
+            else np.ones(N, dtype=np.float64)
+        )
+        kc_f = float(kc_multiplier)
+
+        def rhs_fused(t: float, y: np.ndarray) -> np.ndarray:
+            T_in_t = float(T_in_func(t))
+            T_out_t = float(T_out_func(t))
+            if use_damped_buried:
+                T_in_syn_t = float(T_in_syn_func(t))
+                T_out_syn_t = float(T_out_syn_func(t))
+            else:
+                T_in_syn_t = T_in_t
+                T_out_syn_t = T_out_t
+            m_in = float(m_in_func(t))
+            m_out = float(m_out_func(t))
+            return compute_staggered_rhs_fused(
+                y,
+                N,
+                m_in,
+                m_out,
+                T_in_t,
+                T_out_t,
+                T_in_syn_t,
+                T_out_syn_t,
+                use_damped_buried,
+                f_shape,
+                w_damp_arr,
+                V_nodes_arr,
+                dz_array,
+                A,
+                D,
+                dx,
+                eps_D,
+                kc_f,
+                g,
+                P_min,
+                dP,
+                nP,
+                T_min,
+                dT,
+                nT,
+                rho_grid,
+                drho_dp_grid,
+                mu_grid,
+                mu_fallback,
+            )
+
+        return rhs_fused
+
     def rhs(t: float, y: np.ndarray) -> np.ndarray:
         """
         RIGHT-HAND SIDE FUNCTION for the ODE system.
-        
-        This is the core function that the ODE solver calls repeatedly.
         """
-        
-        # ═════════════════════════════════════════════════════════════════════
-        # STEP 1: UNPACK THE STATE VECTOR
-        # ═════════════════════════════════════════════════════════════════════
         p = y[:N]    # Extract pressures at N nodes [Pa]
         m = y[N:]    # Extract mass flows in N-1 segments [kg/s]
 
-        # ═════════════════════════════════════════════════════════════════════
-        # STEP 2: COMPUTE CURRENT TEMPERATURE PROFILE T(x, t)
-        # ═════════════════════════════════════════════════════════════════════
-        T_in_t = T_in_func(t)    # Inlet temperature [K] at current time
-        T_out_t = T_out_func(t)  # Outlet temperature [K] at current time
-        
-        # Apply pre-computed learned temperature shape function:
-        # T(x, t) = T_inlet(t) + f(x/L) * [T_outlet(t) - T_inlet(t)]
-        T_nodes = T_in_t + f_shape * (T_out_t - T_in_t)
+        # Compute current temperature profile T(x, t)
+        T_in_t = float(T_in_func(t))
+        T_out_t = float(T_out_func(t))
+        T_inst = T_in_t + f_shape * (T_out_t - T_in_t)
 
-        # ═════════════════════════════════════════════════════════════════════
-        # STEP 3: GET CURRENT BOUNDARY CONDITIONS FOR FLOW
-        # ═════════════════════════════════════════════════════════════════════
-        m_in = m_in_func(t)    # Inlet mass flow [kg/s] at current time
-        m_out = m_out_func(t)  # Outlet mass flow [kg/s] at current time
+        if use_damped_buried:
+            T_in_syn_t = float(T_in_syn_func(t))
+            T_out_syn_t = float(T_out_syn_func(t))
+            T_syn = T_in_syn_t + f_shape * (T_out_syn_t - T_in_syn_t)
+            T_nodes = T_syn + w_damp * (T_inst - T_syn)
+        else:
+            T_nodes = T_inst
 
-        # ═════════════════════════════════════════════════════════════════════
-        # PART 1: COMPUTE dP/dt FROM MASS CONSERVATION
-        # ═════════════════════════════════════════════════════════════════════
+        # Current boundary mass flows
+        m_in = float(m_in_func(t))
+        m_out = float(m_out_func(t))
+
+        # PART 1: dP/dt from mass conservation
         capacitance_values = capacitance_func(p, T_nodes)
-        
         dpdt = compute_mass_conservation_derivatives(
             p, m, m_in, m_out, T_nodes, capacitance_values
         )
 
-        # ═════════════════════════════════════════════════════════════════════
-        # PART 2: COMPUTE dm/dt FROM MOMENTUM CONSERVATION
-        # ═════════════════════════════════════════════════════════════════════
-        T_avg_segments = 0.5 * (T_nodes[:-1] + T_nodes[1:])  # N-1 values
-        p_avg_segments = 0.5 * (p[:-1] + p[1:])              # N-1 values
-        
-        rho_values = rho_func(p_avg_segments, T_avg_segments)  # N-1 values [kg/m³]
-        f_values = friction_func(m, p_avg_segments, T_avg_segments)  # N-1 values [-]
-        
+        # PART 2: dm/dt from momentum conservation
+        T_avg_segments = 0.5 * (T_nodes[:-1] + T_nodes[1:])
+        p_avg_segments = 0.5 * (p[:-1] + p[1:])
+
+        rho_values = rho_func(p_avg_segments, T_avg_segments)
+        f_values = friction_func(m, p_avg_segments, T_avg_segments)
+
         dmdt = compute_momentum_derivatives(
             p, m, T_nodes, rho_values, f_values, dz_array, A, D, dx, g
         )
 
-        # ═════════════════════════════════════════════════════════════════════
-        # STEP 4: PACK DERIVATIVES BACK INTO SINGLE VECTOR
-        # ═════════════════════════════════════════════════════════════════════
-        # The ODE solver expects a single vector dy/dt with the same structure
-        # as the state vector y.
-        #
-        # We computed:
-        #   - dpdt: N pressure derivatives
-        #   - dmdt: N-1 mass flow derivatives
-        #
-        # Concatenate them in the same order as the state vector:
-        #   dy/dt = [dP[0]/dt, ..., dP[N-1]/dt, dm[0]/dt, ..., dm[N-2]/dt]
-        #
-        # The ODE solver will use this to update the state:
-        #   y_new = y_old + dy/dt * Δt (simplified; actual method is more sophisticated)
-        return np.concatenate([dpdt, dmdt])
+        dydt = np.empty(state_dim, dtype=np.float64)
+        dydt[:N] = dpdt
+        dydt[N:] = dmdt
+        return dydt
 
     return rhs

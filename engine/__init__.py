@@ -28,3 +28,4 @@ from engine.geo_kc_calibration import *
 
 from engine.data_structures import *
 from engine.boundary_conditions import *
+from engine.thermal_model import *

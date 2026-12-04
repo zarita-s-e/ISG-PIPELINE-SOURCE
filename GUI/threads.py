@@ -52,10 +52,9 @@ class PVTGenerationThread(QThread):
             self.progress.emit("Computing gas properties...")
             generator.fill_property_grids()
             
-            # Step 2: Handle any unphysical combinations (e.g. inside the vapor dome)
-            if generator.failed_points > 0:
-                self.progress.emit(f"Handling {generator.failed_points} invalid points...")
-                generator.handle_invalid_points()
+            # Step 2: Unconditionally repair any invalid/NaN points across all 2D surfaces
+            self.progress.emit("Checking and repairing invalid/phase-envelope points...")
+            generator.handle_invalid_points()
             
             # Step 3: Validate physical consistency
             self.progress.emit("Validating results...")
@@ -114,10 +113,9 @@ class PVTGenerationThreadMulti(QThread):
             self.progress.emit("Computing gas mixture properties...")
             generator.fill_property_grids()
             
-            # Step 2: Handle unphysical phase state failures
-            if generator.failed_points > 0:
-                self.progress.emit(f"Handling {generator.failed_points} invalid points...")
-                generator.handle_invalid_points()
+            # Step 2: Unconditionally repair any invalid/NaN points across all 2D surfaces
+            self.progress.emit("Checking and repairing invalid/phase-envelope points...")
+            generator.handle_invalid_points()
             
             # Step 3: Ensure thermodynamic consistency across the grid
             self.progress.emit("Validating results...")
@@ -197,21 +195,42 @@ class SimulationThread(QThread):
                     hrm_trip_pressure=self.config.get('hrm_trip_pressure')
                 )
                 
-                simulation_config = ISG.SimulationConfig(
+                sim_kwargs = dict(
                     t_end=self.config['t_end'],
                     rtol=self.config['rtol'],
                     atol=self.config['atol'],
                     max_step=self.config['max_step'],
                     use_lookup_table=False,  # Enforced False because we rely on NPZ
                     use_lru_cache=self.config['use_lru_cache'],
-                    lookup_table_points=2000
+                    lookup_table_points=2000,
                 )
+                # Pass solver method and spatial thermal closure mode if supported by SimulationConfig
+                import dataclasses
+                sim_field_names = {f.name for f in dataclasses.fields(ISG.SimulationConfig)}
+                if 'method' in sim_field_names:
+                    sim_kwargs['method'] = str(self.config.get('method', 'RK45') or 'RK45')
+                if 'thermal_mode' in sim_field_names:
+                    sim_kwargs['thermal_mode'] = str(
+                        self.config.get('thermal_mode', 'pchip_instant') or 'pchip_instant'
+                    )
+                simulation_config = ISG.SimulationConfig(**sim_kwargs)
                 
                 data_files = ISG.DataFilesConfig(
                     pvt_lookup_file=self.config['pvt_file'],
                     elevation_file=self.config['elevation_file']
                 )
             
+                # ---------------------------------------------------------
+                # RESOLVE THERMAL BOUNDARY CONDITIONS (Constant / Diurnal / Look-Ahead)
+                # ---------------------------------------------------------
+                (
+                    dyn_T_in_func,
+                    dyn_T_out_func,
+                    dyn_T_in_syn_func,
+                    dyn_T_out_syn_func,
+                    thermal_bc_meta,
+                ) = self._build_thermal_boundary_functions(operating)
+
                 # ---------------------------------------------------------
                 # RESOLVE TRANSIENT BOUNDARY CONDITIONS
                 # ---------------------------------------------------------
@@ -221,7 +240,12 @@ class SimulationThread(QThread):
                 inlet_temp_schedule = None
                 outlet_temp_schedule = None
                 
-                if self.config['bc_mode'] == 'multiplier':
+                if self.config['bc_mode'] == 'auto':
+                    if dyn_T_in_func is not None and dyn_T_out_func is not None:
+                        inlet_temp_schedule = dyn_T_in_func
+                        outlet_temp_schedule = dyn_T_out_func
+
+                elif self.config['bc_mode'] == 'multiplier':
                     # Time-dependent multiplicative scaling factors
                     inlet_schedule = {
                         'times_hr': self.config['inlet_times_hr'],
@@ -233,8 +257,8 @@ class SimulationThread(QThread):
                         'multipliers': self.config['outlet_multipliers'],
                         'transition_time': self.config['outlet_transition']
                     }
-                    inlet_temp_schedule = None
-                    outlet_temp_schedule = None
+                    inlet_temp_schedule = dyn_T_in_func
+                    outlet_temp_schedule = dyn_T_out_func
                     
                 elif self.config['bc_mode'] == 'absolute':
                     # Absolute scalar targets interpolated over time
@@ -299,17 +323,28 @@ class SimulationThread(QThread):
                         self.config['outlet_transition']
                     )
 
-                    T_inlet_const = operating.T_inlet
-                    T_outlet_const = operating.T_outlet
-                    inlet_temp_func = lambda t: T_inlet_const
-                    outlet_temp_func = lambda t: T_outlet_const
+                    if dyn_T_in_func is not None and dyn_T_out_func is not None:
+                        inlet_temp_func = dyn_T_in_func
+                        outlet_temp_func = dyn_T_out_func
+                    else:
+                        T_inlet_const = operating.T_inlet
+                        T_outlet_const = operating.T_outlet
+                        inlet_temp_func = lambda t: T_inlet_const
+                        outlet_temp_func = lambda t: T_outlet_const
                     
-                    boundary_conditions_override = ISG.BoundaryConditions(
+                    bc_kwargs = dict(
                         inlet_flow_func=inlet_func,
                         outlet_flow_func=outlet_func,
                         Tinlet_func=inlet_temp_func,
-                        Toutlet_func=outlet_temp_func
+                        Toutlet_func=outlet_temp_func,
                     )
+                    bc_field_names = {f.name for f in dataclasses.fields(ISG.BoundaryConditions)}
+                    if 'Tinlet_synoptic_func' in bc_field_names and dyn_T_in_syn_func is not None:
+                        bc_kwargs['Tinlet_synoptic_func'] = dyn_T_in_syn_func
+                    if 'Toutlet_synoptic_func' in bc_field_names and dyn_T_out_syn_func is not None:
+                        bc_kwargs['Toutlet_synoptic_func'] = dyn_T_out_syn_func
+
+                    boundary_conditions_override = ISG.BoundaryConditions(**bc_kwargs)
                 
                 # ---------------------------------------------------------
                 # EXECUTE SIMULATION
@@ -335,12 +370,14 @@ class SimulationThread(QThread):
                     'operating': operating,
                     'simulation': simulation_config
                 }
+                if thermal_bc_meta is not None:
+                    results['thermal_bc_metadata'] = thermal_bc_meta
                 
                 if 'simulation_start_datetime' in self.config:
                     results['simulation_start_datetime'] = self.config['simulation_start_datetime']
                 
                 # If an emergency shutdown threshold is defined, scan the trajectory for violations
-                if 'hrm_trip_pressure' in self.config:
+                if self.config.get('hrm_trip_pressure') is not None:
                     trip_events = self.detect_hrm_trips(results, self.config['hrm_trip_pressure'])
                     results['trip_events'] = trip_events
                 
@@ -355,6 +392,116 @@ class SimulationThread(QThread):
             error_msg = f"{type(e).__name__}: {str(e)}\n\n{traceback.format_exc()}"
             self.error.emit(error_msg)
     
+    def _build_thermal_boundary_functions(self, operating):
+        """Construct dynamic thermal boundary callables for Diurnal or CSV Look-Ahead modes.
+
+        Returns
+        -------
+        tuple
+            (T_in_func, T_out_func, T_in_synoptic_func, T_out_synoptic_func, metadata_dict)
+            All four callables are None when mode == 'constant'.
+        """
+        thermal_bc = self.config.get('thermal_bc') or {'mode': 'constant'}
+        mode = str(thermal_bc.get('mode', 'constant')).strip().lower()
+        if mode == 'constant':
+            return None, None, None, None, {'mode': 'constant'}
+
+        import engine.thermal_model as thermal_model
+        t_end_hr = max(1.0, float(self.config['t_end']) / 3600.0)
+
+        if mode == 'diurnal':
+            d_cfg = thermal_bc.get('diurnal') or {}
+            t_in_min_k = float(d_cfg.get('T_in_min_C', 38.0)) + 273.15
+            t_in_max_k = float(d_cfg.get('T_in_max_C', 54.0)) + 273.15
+            t_out_min_k = float(d_cfg.get('T_out_min_C', 14.0)) + 273.15
+            t_out_max_k = float(d_cfg.get('T_out_max_C', 22.5)) + 273.15
+            default_params = thermal_model.TwoScaleThermalParams.default_kba_hrm()
+            need_center = not (
+                (t_in_min_k < default_params.mu_in_K < t_in_max_k)
+                and (t_out_min_k < default_params.mu_out_K < t_out_max_k)
+            )
+            cfg = thermal_model.TwoScaleThermalConfig(
+                t_end_hr=t_end_hr,
+                dt_hr=1.0,
+                T_in_min_K=t_in_min_k,
+                T_in_max_K=t_in_max_k,
+                T_out_min_K=t_out_min_k,
+                T_out_max_K=t_out_max_k,
+                start_hour=float(d_cfg.get('start_hour', 0)),
+                steady_prefix_hr=float(d_cfg.get('steady_prefix_hr', 0.5)),
+                stochastic_scale=float(d_cfg.get('stochastic_scale', 1.0)),
+                seed=int(d_cfg.get('seed', 42)),
+                center_to_corridor=need_center,
+            )
+            model = thermal_model.TwoScaleThermalModel(params=default_params)
+            traj = model.generate(cfg)
+            # Align t=0 steady-state boundary temperatures to prevent a t=0+ thermal step shock
+            operating.T_inlet = float(traj.T_in_func(0.0))
+            operating.T_outlet = float(traj.T_out_func(0.0))
+            return (
+                traj.T_in_func,
+                traj.T_out_func,
+                traj.T_in_synoptic_func,
+                traj.T_out_synoptic_func,
+                {
+                    'mode': 'diurnal',
+                    'config': d_cfg,
+                    'T_in_0_K': operating.T_inlet,
+                    'T_out_0_K': operating.T_outlet,
+                },
+            )
+
+        if mode == 'csv_lookahead':
+            import pandas as pd
+            la_cfg = thermal_bc.get('csv_lookahead') or {}
+            df = thermal_bc.get('scada_df')
+            if df is None:
+                csv_path = la_cfg.get('scada_csv_file')
+                if not csv_path:
+                    raise ValueError("CSV Look-Ahead Split mode requires a SCADA CSV dataset.")
+                df = pd.read_csv(csv_path, parse_dates=['DATE'])
+                df.columns = df.columns.str.strip()
+
+            t0_hr = float(la_cfg.get('t0_hr', 120.0))
+            source = str(la_cfg.get('source', 'kalman')).strip().lower()
+            forecaster = thermal_model.KalmanThermalForecaster()
+            fc = forecaster.forecast_from_dataframe(
+                df,
+                t0_hr=t0_hr,
+                horizon_hr=max(0.0, t_end_hr - t0_hr),
+                confidence=0.90,
+                include_oracle=True,
+            )
+            if source == 'oracle' and fc.T_in_oracle_func is not None and fc.T_out_oracle_func is not None:
+                t_in_fn = fc.T_in_oracle_func
+                t_out_fn = fc.T_out_oracle_func
+                t_in_syn_fn, t_out_syn_fn = thermal_model.build_synoptic_boundary_callables(
+                    t_in_fn, t_out_fn, float(self.config['t_end'])
+                )
+            else:
+                t_in_fn = fc.T_in_func
+                t_out_fn = fc.T_out_func
+                t_in_syn_fn = fc.T_in_synoptic_func
+                t_out_syn_fn = fc.T_out_synoptic_func
+
+            operating.T_inlet = float(t_in_fn(0.0))
+            operating.T_outlet = float(t_out_fn(0.0))
+            return (
+                t_in_fn,
+                t_out_fn,
+                t_in_syn_fn,
+                t_out_syn_fn,
+                {
+                    'mode': 'csv_lookahead',
+                    'source': source,
+                    't0_hr': t0_hr,
+                    'T_in_0_K': operating.T_inlet,
+                    'T_out_0_K': operating.T_outlet,
+                },
+            )
+
+        return None, None, None, None, {'mode': mode}
+
     def detect_hrm_trips(self, results, hrm_trip_pressure_pa):
         """
         Linearly interpolate exactly when the outlet pressure profile crosses beneath 
@@ -549,7 +696,7 @@ class SteadyStateMatchingThread(QThread):
                 """
                 pipeline_config.roughness = roughness_m
                 friction_func = ISG.create_friction_factor_function(
-                    pipeline_config, fluid_config, rho_func, use_cache=False, verbose=False
+                    pipeline_config, fluid_config, rho_func, verbose=False
                 )
                 
                 sum_sq_error = 0.0
@@ -617,7 +764,7 @@ class SteadyStateMatchingThread(QThread):
                 # Final evaluation pass to populate terminal summary
                 pipeline_config.roughness = opt_roughness_m
                 friction_func = ISG.create_friction_factor_function(
-                    pipeline_config, fluid_config, rho_func, use_cache=False, verbose=False
+                    pipeline_config, fluid_config, rho_func, verbose=False
                 )
                 
                 total_abs_error_mf = 0.0

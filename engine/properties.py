@@ -158,6 +158,160 @@ def load_elevation_profile(
     
     return dz_array
 
+
+def audit_elevation_survey(
+    elevation_file: Optional[Any] = None,
+    pchip_model: Optional[Any] = None,
+    spacing_ratio_threshold: float = 0.35,
+    knot_tol_m: float = 10.0,
+) -> Dict[str, Any]:
+    """
+    Validates and audits a pipeline elevation survey CSV (default: ``data/BV_x_z.csv``)
+    for coordinate monotonicity, station spacing anomalies, and knot alignment against
+    the learned PCHIP temperature shape model (``data/temperature_shape_model.pkl``).
+
+    Does NOT mutate the CSV file on disk.
+
+    Parameters
+    ----------
+    elevation_file : str or Path, optional
+        Path to the elevation survey CSV containing ``x`` and ``z`` columns.
+        Defaults to ``<repo_root>/data/BV_x_z.csv``.
+    pchip_model : scipy.interpolate.PchipInterpolator, optional
+        PCHIP shape model whose normalized knots ``x in [0, 1]`` are cross-checked
+        against the survey station coordinates. Defaults to the loaded module model.
+    spacing_ratio_threshold : float, optional
+        Flag any segment shorter than ``spacing_ratio_threshold * median_spacing``
+        as a spacing outlier.
+    knot_tol_m : float, optional
+        Absolute distance tolerance [m] for comparing CSV stations against PCHIP knots.
+
+    Returns
+    -------
+    dict
+        Structured audit summary including detected ``anomalies``, spacing statistics,
+        maximum interpolated elevation difference [m] if PCHIP-aligned coordinates are
+        used, and boolean ``is_clean``.
+    """
+    csv_path = (
+        Path(elevation_file)
+        if elevation_file is not None
+        else (_project_root / "data" / "BV_x_z.csv")
+    )
+    if not csv_path.exists():
+        raise FileNotFoundError(f"Elevation file not found: {csv_path}")
+
+    model = pchip_model if pchip_model is not None else _pchip_model
+
+    df = pd.read_csv(csv_path)
+    if "x" not in df.columns or "z" not in df.columns:
+        raise ValueError("CSV must contain 'x' and 'z' columns representing distance and elevation.")
+
+    x_data = np.asarray(df["x"].values, dtype=np.float64)
+    z_data = np.asarray(df["z"].values, dtype=np.float64)
+    n_stations = int(len(x_data))
+    all_finite = bool(np.all(np.isfinite(x_data)) and np.all(np.isfinite(z_data)))
+    spacings = np.diff(x_data) if n_stations >= 2 else np.array([], dtype=np.float64)
+    monotonic_increasing = bool(n_stations >= 2 and np.all(spacings > 0.0))
+    length_m = float(x_data[-1]) if n_stations > 0 else 0.0
+    median_spacing_m = float(np.median(spacings)) if spacings.size > 0 else 0.0
+    min_spacing_m = float(np.min(spacings)) if spacings.size > 0 else 0.0
+    max_spacing_m = float(np.max(spacings)) if spacings.size > 0 else 0.0
+
+    anomalies: List[Dict[str, Any]] = []
+    pchip_knots = getattr(model, "x", None)
+    pchip_knot_count_matches = (
+        pchip_knots is not None and len(pchip_knots) == n_stations and length_m > 0.0
+    )
+    max_abs_elevation_diff_m = 0.0
+
+    flagged_indices = set()
+    if pchip_knot_count_matches:
+        pchip_x = np.asarray(pchip_knots, dtype=np.float64) * length_m
+        s_csv = x_data / length_m
+        for idx in range(n_stations):
+            diff_m = float(abs(x_data[idx] - pchip_x[idx]))
+            if diff_m > knot_tol_m:
+                flagged_indices.add(idx)
+                ratio = float(pchip_x[idx] / x_data[idx]) if x_data[idx] != 0.0 else float("inf")
+                is_10x = bool(np.isfinite(ratio) and abs(ratio - 10.0) < 0.01)
+                anomalies.append(
+                    {
+                        "station_index": int(idx),
+                        "type": "pchip_knot_mismatch",
+                        "csv_x_m": float(x_data[idx]),
+                        "pchip_expected_x_m": float(pchip_x[idx]),
+                        "abs_diff_m": diff_m,
+                        "csv_s": float(s_csv[idx]),
+                        "pchip_s": float(pchip_knots[idx]),
+                        "ratio_expected_to_csv": ratio,
+                        "z_m": float(z_data[idx]),
+                        "likely_cause": (
+                            "factor-of-10 transcription typo (missing trailing zero)"
+                            if is_10x
+                            else "survey station coordinate differs from PCHIP temperature knot"
+                        ),
+                    }
+                )
+
+        if all_finite and monotonic_increasing and np.all(np.diff(pchip_x) > 0.0):
+            x_dense = np.linspace(0.0, length_m, 1001)
+            z_raw = np.interp(x_dense, x_data, z_data)
+            z_aligned = np.interp(x_dense, pchip_x, z_data)
+            max_abs_elevation_diff_m = float(np.max(np.abs(z_raw - z_aligned)))
+
+    if median_spacing_m > 0.0:
+        for seg_idx, dx_seg in enumerate(spacings):
+            if dx_seg < spacing_ratio_threshold * median_spacing_m and (seg_idx + 1) not in flagged_indices:
+                anomalies.append(
+                    {
+                        "station_index": int(seg_idx + 1),
+                        "type": "spacing_outlier",
+                        "csv_x_m": float(x_data[seg_idx + 1]),
+                        "segment_spacing_m": float(dx_seg),
+                        "median_spacing_m": median_spacing_m,
+                        "z_m": float(z_data[seg_idx + 1]),
+                        "likely_cause": "abnormally short inter-station spacing relative to median",
+                    }
+                )
+
+    return {
+        "elevation_file": str(csv_path),
+        "n_stations": n_stations,
+        "length_m": length_m,
+        "monotonic_increasing": monotonic_increasing,
+        "all_finite": all_finite,
+        "median_spacing_m": median_spacing_m,
+        "min_spacing_m": min_spacing_m,
+        "max_spacing_m": max_spacing_m,
+        "pchip_knot_count_matches": bool(pchip_knot_count_matches),
+        "anomalies": anomalies,
+        "max_abs_elevation_diff_m": max_abs_elevation_diff_m,
+        "is_clean": bool(all_finite and monotonic_increasing and len(anomalies) == 0),
+    }
+
+
+def _fluid_names_compatible(metadata: Dict[str, Any], configured_name: str) -> bool:
+    """
+    Returns True when a configured fluid name matches either the NPZ table's
+    ``fluid_name`` or its ``mixture_name`` (suppressing the benign mismatch warning
+    when loading multi-component mixture archives whose metadata records
+    ``fluid_name == 'Multi-Component Mixture'``).
+    """
+    cfg_norm = str(configured_name or "").strip().lower()
+    meta_fluid = str(metadata.get("fluid_name", "")).strip().lower()
+    meta_mix = str(metadata.get("mixture_name", "")).strip().lower()
+
+    if not cfg_norm or cfg_norm == meta_fluid:
+        return True
+    if meta_mix and (cfg_norm == meta_mix or cfg_norm == f"mixture_{meta_mix}"):
+        return True
+    if meta_fluid == "multi-component mixture":
+        if "mixture" in cfg_norm or "pct" in cfg_norm or cfg_norm in {"natural gas", "isg", "kba-hrm"}:
+            return True
+    return False
+
+
 def create_property_functions_from_npz(
     data_files_config: DataFilesConfig,
     fluid_config: FluidConfig
@@ -182,10 +336,11 @@ def create_property_functions_from_npz(
     viscosity_grid = np.ascontiguousarray(data['viscosity_grid'], dtype=np.float64)
     
     metadata = json.loads(str(data['metadata']))
-    print(f"  Fluid: {metadata['fluid_name']}")
+    mix_suffix = f" ({metadata['mixture_name']})" if metadata.get('mixture_name') else ""
+    print(f"  Fluid: {metadata['fluid_name']}{mix_suffix}")
     print(f"  P range: {metadata['p_min']/1e5:.1f}-{metadata['p_max']/1e5:.1f} bar | T range: {metadata['T_min']:.0f}-{metadata['T_max']:.0f} K | Grid: {metadata['nP']}×{metadata['nT']}")
     
-    if metadata['fluid_name'].lower() != fluid_config.name.lower():
+    if not _fluid_names_compatible(metadata, fluid_config.name):
         print(f"  ⚠️  WARNING: Fluid mismatch! NPZ={metadata['fluid_name']}, Config={fluid_config.name}")
 
     P_min = float(P_grid[0])

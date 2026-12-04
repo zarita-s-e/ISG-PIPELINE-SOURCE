@@ -34,8 +34,12 @@ from scipy.interpolate import RegularGridInterpolator
 import json
 import time
 import os
+from pathlib import Path
 from dataclasses import dataclass
 from typing import Tuple, Dict, Any
+
+DEFAULT_GRID_RESOLUTION = 50
+SUPPORTED_GRID_RESOLUTIONS = (50, 100, 200)
 
 @dataclass
 class LookupTableConfig:
@@ -54,11 +58,11 @@ class LookupTableConfig:
         Minimum temperature boundary of the grid [K].
     T_max : float
         Maximum temperature boundary of the grid [K].
-    nP : int
-        Number of discretization points along the pressure axis.
-    nT : int
-        Number of discretization points along the temperature axis.
-    output_dir : str
+    nP : int, optional
+        Number of discretization points along the pressure axis (default 50; supports up to 200+).
+    nT : int, optional
+        Number of discretization points along the temperature axis (default 50; supports up to 200+).
+    output_dir : str, optional
         Directory to save the resulting `.npz` file and HTML visualizations.
     """
     fluid_name: str
@@ -66,9 +70,19 @@ class LookupTableConfig:
     p_max: float          
     T_min: float          
     T_max: float          
-    nP: int               
-    nT: int               
-    output_dir: str       
+    nP: int = DEFAULT_GRID_RESOLUTION
+    nT: int = DEFAULT_GRID_RESOLUTION
+    output_dir: str = "./lookup_tables"
+
+    def __post_init__(self):
+        self.nP = int(self.nP)
+        self.nT = int(self.nT)
+        if self.nP < 2 or self.nT < 2:
+            raise ValueError(f"Grid resolution must satisfy nP >= 2 and nT >= 2 (got {self.nP}x{self.nT}).")
+        if self.p_max <= self.p_min:
+            raise ValueError(f"p_max ({self.p_max}) must be greater than p_min ({self.p_min}).")
+        if self.T_max <= self.T_min:
+            raise ValueError(f"T_max ({self.T_max}) must be greater than T_min ({self.T_min}).")
 
 class GasPropertyTableGenerator:
     """
@@ -100,10 +114,17 @@ class GasPropertyTableGenerator:
         self.computation_time = 0.0
         self.failed_points = 0
         self.total_points = config.nP * config.nT
+        self.repaired_points_by_grid: Dict[str, int] = {
+            "rho_grid": 0,
+            "drho_dp_grid": 0,
+            "viscosity_grid": 0,
+            "z_factor_grid": 0,
+        }
 
-        # Logo configuration
-        self.logo_path = "assets/In-Salah-Gas-Bordered.png"  
-        self.logo_scale_coef = 0.3  
+        # Logo configuration (resolved relative to repository root)
+        repo_root = Path(__file__).resolve().parent.parent
+        self.logo_path = str(repo_root / "assets" / "In-Salah-Gas-Bordered.png")
+        self.logo_scale_coef = 0.3
 
     def encode_logo_to_base64(self):
         """Encodes logo image to base64 for embedding in Plotly offline charts."""
@@ -166,13 +187,14 @@ class GasPropertyTableGenerator:
             print(f"  Warning: Failed at P={P/1e5:.1f} bar, T={T:.1f} K: {str(e)}")
             return np.nan, np.nan, np.nan, np.nan
 
-    def fill_property_grids(self):
+    def fill_property_grids(self, auto_repair: bool = True):
         """Iterates sequentially through the 2D grid to compute properties."""
         print(f"Computing properties for {self.total_points} points...")
         print(f"Pressure range: {self.config.p_min/1e5:.1f} - {self.config.p_max/1e5:.1f} bar")
         print(f"Temperature range: {self.config.T_min:.1f} - {self.config.T_max:.1f} K")
         
         start_time = time.time()
+        self.failed_points = 0
         
         for i, P in enumerate(self.P_grid):
             print(f"Progress: {i+1}/{self.config.nP} pressure points "
@@ -186,38 +208,58 @@ class GasPropertyTableGenerator:
                 self.drho_dp_grid[i, j] = drho_dp
                 self.z_factor_grid[i, j] = z_factor
                 
-                if not np.isfinite(rho):
+                if not (
+                    np.isfinite(rho)
+                    and np.isfinite(viscosity)
+                    and np.isfinite(drho_dp)
+                    and np.isfinite(z_factor)
+                ):
                     self.failed_points += 1
 
         self.computation_time = time.time() - start_time
+        if auto_repair:
+            self.handle_invalid_points()
 
-    def handle_invalid_points(self):
+    def handle_invalid_points(self) -> Dict[str, int]:
         """
-        Fills any NaN holes in the property grid using nearest-neighbor Euclidean 
-        distance transform mapping. This guarantees continuous, usable surfaces 
-        even near phase boundaries.
+        Unconditionally scans and repairs any non-finite (NaN or Inf) holes on
+        every 2D property surface (rho_grid, drho_dp_grid, viscosity_grid,
+        z_factor_grid) using nearest-neighbor Euclidean distance transform
+        imputation, independent of ``self.failed_points``.
         """
         from scipy import ndimage
         
-        print(f"Handling {self.failed_points} invalid points...")
-        
         grids_to_fix = [
-            self.rho_grid, 
-            self.viscosity_grid, 
-            self.drho_dp_grid, 
-            self.z_factor_grid
+            ("rho_grid", self.rho_grid),
+            ("drho_dp_grid", self.drho_dp_grid),
+            ("viscosity_grid", self.viscosity_grid),
+            ("z_factor_grid", self.z_factor_grid),
         ]
         
-        for grid in grids_to_fix:
-            if np.isnan(grid).any():
-                valid_mask = np.isfinite(grid)
-                if np.any(valid_mask):  # Only fix if we have some valid points
+        repaired_counts: Dict[str, int] = {}
+        total_repaired = 0
+        for grid_name, grid in grids_to_fix:
+            valid_mask = np.isfinite(grid)
+            n_invalid = int(np.sum(~valid_mask))
+            repaired_counts[grid_name] = n_invalid
+            if n_invalid > 0:
+                if np.any(valid_mask):
                     coords = ndimage.distance_transform_edt(
                         ~valid_mask, return_distances=False, return_indices=True
                     )
                     grid[:] = grid[tuple(coords)]
+                    total_repaired += n_invalid
                 else:
-                    raise RuntimeError("No valid points in property grid!")
+                    raise RuntimeError(f"No valid points in property grid '{grid_name}'!")
+        
+        if total_repaired > 0:
+            for k, v in repaired_counts.items():
+                self.repaired_points_by_grid[k] = self.repaired_points_by_grid.get(k, 0) + v
+            print(f"Repaired {total_repaired} non-finite grid cells across surfaces: {repaired_counts}")
+        else:
+            print("All 4 property grids verified finite (0 NaN/Inf cells).")
+        
+        return repaired_counts
 
     def create_interpolators(self) -> Dict[str, RegularGridInterpolator]:
         """Creates mathematical interpolation surfaces for the generated grids."""
@@ -248,6 +290,13 @@ class GasPropertyTableGenerator:
         Persists the multi-dimensional arrays and configuration metadata into 
         a compressed NPZ archive for consumption by the transient engine.
         """
+        # Defensive unconditional NaN/Inf repair guarantee prior to serialization
+        if any(
+            not np.all(np.isfinite(g))
+            for g in (self.rho_grid, self.drho_dp_grid, self.viscosity_grid, self.z_factor_grid)
+        ):
+            self.handle_invalid_points()
+
         if filename is None:
             filename = f"gas_properties_{self.fluid_name.lower()}_table.npz"
         
@@ -265,6 +314,7 @@ class GasPropertyTableGenerator:
             'generation_time': time.strftime("%Y-%m-%d %H:%M:%S"),
             'computation_time_sec': self.computation_time,
             'failed_points': self.failed_points,
+            'repaired_points_by_grid': dict(self.repaired_points_by_grid),
             'total_points': self.total_points
         }
         
@@ -285,6 +335,12 @@ class GasPropertyTableGenerator:
 
     def validate_table(self) -> Dict[str, Any]:
         """Provides statistical sanity checks on the generated thermodynamic bounds."""
+        nonfinite_counts = {
+            'rho_grid': int(np.sum(~np.isfinite(self.rho_grid))),
+            'drho_dp_grid': int(np.sum(~np.isfinite(self.drho_dp_grid))),
+            'viscosity_grid': int(np.sum(~np.isfinite(self.viscosity_grid))),
+            'z_factor_grid': int(np.sum(~np.isfinite(self.z_factor_grid))),
+        }
         validation_stats = {
             'min_density': np.nanmin(self.rho_grid),
             'max_density': np.nanmax(self.rho_grid),
@@ -294,6 +350,8 @@ class GasPropertyTableGenerator:
             'max_z_factor': np.nanmax(self.z_factor_grid),
             'computation_time_sec': self.computation_time,
             'failed_points': self.failed_points,
+            'nonfinite_counts': nonfinite_counts,
+            'total_nonfinite': int(sum(nonfinite_counts.values())),
             'success_rate': (1 - self.failed_points / self.total_points) * 100
         }
         
@@ -340,8 +398,10 @@ class GasPropertyTableGenerator:
             ),
             scene=dict(
                 xaxis=dict(
-                    title='Pressure (bar)',
-                    titlefont=dict(size=18, family="monospace", color="white"),
+                    title=dict(
+                        text='Pressure (bar)',
+                        font=dict(size=18, family="monospace", color="white"),
+                    ),
                     tickfont=dict(size=14, family="monospace", color="white"),
                     gridcolor='rgb(50, 50, 50)',
                     gridwidth=2,
@@ -349,8 +409,10 @@ class GasPropertyTableGenerator:
                     showbackground=True
                 ),
                 yaxis=dict(
-                    title='Temperature (K)',
-                    titlefont=dict(size=18, family="monospace", color="white"),
+                    title=dict(
+                        text='Temperature (K)',
+                        font=dict(size=18, family="monospace", color="white"),
+                    ),
                     tickfont=dict(size=14, family="monospace", color="white"),
                     gridcolor='rgb(50, 50, 50)',
                     gridwidth=2,
@@ -358,8 +420,10 @@ class GasPropertyTableGenerator:
                     showbackground=True
                 ),
                 zaxis=dict(
-                    title=zaxis_title,
-                    titlefont=dict(size=18, family="monospace", color="white"),
+                    title=dict(
+                        text=zaxis_title,
+                        font=dict(size=18, family="monospace", color="white"),
+                    ),
                     tickfont=dict(size=14, family="monospace", color="white"),
                     gridcolor='rgb(50, 50, 50)',
                     gridwidth=2,
@@ -404,8 +468,10 @@ class GasPropertyTableGenerator:
                 font=dict(size=24, family="monospace", color="white")
             ),
             xaxis=dict(
-                title='Pressure (bar)',
-                titlefont=dict(size=18, family="monospace", color="white"),
+                title=dict(
+                    text='Pressure (bar)',
+                    font=dict(size=18, family="monospace", color="white"),
+                ),
                 tickfont=dict(size=14, family="monospace", color="white"),
                 gridcolor='rgb(50, 50, 50)',
                 gridwidth=2,
@@ -413,8 +479,10 @@ class GasPropertyTableGenerator:
                 zerolinecolor='rgb(100, 100, 100)'
             ),
             yaxis=dict(
-                title='Temperature (K)',
-                titlefont=dict(size=18, family="monospace", color="white"),
+                title=dict(
+                    text='Temperature (K)',
+                    font=dict(size=18, family="monospace", color="white"),
+                ),
                 tickfont=dict(size=14, family="monospace", color="white"),
                 gridcolor='rgb(50, 50, 50)',
                 gridwidth=2,
@@ -471,9 +539,9 @@ class GasPropertyTableGenerator:
                     colorbar=dict(
                         title=dict(
                             text=unit,
+                            side='right',
                             font=dict(family="monospace", size=16, color="white")
                         ),
-                        titleside='right',
                         tickfont=dict(family="monospace", size=14, color="white"),
                         bgcolor='rgba(10, 10, 10, 0.8)'
                     ),
@@ -549,9 +617,9 @@ class GasPropertyTableGenerator:
                     colorbar=dict(
                         title=dict(
                             text=unit,
+                            side='right',
                             font=dict(family="monospace", size=16, color="white")
                         ),
-                        titleside='right',
                         tickfont=dict(family="monospace", size=14, color="white"),
                         bgcolor='rgba(10, 10, 10, 0.8)'
                     ),

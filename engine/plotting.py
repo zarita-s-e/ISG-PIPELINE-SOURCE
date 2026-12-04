@@ -53,11 +53,12 @@ from datetime import datetime, timedelta
 import os
 
 def _logo_path():
+    """Resolve the repository-root In-Salah-Gas watermark logo path."""
     try:
-        base = os.path.dirname(__file__)
+        repo_root = Path(__file__).resolve().parent.parent
     except NameError:
-        base = os.getcwd()
-    return os.path.join(base, "assets/In-Salah-Gas.png")
+        repo_root = Path.cwd()
+    return str(repo_root / "assets" / "In-Salah-Gas.png")
 
 def add_logo_watermark(fig, size_coeff=0.4, alpha=0.2):
     path = _logo_path()

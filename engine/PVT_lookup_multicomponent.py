@@ -29,10 +29,14 @@ from scipy.interpolate import RegularGridInterpolator
 import json
 import time
 import os
+from pathlib import Path
 from dataclasses import dataclass
-from typing import Tuple, Dict, Any
+from typing import Tuple, Dict, Any, Optional
 from multiprocessing import Pool, cpu_count
 from functools import partial
+
+DEFAULT_GRID_RESOLUTION = 50
+SUPPORTED_GRID_RESOLUTIONS = (50, 100, 200)
 
 def build_heos_mix_string(comp_dict):
     """
@@ -104,7 +108,11 @@ def _compute_pressure_slice(args):
     `AbstractState` object in memory, avoiding the massive overhead of re-parsing 
     the mixture string and instantiating mixing rules for every single point.
     """
-    i, P, T_grid, comp_dict = args
+    if len(args) == 5:
+        i, P, T_grid, comp_dict, fast_gas_phase = args
+    else:
+        i, P, T_grid, comp_dict = args
+        fast_gas_phase = True
     
     nT = len(T_grid)
     rho_row = np.full(nT, np.nan)
@@ -118,6 +126,8 @@ def _compute_pressure_slice(args):
         mix_string, mole_fracs = build_heos_mix_string(comp_dict)
         state = AbstractState("HEOS", mix_string)
         state.set_mole_fractions(mole_fracs)
+        if fast_gas_phase:
+            state.specify_phase(CP.iphase_gas)
         
         R = CP.PropsSI('GAS_CONSTANT', 'Methane')
         M = state.molar_mass()
@@ -126,18 +136,41 @@ def _compute_pressure_slice(args):
         # Sweep all temperatures
         for j, T in enumerate(T_grid):
             try:
-                state.update(CP.PT_INPUTS, P, T)
+                try:
+                    state.update(CP.PT_INPUTS, P, T)
+                except Exception:
+                    if fast_gas_phase:
+                        state.unspecify_phase()
+                        try:
+                            state.update(CP.PT_INPUTS, P, T)
+                        finally:
+                            state.specify_phase(CP.iphase_gas)
+                    else:
+                        raise
                 
-                rho_row[j] = state.rhomass()
-                visc_row[j] = state.viscosity()
-                drhodp_row[j] = state.first_partial_deriv(CP.iDmass, CP.iP, CP.iT)
-                z_row[j] = P / (rho_row[j] * R_specific * T)
+                rho_val = state.rhomass()
+                visc_val = state.viscosity()
+                drhodp_val = state.first_partial_deriv(CP.iDmass, CP.iP, CP.iT)
+                z_val = P / (rho_val * R_specific * T)
+
+                rho_row[j] = rho_val
+                visc_row[j] = visc_val
+                drhodp_row[j] = drhodp_val
+                z_row[j] = z_val
+
+                if not (
+                    np.isfinite(rho_val)
+                    and np.isfinite(visc_val)
+                    and np.isfinite(drhodp_val)
+                    and np.isfinite(z_val)
+                ):
+                    failed += 1
                 
             except Exception:
                 failed += 1
                 # Point remains NaN, handled later by imputation
                 
-    except Exception as e:
+    except Exception:
         # State creation failed entirely
         failed = nT
     
@@ -148,15 +181,26 @@ def _compute_pressure_slice(args):
 class LookupTableConfig:
     """
     Configuration parameters for mixture lookup table generation.
+    Supports configurable grid resolutions (50x50 default up to 200x200+).
     """
     composition: Dict[str, float]  # CoolProp name : mole fraction
     p_min: float          
     p_max: float          
     T_min: float          
     T_max: float          
-    nP: int               
-    nT: int               
-    output_dir: str       
+    nP: int = DEFAULT_GRID_RESOLUTION
+    nT: int = DEFAULT_GRID_RESOLUTION
+    output_dir: str = "./lookup_tables"
+
+    def __post_init__(self):
+        self.nP = int(self.nP)
+        self.nT = int(self.nT)
+        if self.nP < 2 or self.nT < 2:
+            raise ValueError(f"Grid resolution must satisfy nP >= 2 and nT >= 2 (got {self.nP}x{self.nT}).")
+        if self.p_max <= self.p_min:
+            raise ValueError(f"p_max ({self.p_max}) must be greater than p_min ({self.p_min}).")
+        if self.T_max <= self.T_min:
+            raise ValueError(f"T_max ({self.T_max}) must be greater than T_min ({self.T_min}).")
 
 
 class MultiComponentGasPropertyTableGenerator:
@@ -182,8 +226,15 @@ class MultiComponentGasPropertyTableGenerator:
         self.computation_time = 0.0
         self.failed_points = 0
         self.total_points = config.nP * config.nT
+        self.repaired_points_by_grid: Dict[str, int] = {
+            "rho_grid": 0,
+            "drho_dp_grid": 0,
+            "viscosity_grid": 0,
+            "z_factor_grid": 0,
+        }
 
-        self.logo_path = "assets/In-Salah-Gas-Bordered.png"
+        repo_root = Path(__file__).resolve().parent.parent
+        self.logo_path = str(repo_root / "assets" / "In-Salah-Gas-Bordered.png")
         self.logo_scale_coef = 0.3
 
     def _create_mixture_name(self) -> str:
@@ -205,7 +256,13 @@ class MultiComponentGasPropertyTableGenerator:
             print(f"Warning: Could not load logo: {e}")
             return None
 
-    def fill_property_grids(self, use_parallel=True, n_processes=None):
+    def fill_property_grids(
+        self,
+        use_parallel: bool = True,
+        n_processes: Optional[int] = None,
+        auto_repair: bool = True,
+        fast_gas_phase: bool = True,
+    ):
         """
         Dispatches isobaric slices to a multiprocessing pool to parallelize 
         the dense matrix generation.
@@ -219,6 +276,7 @@ class MultiComponentGasPropertyTableGenerator:
                 print(f"  {comp}: {frac:.4%}")
         
         start_time = time.time()
+        self.failed_points = 0
         
         if use_parallel:
             if n_processes is None:
@@ -227,8 +285,10 @@ class MultiComponentGasPropertyTableGenerator:
             
             print(f"\nUsing parallel processing with {n_processes} workers...")
             
-            args_list = [(i, P, self.T_grid, self.composition) 
-                        for i, P in enumerate(self.P_grid)]
+            args_list = [
+                (i, P, self.T_grid, self.composition, fast_gas_phase)
+                for i, P in enumerate(self.P_grid)
+            ]
             
             with Pool(processes=n_processes) as pool:
                 results = []
@@ -247,14 +307,14 @@ class MultiComponentGasPropertyTableGenerator:
                 self.failed_points += failed
                 
         else:
-            print("\nUsing sequential processing (slow)...")
+            print("\nUsing sequential processing...")
             for i, P in enumerate(self.P_grid):
                 if (i + 1) % max(1, self.config.nP // 10) == 0:
                     print(f"Progress: {i+1}/{self.config.nP} pressure points "
                           f"({(i+1)/self.config.nP*100:.1f}%)")
                 
                 _, rho_row, visc_row, drhodp_row, z_row, failed = \
-                    _compute_pressure_slice((i, P, self.T_grid, self.composition))
+                    _compute_pressure_slice((i, P, self.T_grid, self.composition, fast_gas_phase))
                 
                 self.rho_grid[i, :] = rho_row
                 self.viscosity_grid[i, :] = visc_row
@@ -266,35 +326,59 @@ class MultiComponentGasPropertyTableGenerator:
         print(f"\nComputation completed in {self.computation_time:.1f} seconds")
         print(f"Average: {self.computation_time/self.total_points*1000:.2f} ms per point")
 
-    def handle_invalid_points(self):
+        if auto_repair:
+            self.handle_invalid_points()
+
+    def handle_invalid_points(self) -> Dict[str, int]:
         """
-        Repairs numerical voids (e.g., points falling into the two-phase regime)
-        via nearest-neighbor interpolation to guarantee solvability.
+        Unconditionally repairs non-finite (NaN or Inf) numerical voids across
+        every 2D surface (rho_grid, drho_dp_grid, viscosity_grid, z_factor_grid)
+        via nearest-neighbor Euclidean distance transform interpolation,
+        independent of ``self.failed_points``.
         """
         from scipy import ndimage
         
-        print(f"Handling {self.failed_points} invalid points...")
-        
         grids_to_fix = [
-            self.rho_grid, 
-            self.viscosity_grid, 
-            self.drho_dp_grid, 
-            self.z_factor_grid
+            ("rho_grid", self.rho_grid),
+            ("drho_dp_grid", self.drho_dp_grid),
+            ("viscosity_grid", self.viscosity_grid),
+            ("z_factor_grid", self.z_factor_grid),
         ]
         
-        for grid in grids_to_fix:
-            if np.isnan(grid).any():
-                valid_mask = np.isfinite(grid)
+        repaired_counts: Dict[str, int] = {}
+        total_repaired = 0
+        for grid_name, grid in grids_to_fix:
+            valid_mask = np.isfinite(grid)
+            n_invalid = int(np.sum(~valid_mask))
+            repaired_counts[grid_name] = n_invalid
+            if n_invalid > 0:
                 if np.any(valid_mask):
                     coords = ndimage.distance_transform_edt(
                         ~valid_mask, return_distances=False, return_indices=True
                     )
                     grid[:] = grid[tuple(coords)]
+                    total_repaired += n_invalid
                 else:
-                    raise RuntimeError("No valid points in property grid!")
+                    raise RuntimeError(f"No valid points in property grid '{grid_name}'!")
+        
+        if total_repaired > 0:
+            for k, v in repaired_counts.items():
+                self.repaired_points_by_grid[k] = self.repaired_points_by_grid.get(k, 0) + v
+            print(f"Repaired {total_repaired} non-finite grid cells across surfaces: {repaired_counts}")
+        else:
+            print("All 4 property grids verified finite (0 NaN/Inf cells).")
+        
+        return repaired_counts
 
     def save_lookup_table(self, filename: str = None):
         """Serializes the multi-component grids into a compressed Numpy archive."""
+        # Defensive unconditional NaN/Inf repair guarantee prior to serialization
+        if any(
+            not np.all(np.isfinite(g))
+            for g in (self.rho_grid, self.drho_dp_grid, self.viscosity_grid, self.z_factor_grid)
+        ):
+            self.handle_invalid_points()
+
         if filename is None:
             filename = f"gas_properties_mixture_{self.mixture_name}_table.npz"
         
@@ -313,6 +397,7 @@ class MultiComponentGasPropertyTableGenerator:
             'generation_time': time.strftime("%Y-%m-%d %H:%M:%S"),
             'computation_time_sec': self.computation_time,
             'failed_points': self.failed_points,
+            'repaired_points_by_grid': dict(self.repaired_points_by_grid),
             'total_points': self.total_points
         }
         
@@ -332,6 +417,12 @@ class MultiComponentGasPropertyTableGenerator:
 
     def validate_table(self) -> Dict[str, Any]:
         """Provides statistical summaries of the generated mesh."""
+        nonfinite_counts = {
+            'rho_grid': int(np.sum(~np.isfinite(self.rho_grid))),
+            'drho_dp_grid': int(np.sum(~np.isfinite(self.drho_dp_grid))),
+            'viscosity_grid': int(np.sum(~np.isfinite(self.viscosity_grid))),
+            'z_factor_grid': int(np.sum(~np.isfinite(self.z_factor_grid))),
+        }
         validation_stats = {
             'min_density': np.nanmin(self.rho_grid),
             'max_density': np.nanmax(self.rho_grid),
@@ -341,6 +432,8 @@ class MultiComponentGasPropertyTableGenerator:
             'max_z_factor': np.nanmax(self.z_factor_grid),
             'computation_time_sec': self.computation_time,
             'failed_points': self.failed_points,
+            'nonfinite_counts': nonfinite_counts,
+            'total_nonfinite': int(sum(nonfinite_counts.values())),
             'success_rate': (1 - self.failed_points / self.total_points) * 100
         }
         
@@ -365,8 +458,10 @@ class MultiComponentGasPropertyTableGenerator:
             ),
             scene=dict(
                 xaxis=dict(
-                    title='Pressure (bar)',
-                    titlefont=dict(size=18, family="monospace", color="white"),
+                    title=dict(
+                        text='Pressure (bar)',
+                        font=dict(size=18, family="monospace", color="white"),
+                    ),
                     tickfont=dict(size=14, family="monospace", color="white"),
                     gridcolor='rgb(50, 50, 50)',
                     gridwidth=2,
@@ -374,8 +469,10 @@ class MultiComponentGasPropertyTableGenerator:
                     showbackground=True
                 ),
                 yaxis=dict(
-                    title='Temperature (K)',
-                    titlefont=dict(size=18, family="monospace", color="white"),
+                    title=dict(
+                        text='Temperature (K)',
+                        font=dict(size=18, family="monospace", color="white"),
+                    ),
                     tickfont=dict(size=14, family="monospace", color="white"),
                     gridcolor='rgb(50, 50, 50)',
                     gridwidth=2,
@@ -383,8 +480,10 @@ class MultiComponentGasPropertyTableGenerator:
                     showbackground=True
                 ),
                 zaxis=dict(
-                    title=zaxis_title,
-                    titlefont=dict(size=18, family="monospace", color="white"),
+                    title=dict(
+                        text=zaxis_title,
+                        font=dict(size=18, family="monospace", color="white"),
+                    ),
                     tickfont=dict(size=14, family="monospace", color="white"),
                     gridcolor='rgb(50, 50, 50)',
                     gridwidth=2,
@@ -445,9 +544,9 @@ class MultiComponentGasPropertyTableGenerator:
                     colorbar=dict(
                         title=dict(
                             text=unit,
+                            side='right',
                             font=dict(family="monospace", size=16, color="white")
                         ),
-                        titleside='right',
                         tickfont=dict(family="monospace", size=14, color="white"),
                         bgcolor='rgba(10, 10, 10, 0.8)'
                     )
@@ -476,8 +575,10 @@ class MultiComponentGasPropertyTableGenerator:
                 font=dict(size=24, family="monospace", color="white")
             ),
             xaxis=dict(
-                title='Pressure (bar)',
-                titlefont=dict(size=18, family="monospace", color="white"),
+                title=dict(
+                    text='Pressure (bar)',
+                    font=dict(size=18, family="monospace", color="white"),
+                ),
                 tickfont=dict(size=14, family="monospace", color="white"),
                 gridcolor='rgb(50, 50, 50)',
                 gridwidth=2,
@@ -485,8 +586,10 @@ class MultiComponentGasPropertyTableGenerator:
                 zerolinecolor='rgb(100, 100, 100)'
             ),
             yaxis=dict(
-                title='Temperature (K)',
-                titlefont=dict(size=18, family="monospace", color="white"),
+                title=dict(
+                    text='Temperature (K)',
+                    font=dict(size=18, family="monospace", color="white"),
+                ),
                 tickfont=dict(size=14, family="monospace", color="white"),
                 gridcolor='rgb(50, 50, 50)',
                 gridwidth=2,
@@ -540,9 +643,9 @@ class MultiComponentGasPropertyTableGenerator:
                     colorbar=dict(
                         title=dict(
                             text=unit,
+                            side='right',
                             font=dict(family="monospace", size=16, color="white")
                         ),
-                        titleside='right',
                         tickfont=dict(family="monospace", size=14, color="white"),
                         bgcolor='rgba(10, 10, 10, 0.8)'
                     ),
@@ -567,8 +670,95 @@ class MultiComponentGasPropertyTableGenerator:
                 print(f"Contour plot saved to: {plot_filepath}")
 
 
+def repair_pvt_npz(npz_path: str, output_path: Optional[str] = None) -> Dict[str, Any]:
+    """
+    Unconditionally repairs non-finite (NaN or Inf) entries on all four 2D grids
+    (`rho_grid`, `drho_dp_grid`, `viscosity_grid`, `z_factor_grid`) of an existing
+    PVT `.npz` archive using nearest-neighbor Euclidean distance transform
+    imputation, and saves the repaired archive.
+
+    Parameters
+    ----------
+    npz_path : str
+        Path to the source `.npz` lookup table.
+    output_path : str, optional
+        Destination path for the repaired `.npz` archive. Defaults to overwriting
+        ``npz_path`` in place.
+
+    Returns
+    -------
+    dict
+        Summary dictionary containing ``output_path``, ``repaired_points_by_grid``,
+        ``remaining_nonfinite_by_grid``, and ``grid_shape``.
+    """
+    from scipy import ndimage
+
+    src = Path(npz_path)
+    dst = Path(output_path) if output_path is not None else src
+
+    with np.load(src, allow_pickle=True) as data:
+        P_grid = np.array(data["P_grid"], dtype=np.float64)
+        T_grid = np.array(data["T_grid"], dtype=np.float64)
+        grids = {
+            "rho_grid": np.array(data["rho_grid"], dtype=np.float64),
+            "drho_dp_grid": np.array(data["drho_dp_grid"], dtype=np.float64),
+            "viscosity_grid": np.array(data["viscosity_grid"], dtype=np.float64),
+            "z_factor_grid": np.array(data["z_factor_grid"], dtype=np.float64),
+        }
+        metadata = json.loads(str(data["metadata"]))
+
+    repaired_counts: Dict[str, int] = {}
+    for grid_name, grid in grids.items():
+        valid_mask = np.isfinite(grid)
+        n_invalid = int(np.sum(~valid_mask))
+        repaired_counts[grid_name] = n_invalid
+        if n_invalid > 0:
+            if not np.any(valid_mask):
+                raise RuntimeError(f"No valid points in property grid '{grid_name}'!")
+            coords = ndimage.distance_transform_edt(
+                ~valid_mask, return_distances=False, return_indices=True
+            )
+            grid[:] = grid[tuple(coords)]
+
+    remaining = {k: int(np.sum(~np.isfinite(v))) for k, v in grids.items()}
+    metadata["repaired_points_by_grid"] = repaired_counts
+    metadata["repair_time"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    metadata["failed_points"] = int(max(metadata.get("failed_points", 0), max(repaired_counts.values())))
+
+    np.savez_compressed(
+        dst,
+        P_grid=P_grid,
+        T_grid=T_grid,
+        rho_grid=grids["rho_grid"],
+        viscosity_grid=grids["viscosity_grid"],
+        drho_dp_grid=grids["drho_dp_grid"],
+        z_factor_grid=grids["z_factor_grid"],
+        metadata=json.dumps(metadata),
+    )
+
+    return {
+        "output_path": str(dst),
+        "grid_shape": tuple(grids["rho_grid"].shape),
+        "repaired_points_by_grid": repaired_counts,
+        "remaining_nonfinite_by_grid": remaining,
+    }
+
+
 # Example usage for standalone execution
 if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Generate multi-component CoolProp HEOS PVT lookup table.")
+    parser.add_argument("--p-min-bar", type=float, default=1.0, help="Minimum pressure [bar abs] (default: 1.0)")
+    parser.add_argument("--p-max-bar", type=float, default=100.0, help="Maximum pressure [bar abs] (default: 100.0)")
+    parser.add_argument("--T-min", type=float, default=230.0, help="Minimum temperature [K] (default: 230.0)")
+    parser.add_argument("--T-max", type=float, default=350.0, help="Maximum temperature [K] (default: 350.0)")
+    parser.add_argument("--nP", type=int, default=DEFAULT_GRID_RESOLUTION, help="Pressure grid points (default: 50)")
+    parser.add_argument("--nT", type=int, default=DEFAULT_GRID_RESOLUTION, help="Temperature grid points (default: 50)")
+    parser.add_argument("--output-dir", type=str, default="./lookup_tables", help="Output directory")
+    parser.add_argument("--no-plots", action="store_true", help="Skip HTML surface/contour plot generation")
+    args = parser.parse_args()
+
     composition = {
         "Nitrogen": 0.021844,
         "CarbonDioxide": 0.000156,
@@ -584,13 +774,13 @@ if __name__ == "__main__":
 
     config = LookupTableConfig(
         composition=composition,
-        p_min=40e5,  # 40 bar
-        p_max=80e5,  # 80 bar
-        T_min=280.0,
-        T_max=330.0,
-        nP=50,
-        nT=50,
-        output_dir="./lookup_tables"
+        p_min=args.p_min_bar * 1e5,
+        p_max=args.p_max_bar * 1e5,
+        T_min=args.T_min,
+        T_max=args.T_max,
+        nP=args.nP,
+        nT=args.nT,
+        output_dir=args.output_dir,
     )
 
     generator = MultiComponentGasPropertyTableGenerator(config)
@@ -598,5 +788,6 @@ if __name__ == "__main__":
     generator.handle_invalid_points()
     generator.validate_table()
     generator.save_lookup_table()
-    generator.plot_property_surfaces_plotly(save_plots=True)
-    generator.plot_property_contours_plotly(save_plots=True)
+    if not args.no_plots:
+        generator.plot_property_surfaces_plotly(save_plots=True)
+        generator.plot_property_contours_plotly(save_plots=True)
