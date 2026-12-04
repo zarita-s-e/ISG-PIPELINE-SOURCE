@@ -9,8 +9,8 @@ set -e
 # ==============================================================================
 # REQUIRED ARGUMENTS
 # ==============================================================================
-# --config: Path to the main configuration YAML file
-CONFIG_FILE="data_generation/configs/main.yaml"
+# --config: Path to the Phase 1 simulation configuration YAML file
+CONFIG_FILE="data_generation/configs/simulation.yaml"
 
 # --output: Directory where the dataset will be generated
 OUTPUT_DIR="data/full_dataset_run"
@@ -19,7 +19,7 @@ OUTPUT_DIR="data/full_dataset_run"
 # OPTIONAL ARGUMENTS (Set to defaults or example values)
 # ==============================================================================
 # --n-scenarios: Number of scenarios to generate (default: 100)
-N_SCENARIOS=100
+N_SCENARIOS=5000
 
 # --seed: Master random seed for reproducibility (default: 42)
 SEED=42
@@ -53,14 +53,12 @@ SAVE_FULL_STATE_FLAG=""
 # OVERRIDE ARGUMENTS (Leave empty to use config values)
 # ==============================================================================
 # --scenario-family: Force all generated scenarios to belong to a specific family 
-# (e.g. "kba_pressure_drop", "combined")
+# (e.g. "hrm_flow_step", "inlet_pressure_drop", "fsm_continuous")
 SCENARIO_FAMILY_ARG=""
-# SCENARIO_FAMILY_ARG="--scenario-family kba_pressure_drop"
+# SCENARIO_FAMILY_ARG="--scenario-family hrm_flow_step"
 
-# --split: Force a specific dataset split rather than random assignment 
-# (e.g. "train", "validation", "test")
-SPLIT_ARG=""
-# SPLIT_ARG="--split train"
+# Note: Train/validation/test splits are assigned during Phase 2 (`prepare-ml`)
+# via `data_generation/configs/ml_prep.yaml`, not during Phase 1 `generate`.
 
 # --scenario-file: Directly load a specific list of pre-defined scenarios from a YAML file
 SCENARIO_FILE_ARG=""
@@ -80,7 +78,6 @@ python -m data_generation generate \
     $OVERWRITE_FLAG \
     $SAVE_FULL_STATE_FLAG \
     $SCENARIO_FAMILY_ARG \
-    $SPLIT_ARG \
     $SCENARIO_FILE_ARG
 
 echo "Generation script finished successfully."

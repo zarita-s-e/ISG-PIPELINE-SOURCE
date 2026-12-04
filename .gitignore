@@ -8,26 +8,57 @@ __pycache__/
 *.py[cod]
 *$py.class
 
-# Pytest
+# Pytest & Coverage
 .pytest_cache/
+.coverage
+htmlcov/
 
 # User specific or generated directories
 data_out/
 scratch/
 data_generation/event_showcase/
 
-# IDEs
+# IDEs, Local Agent Tooling & OS / Editor junk
+.agents/
+.claude/
 .idea/
 .vscode/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
 
-# Generated Datasets & Zip Archives
+# LaTeX build artifacts
+*.aux
+*.log
+*.out
+*.toc
+*.bbl
+*.blg
+*.synctex.gz
+*.fdb_latexmk
+*.fls
+
+# Generated Datasets, Temp Test Outputs & Zip Archives
 dataset_output/
 dataset_output_ml/
+benchmark_results/
+colab_benchmark_results.zip
 kaggle_zips/
 *.zip
 data/*_run*/
 data/*_dataset*/
 data/test_generation/
+data/physics_pool/
+data/projections/
+data/physics_pool_prod/
+data/projections_prod/
+dist_colab/
+configs/17-9-26.json
+test_*/
+test_out/
+test_eval_output/
 test_fsm/
 test_fsm2/
 test_fsm_ml/
