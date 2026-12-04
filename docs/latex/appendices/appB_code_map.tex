@@ -1,0 +1,62 @@
+\chapter{Equation-to-Code Cross-Reference Ledger}\label{app:codemap}
+
+Table~\ref{tab:eq_code_ledger} maps every numbered mathematical formulation in this
+document to the exact source file, function/method name, and line range in repository
+state \texttt{STABLE 3-9-26}.
+
+\begin{longtable}{p{1.6cm}p{4.8cm}p{8.2cm}}
+\caption{Complete cross-reference from equations to implementing Python functions.}\label{tab:eq_code_ledger}\\
+\toprule
+Equation & Mathematical Relation & Implementing Function (\texttt{file:line}) \\
+\midrule
+\endfirsthead
+\toprule
+Equation & Mathematical Relation & Implementing Function (\texttt{file:line}) \\
+\midrule
+\endhead
+\eqref{eq:unit_conversions} & barg/$^\circ$C/mm $\to$ Pa/K/m & \texttt{get\_config\_dict} (\src{GUI/main_window.py:1515-1528,1563}), \texttt{SteadyStateMatchingThread.run} (\src{GUI/threads.py:563-566}) \\
+\eqref{eq:capacitance_def}--\eqref{eq:drhodp_guard} & Nodal capacitance $C_i$ \& $10^{-10}$ floor & \texttt{create\_capacitance\_function} (\src{engine/transient_kernels.py:395-445}) \\
+\eqref{eq:mass_ode}--\eqref{eq:staggered_fluxes} & Staggered $\dd P_i/\dd t$ mass ODE & \texttt{compute\_mass\_conservation\_derivatives} (\src{engine/transient_kernels.py:35-182}) \\
+\eqref{eq:seg_averages} & Segment midpoint $\bar{P}_i, \bar{T}_i, \bar{\rho}_i, f_i$ & \texttt{create\_rhs\_function} (\src{engine/transient_kernels.py:560-564}) \\
+\eqref{eq:dp_fric_seg}--\eqref{eq:momentum_ode} & Friction, gravity, \& $\dd\mdot_i/\dd t$ ODE & \texttt{compute\_momentum\_derivatives} (\src{engine/transient_kernels.py:185-363}) \\
+\eqref{eq:thermal_closure} & Algebraic nodal $T_i(t)$ closure & \texttt{temperature\_profile} (\src{engine/properties.py:106-113}), \texttt{create\_rhs\_function} (\src{engine/transient_kernels.py:509-540}) \\
+\eqref{eq:linepack_sum} & Discrete linepack $M(t_k)$ & \texttt{compute\_line\_pack\_kernel} (\src{engine/transient_kernels.py:366-393}), \texttt{compute\_line\_pack} (\src{engine/simulation.py:187-272}) \\
+\eqref{eq:mass_cons_err}--\eqref{eq:mass_nmae} & Global mass-conservation error metrics & \texttt{compute\_mass\_conservation\_error} (\src{engine/simulation.py:274-361}) \\
+\eqref{eq:comp_norm} & Mole-fraction normalisation & \texttt{build\_heos\_mix\_string} (\src{engine/PVT_lookup_multicomponent.py:37-53}), \texttt{normalize\_composition} (\src{engine/utils.py:97-132}) \\
+\eqref{eq:heos_rho}--\eqref{eq:heos_z} & Mixture HEOS $\rho, (\partial\rho/\partial P)_T, \mu, Z$ & \texttt{compute\_props\_heos} (\src{engine/PVT_lookup_multicomponent.py:56-96}), \texttt{\_compute\_pressure\_slice} (\texttt{:99-145}) \\
+\eqref{eq:pure_drhodp} & Pure-fluid \texttt{PropsSI} \& $\rho\kappa_T$ & \texttt{GasPropertyTableGenerator.compute\_properties\_at\_point} (\src{engine/PVT_lookup.py:121-162}) \\
+\eqref{eq:edt_infill} & Nearest-neighbour EDT NaN repair & \texttt{handle\_invalid\_points} (\src{engine/PVT_lookup.py:194-221}, \src{engine/PVT_lookup_multicomponent.py:269-294}) \\
+\eqref{eq:bilinear_index}--\eqref{eq:bilinear_blend} & Clamped $O(1)$ 2D bilinear kernel & \texttt{bilinear\_interp\_2d\_uniform} (\src{engine/properties.py:36-104}) \\
+\eqref{eq:pvt_helpers_conv} & bar/$^\circ$C $\to$ Pa/K density helper & \texttt{load\_density\_interpolator}, \texttt{compute\_density} (\src{engine/pvt_helpers.py:18-86}) \\
+\eqref{eq:darcy_weisbach}--\eqref{eq:reynolds} & Velocity, roughness mult.\ $\alpha_\varepsilon$, $Re$ & \texttt{create\_friction\_factor\_function} (\src{engine/friction.py:103-190}) \\
+\eqref{eq:haaland_piecewise} & Piecewise laminar / Haaland $f(Re,\varepsilon/D)$ & \texttt{compute\_haaland\_vectorized} (\src{engine/friction.py:84-101}), \texttt{haaland\_friction\_factor} (\texttt{:28-81}) \\
+\eqref{eq:geom_area_dx} & Pipe area $A$ \& spacing $\Delta x$ & \texttt{PipelineConfig.area}, \texttt{PipelineConfig.dx} (\src{engine/data_structures.py:79-92}) \\
+\eqref{eq:elev_interp}--\eqref{eq:elev_dz} & Elevation interpolation \& $\Delta z_i$ & \texttt{load\_elevation\_profile} (\src{engine/properties.py:115-159}) \\
+\eqref{eq:pchip_cubic}--\eqref{eq:temp_profile_fn} & Pickled PCHIP shape $f_{\text{shape}}(s)$ & \texttt{\_pchip\_model}, \texttt{temperature\_profile} (\src{engine/properties.py:33,106-113}) \\
+\eqref{eq:ss_picard}--\eqref{eq:ss_fallback_tol} & Picard marching \& Brent steady solver & \texttt{solve\_steady\_state} (\src{engine/steady_state.py:110-316}) \\
+\eqref{eq:state_vec}--\eqref{eq:y0_init} & Coupled ODE state $\mathbf{y}(t)$ \& $\mathbf{y}(0)$ & \texttt{create\_rhs\_function} (\src{engine/transient_kernels.py:519-586}), \texttt{run\_pipeline\_simulation} (\src{engine/simulation.py:565-581}) \\
+\eqref{eq:jac_sparsity}--\eqref{eq:pressure_event} & Sparse Jacobian \& $P_{\min}$ event & \texttt{build\_staggered\_jacobian\_sparsity} (\src{engine/simulation.py:80-109}), \texttt{run\_transient\_simulation} (\texttt{:112-185}) \\
+\eqref{eq:step_bc_linear} & Schedule piecewise-linear ramps & \texttt{create\_step\_boundary\_condition} (\src{engine/boundary_conditions.py:21-97}) \\
+\eqref{eq:runner_sigmoid} & Rescaled $C^\infty$ logistic BC ramp & \texttt{make\_absolute\_bc} (\src{data_generation/simulation/runner.py:58-144}) \\
+\eqref{eq:drift_policies} & Flow-drift BC wrappers & \texttt{run\_pipeline\_simulation} (\src{engine/simulation.py:530-553}) \\
+\eqref{eq:ss_calibration_obj}--\eqref{eq:ss_mae} & Steady roughness optimisation $\varepsilon^*$ & \texttt{SteadyStateMatchingThread.run} (\src{GUI/threads.py:481-665}) \\
+\eqref{eq:dM_dcs}--\eqref{eq:dM_th} & DCS vs.\ Weymouth-EOS $\Delta M$ & \texttt{run\_geo\_calibration\_gui} (\src{engine/geo_kc_calibration.py:115-198}) \\
+\eqref{eq:geo_ols}--\eqref{eq:r2_rmse} & No-intercept OLS for $(k_c, b)$ \& $R^2$ & \texttt{fit\_calibrated\_model} (\src{engine/geo_kc_calibration.py:41-109}), \texttt{r\_squared}/\texttt{rmse} (\src{engine/utils.py:45-92}) \\
+\eqref{eq:lhs_7d} & 7D Latin Hypercube Sampler & \texttt{generate\_lhs\_operating\_points} (\src{data_generation/simulation/distributions.py:104-144}) \\
+\eqref{eq:scenario_timeline}--\eqref{eq:hist_osc} & Pre-incident history synthesis & \texttt{generate\_history} (\src{data_generation/simulation/history.py:16-218}) \\
+\eqref{eq:fsm_scurve}--\eqref{eq:gaussian_noise} & S-curve ramps, FSM, \& Gaussian noise & \texttt{s\_curve\_ramp}, \texttt{\_generate\_operational\_noise}, \texttt{\_generate\_fsm\_flows} (\src{data_generation/simulation/events.py:57-307}) \\
+\eqref{eq:val_p}--\eqref{eq:val_ringing} & 16-criterion acceptance gate & \texttt{validate\_result} (\src{data_generation/simulation/validation.py:32-375}) \\
+\eqref{eq:strat_key} & Stratified scenario split assignment & \texttt{assign\_splits} (\src{data_generation/ml_prep/ml_prep.py:23-95}) \\
+\eqref{eq:ml_drift_inject}--\eqref{eq:label_trec} & Drift injection, net flow, $t_{\text{crit}}, t_{\text{rec}}$ & \texttt{compute\_derived\_features} (\src{ml_prep.py:162-181}), \src{derived_labels.py:15-56} \\
+\eqref{eq:norm_stats} & Train-only normalisation moments & \texttt{compute\_and\_save\_normalization} (\src{data_generation/ml_prep/ml_prep.py:217-269}) \\
+\eqref{eq:causal_resample}--\eqref{eq:window_class} & Backward as-of resample, $\Delta P_k$, classes & \texttt{generate\_windows}, \texttt{save\_windows} (\src{data_generation/ml_prep/windows.py:75-370}) \\
+\eqref{eq:hrm_trip_interp} & Sub-step HRM trip time interpolation & \texttt{SimulationThread.detect\_hrm\_trips} (\src{GUI/threads.py:358-456}) \\
+\eqref{eq:bench_complexity} & $\mathcal{O}(B N N_{\text{stages}} N_{\text{steps}})$ solver work & \texttt{run\_exp2\_grid\_scaling}, \texttt{run\_exp4\_batch\_scaling} (\src{benchmarks/run_benchmarks.py:405-592,851-1175}) \\
+\eqref{eq:rk4_cfl_bound} & Acoustic RK4 CFL step $\Delta t_{\text{RK4}}(N)$ & \texttt{compute\_cfl\_safe\_dt} (\src{benchmarks/common.py:492-520}) \\
+\eqref{eq:dense_output_rk45} & Fused RK45 4th-order dense output & \texttt{\_rk45\_trajectory\_kernel} (\src{benchmarks/cpu_solvers.py:49,668-1193}) \\
+\eqref{eq:batched_pvt_gather} & Batched 1D-gather bilinear PVT & \texttt{fused\_bilinear\_pvt\_batch} (\src{benchmarks/gpu_solvers.py:358-490}) \\
+\eqref{eq:batched_pde_rhs} & Batched $(B,N)$ staggered PDE RHS & \texttt{NumpyBatchedSolver.rhs}, \texttt{TorchBatchedSolver.\_rhs\_eager}, \texttt{JaxBatchedSolver.\_build\_batched\_rhs\_and\_bc} (\src{benchmarks/gpu_solvers.py:801-901,1459-1538,2065-2152}) \\
+\eqref{eq:lockstep_rk45_err} & Batch-wide lockstep RK45 error norm & \texttt{\_rk45\_run}, \texttt{\_scan\_rk45\_all} (\src{benchmarks/gpu_solvers.py:1112-1119,1699-1706,2452-2459}) \\
+\eqref{eq:gauge_fp32_state} & Gauge-conditioned FP32 state $\widetilde{P}=P-P_{\text{ref}}$ & \texttt{NumpyBatchedSolver}, \texttt{TorchBatchedSolver}, \texttt{JaxBatchedSolver} (\src{benchmarks/gpu_solvers.py:85,697-700,750-786}) \\
+\bottomrule
+\end{longtable}

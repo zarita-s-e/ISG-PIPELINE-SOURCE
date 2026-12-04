@@ -1,0 +1,126 @@
+\chapter{Trajectory Validation and Dataset Quality Assurance}\label{ch:validation}
+
+Synthetic PDE campaigns across wide Latin-hypercube envelopes inevitably produce
+trajectories that breach physical safety floors, trigger solver stiffness oscillations,
+or violate initial steady-state equilibrium. Two complementary validation layers protect
+downstream ML training: (i) an inline 16-check gate \texttt{validate\_result} executed
+on every scenario before Parquet classification
+(\src{data_generation/simulation/validation.py:32-375}), and (ii) a post-hoc dataset QA
+auditor \texttt{run\_qa} (\src{data_generation/analysis/qa_analysis.py:587-731}).
+
+\section{Inline 16-Check Trajectory Acceptance Gate (\texttt{validation.py})}
+If \texttt{SimulationResult.status != "SUCCESS"}, the trajectory is immediately marked
+\texttt{REJECTED} (\src{validation.py:40-41}). Otherwise, \texttt{validate\_result}
+evaluates up to 16 boolean checks against \texttt{ValidationConfig}
+(\src{data_generation/configs/validation.yaml}) and accepts the scenario if and only if
+$\bigwedge_{c} \text{checks}[c] = \texttt{True}$ (\src{validation.py:372}):
+
+\begin{enumerate}[nosep]
+\item \textbf{Finite Values (\texttt{finite\_values}, enabled):} Asserts
+      $\texttt{np.isfinite}(\cdot).\texttt{all()}$ on $P_{\text{in}}, P_{\text{out}},
+      \mdot_{\text{in}}, \mdot_{\text{out}}$ (\src{validation.py:50-60}).
+\item \textbf{Pressure Bounds (\texttt{pressure\_validity}, always active):}
+      \begin{equation}\label{eq:val_p}
+        P_{\min} \le \min(P_{\text{in}}, P_{\text{out}}) \le \max(P_{\text{in}}, P_{\text{out}}) \le P_{\max},
+        \quad [P_{\min}, P_{\max}] = [10^6,\, 10^7]\text{ Pa}.
+      \end{equation}
+      \impl{data_generation/simulation/validation.py:67-74}
+\item \textbf{Absolute Flow Ceiling (\texttt{flow\_validity}, always active):}
+      $\max(|\mdot_{\text{in}}|, |\mdot_{\text{out}}|) \le \mdot_{\max} = 500.0\text{ kg/s}$
+      (\src{validation.py:80-86}).
+\item \textbf{Global Mass Conservation (\texttt{mass\_conservation}, always active):}
+      $\text{NMAE}_{\text{mass}} \le e_{\text{mass},\max} = 200.0\%$
+      (\src{validation.py:93-98}; see \eqref{eq:mass_nmae}).
+\item \textbf{Temperature Bounds (\texttt{temperature\_validity}, always active):}
+      $200.0\text{ K} \le \min(T_{\text{in}}, T_{\text{out}}) \le \max(T_{\text{in}}, T_{\text{out}}) \le 400.0\text{ K}$
+      (\src{validation.py:103-108}).
+\item \textbf{Initial Boundary Consistency (\texttt{boundary\_consistency}, always active):}
+      Verifies that first-segment flow $\mdot_0(0)$ matches solved steady flow $\mdot_{\text{ss}}$:
+      \begin{equation}\label{eq:val_bc}
+        \big|\mdot_{\text{ss}} - \mdot_{\text{in}}(0)\big|
+        \le \max\!\big(\tau_{\text{abs}},\, \tau_{\text{rel}}\,\mdot_{\text{ss}}\big),
+        \qquad \tau_{\text{abs}} = 1.0\text{ kg/s},\ \ \tau_{\text{rel}} = 0.05.
+      \end{equation}
+      \impl{data_generation/simulation/validation.py:114-125}
+\item \textbf{Pressure Slew-Rate Continuity (\texttt{state\_continuity\_pressure}):}
+      \begin{equation}\label{eq:val_dpdt}
+        \max_{k}\left(\left|\frac{\Delta P_{\text{in},k}}{\Delta t_k}\right|,\,
+                      \left|\frac{\Delta P_{\text{out},k}}{\Delta t_k}\right|\right)
+        \le \left(\frac{\dd P}{\dd t}\right)_{\!\max} = 10^6\text{ Pa/s}\ (10\text{ bar/s}).
+      \end{equation}
+      \impl{data_generation/simulation/validation.py:131-142}
+\item \textbf{Linepack Bounds (\texttt{linepack\_bounds}, enabled):}
+      $5\,000.0\text{ t} \le M(t)/10^3 \le 50\,000.0\text{ t}$ (\src{validation.py:148-158}).
+\item \textbf{Flow Slew-Rate Continuity (\texttt{flow\_continuity}, enabled):}
+      Bounds step-to-step flow acceleration
+      $\max_k \max\big(|\Delta\mdot_{\text{in},k}|/\Delta t_k,\, |\Delta\mdot_{\text{out},k}|/\Delta t_k\big) \le 50.0\text{ kg/s}^2$
+      (\src{validation.py:163-170}).
+\item \textbf{Temperature Slew-Rate Continuity (\texttt{temperature\_continuity}, enabled):}
+      Bounds thermal slew rate
+      $\max_k \max\big(|\Delta T_{\text{in},k}|/\Delta t_k,\, |\Delta T_{\text{out},k}|/\Delta t_k\big) \le 1.0\text{ K/s}$
+      (\src{validation.py:175-184}).
+\item \textbf{Flow Reversal Limit (\texttt{flow\_reversal}):} With
+      \texttt{allow\_reversal: true}, requires
+      $\min(\mdot_{\text{in}}, \mdot_{\text{out}}) \ge -|\mdot_{\text{rev},\max}| = -100.0\text{ kg/s}$
+      (if disabled, $\ge 0\text{ kg/s}$; \src{validation.py:191-201}).
+\item \textbf{Maximum End-to-End Pressure Drop (\texttt{max\_pressure\_drop}, disabled by default):}
+      $\max_t |P_{\text{in}}(t) - P_{\text{out}}(t)| \le 4.0\times 10^6\text{ Pa}$
+      (\src{validation.py:206-212}).
+\item \textbf{Minimum Delivery Pressure (\texttt{min\_delivery\_pressure}, disabled by default):}
+      $\min_t P_{\text{out}}(t) \ge 3.0\times 10^6\text{ Pa}$ (\src{validation.py:217-222};
+      disabled so depressurisation/trip trajectories remain in the training set).
+\item \textbf{Full Horizon Completion (\texttt{full\_duration}, disabled by default):}
+      $|t_{n_t-1} - t_{\text{end}}| < 1.0\text{ s}$ (\src{validation.py:289-296}; disabled
+      so early terminal $P_{\min} = 10\text{ bar}$ events \eqref{eq:pressure_event} are
+      retained).
+\item \textbf{Initial Ringing Detection (\texttt{numeric\_instability}, enabled):}
+      During the initial $30\text{ min}$ window $\mathcal{W}_{30} = \{k : t_k - t_0 \le 1800\text{ s}\}$,
+      each signal $s \in \{P_{\text{in}}, P_{\text{out}}, \mdot_{\text{in}}, \mdot_{\text{out}}, M\}$
+      must satisfy both a \emph{derivative sign-flip count} bound and a \emph{normalised
+      total-variation} (TV-to-range) bound (for signals with range $\ge 10^{-3}$):
+      \begin{equation}\label{eq:val_ringing}
+        N_{\text{flips}}(s) = \sum_{j} \mathbf{1}\big(\delta s_j\,\delta s_{j+1} < 0\big) \le F_{\max},
+        \qquad
+        \frac{\sum_{k \in \mathcal{W}_{30}} |s_{k+1} - s_k|}{\max_{\mathcal{W}_{30}} s - \min_{\mathcal{W}_{30}} s}
+        \le R_{\text{TV},\max},
+      \end{equation}
+      \impl{data_generation/simulation/validation.py:227-284}
+      where $\delta s$ denotes non-zero first differences, $F_{\max} = 100$ for all five
+      channels, and $R_{\text{TV},\max} = 5.0$ ($P_{\text{in}}, P_{\text{out}}$), $10.0$
+      ($\mdot_{\text{in}}, \mdot_{\text{out}}$), and $2.0$ ($M$).
+\item \textbf{Steady-Hold Equilibrium (\texttt{steady\_hold}, active when $T_{\text{hold}} > 0$):}
+      Over $[0, T_{\text{hold}}]$ ($1800\text{ s}$), peak-to-peak drift
+      $\max s - \min s$ must neither exceed absolute tolerance $0.1\text{ kg/s}$ (on
+      \texttt{INLET\_Q} and \texttt{OUTLET\_Q}) nor $1\%$ (\texttt{0.01}) of nominal
+      initial magnitude across all six boundary channels (\src{validation.py:303-369}).
+\end{enumerate}
+
+\section{Post-Hoc Dataset QA, Reporting, and Showcase Tools}
+Beyond per-trajectory gating, \src{data_generation/analysis/} provides four dataset-wide
+verification and inspection modules:
+\begin{itemize}[nosep]
+\item \textbf{Comprehensive QA Suite (\src{qa_analysis.py}):} Executes 19 P0/P1/P2
+      \texttt{CheckResult} checks across 15 \texttt{check\_*} functions plus an inline
+      duplicate-seed check: \texttt{check\_manifest\_integrity} (emitting 3 checks),
+      \texttt{check\_file\_existence}, \texttt{check\_schema\_consistency},
+      \texttt{check\_nan\_inf} (2 checks), \texttt{check\_pressure\_range}
+      ($10^6\text{--}10^7\text{ Pa}$), \texttt{check\_flow\_range}
+      ($-50\text{ to }500\text{ kg/s}$), \texttt{check\_linepack}
+      ($0\text{--}5\times 10^7\text{ kg}$), \texttt{check\_time\_monotonic},
+      \texttt{check\_pressure\_jumps} ($\le 5\times 10^5\text{ Pa}$),
+      \texttt{check\_steady\_state}, \texttt{check\_mass\_balance} ($\le 5\%$ integral
+      relative error), \texttt{check\_cross\_var}, \texttt{check\_split\_leakage},
+      \texttt{check\_normalization}, \texttt{check\_windows} (verifying strict temporal
+      causality $\max t_{\text{hist}} < \min t_{\text{future}}$ at \src{qa_analysis.py:442}),
+      and inline \texttt{no\_seed\_dups} (\src{qa_analysis.py:653}). It also runs three
+      diagnostic analysers---\texttt{analyze\_diversity} (\texttt{:458}),
+      \texttt{analyze\_balance} (\texttt{:496}), and persistence-baseline difficulty
+      \texttt{analyze\_baseline} (\texttt{:519})---exporting \texttt{qa\_report.json}.
+\item \textbf{Analytical Report Generator (\src{generate_report.py:36-559}):} Produces
+      publication-ready multi-panel Matplotlib figures covering acceptance rates, family
+      distributions, $(P, \mdot, M)$ coverage histograms, and sample trajectories.
+\item \textbf{Event Family Showcase (\src{showcase.py:27-83}):} Deterministically
+      synthesises and plots one canonical scenario for every event family in
+      Table~\ref{tab:event_families} to allow visual verification prior to bulk HPC/cloud
+      launches.
+\end{itemize}

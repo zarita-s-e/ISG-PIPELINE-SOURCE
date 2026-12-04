@@ -1,0 +1,103 @@
+\chapter{Boundary Conditions and Flow-Drift Compensation}\label{ch:bc}
+
+\section{Mathematical Structure of the Boundary Conditions}
+In the staggered formulation \eqref{eq:mass_ode}--\eqref{eq:thermal_closure}, all four
+time-dependent boundary inputs encapsulated in \texttt{BoundaryConditions}
+(\src{engine/data_structures.py:199-221}) are \emph{Neumann-like flux / algebraic
+thermal prescriptions}:
+\begin{equation*}
+  \mathcal{B}(t) = \big(\mdot_{\text{in}}(t),\ \mdot_{\text{out}}(t),\ T_{\text{in}}(t),\ T_{\text{out}}(t)\big)
+  \in \mathbb{R}^4, \qquad t \in [0, t_{\text{end}}],
+\end{equation*}
+while boundary pressures $P_0(t)$ (KBA) and $P_{N-1}(t)$ (HRM) evolve dynamically as
+components of the ODE state vector $\mathbf{y}(t)$. Three distinct interpolation layers
+construct $\mathcal{B}(t)$ depending on how the engine is invoked.
+
+\section{Engine Piecewise-Linear Ramp Schedules (\texttt{boundary\_conditions.py})}
+Given a base flow $\mdot_{\text{base}}$, schedule timestamps
+$\mathbf{t}^{\text{hr}} = (t_0^{\text{hr}}, \dots, t_{K-1}^{\text{hr}})$ in hours,
+dimensionless multipliers $\bm{\mu} = (\mu_0, \dots, \mu_{K-1})$, and either a scalar
+or per-step transition duration $\tau_k$ [s] (default $1800\text{ s}$),
+\texttt{create\_step\_boundary\_condition} builds paired knot vectors in seconds by
+holding the previous plateau up to $t_{s,k} = 3600\,t_k^{\text{hr}}$ and ramping linearly
+over $[t_{s,k},\, t_{s,k} + \tau_k]$ to $v_k = \mu_k\,\mdot_{\text{base}}$, appending a
+clamp knot at $t = 10^{10}\text{ s}$:
+\begin{equation}\label{eq:step_bc_linear}
+  \mdot(t) =
+  \begin{cases}
+    \mu_0\,\mdot_{\text{base}}, & t \le 3600\,t_0^{\text{hr}},\\[4pt]
+    v_{k-1} + \dfrac{t - 3600\,t_k^{\text{hr}}}{\tau_k}\,(v_k - v_{k-1}), &
+      3600\,t_k^{\text{hr}} < t < 3600\,t_k^{\text{hr}} + \tau_k,\\[8pt]
+    v_k, & 3600\,t_k^{\text{hr}} + \tau_k \le t \le 3600\,t_{k+1}^{\text{hr}},
+  \end{cases}
+\end{equation}
+\impl{engine/boundary_conditions.py:21-97}
+evaluated via \texttt{scipy.interpolate.interp1d(..., kind='linear', bounds\_error=False, fill\_value=(v\_0, v\_{-1}))}.
+An identical construction on absolute Kelvin values is implemented in
+\texttt{create\_temperature\_boundary\_condition} (\src{engine/boundary_conditions.py:100-165}),
+alongside constant closures (\texttt{:168-185}), hard step shutoffs
+$\mdot(t) = \mdot_0\,\mathbf{1}_{t < t_{\text{shut}}}$ (\texttt{create\_shutoff\_boundary\_condition},
+\texttt{:188-202}), and the composite factory
+\texttt{create\_boundary\_conditions\_from\_schedule} (\texttt{:205-308}).
+
+\section{GUI Absolute Setpoint and CSV Interpolators (\texttt{GUI/threads.py})}
+In \texttt{SimulationThread.run} (\src{GUI/threads.py:227-315}), three GUI boundary modes
+are supported:
+\begin{enumerate}[nosep]
+\item \textbf{\texttt{multiplier}:} Delegates directly to
+      \texttt{create\_boundary\_conditions\_from\_schedule} (\src{GUI/threads.py:228-241}).
+\item \textbf{\texttt{absolute}:} Constructs piecewise-linear absolute flow splines via
+      \texttt{make\_absolute\_bc(times\_hr, values, transition)} (\src{GUI/threads.py:243-286}),
+      which additionally resolves overlapping ramps: if $3600\,t_k^{\text{hr}} < t_{k-1,\text{end}}$,
+      it pops the unfinished ramp endpoint and connects directly to $(3600\,t_k^{\text{hr}}, v_k)$
+      (\src{GUI/threads.py:263-267}).
+\item \textbf{\texttt{csv}:} Converts historical DCS timestamp arrays into elapsed
+      seconds from \texttt{simulation\_start\_datetime} and applies clamped linear
+      \texttt{interp1d} across all telemetry columns (\src{GUI/threads.py:288-315}).
+\end{enumerate}
+
+\section{Synthetic Runner \texorpdfstring{$C^\infty$}{C-infinity} Rescaled Sigmoid Interpolation (\texttt{runner.py})}
+Piecewise-linear ramps \eqref{eq:step_bc_linear} have discontinuous first derivatives
+$\dot{\mdot}(t)$ at ramp start/end points, which force adaptive Runge--Kutta solvers to
+reject steps at slope corners. Consequently, the synthetic data runner
+(\src{data_generation/simulation/runner.py:58-144}) converts schedule knots
+$(t_k, v_k)$ (with \texttt{transition} there expressed in \emph{hours} and multiplied by
+$3600.0$ at \src{runner.py:82-84}) into a smooth, exact-endpoint rescaled logistic
+interpolant on each active transition interval $[t_a, t_b]$ ($t_b > t_a$, $v_b \neq v_a$):
+\begin{equation}\label{eq:runner_sigmoid}
+  \mdot(t) = v_a + (v_b - v_a)\,\frac{\sigma(x(t)) - \sigma(-6)}{\sigma(6) - \sigma(-6)},
+  \qquad
+  x(t) = 12\!\left(\frac{t - t_a}{t_b - t_a} - \frac{1}{2}\right), \quad
+  \sigma(x) = \frac{1}{1 + e^{-x}}.
+\end{equation}
+\impl{data_generation/simulation/runner.py:113-143}
+Because $\sigma(\pm 6)$ is affine-rescaled to $\{0, 1\}$, \eqref{eq:runner_sigmoid}
+satisfies $\mdot(t_a) = v_a$ and $\mdot(t_b) = v_b$ to machine precision while keeping
+$\dot{\mdot}(t)$ smooth inside $(t_a, t_b)$.
+
+\section{Metering-Drift Boundary Compensation}
+When field calibration identifies a systematic mass-balance bias $\varepsilon_{\text{drift}}$
+$[\text{kg/s}]$ (\texttt{drift\_info = \{'enabled': True, 'value': }$\varepsilon_{\text{drift}}$\texttt{, 'policy': ...\}}),
+\texttt{run\_pipeline\_simulation} wraps the raw inlet and outlet flow callables
+$(\mdot_{\text{in}}^{\text{raw}}, \mdot_{\text{out}}^{\text{raw}})$ according to one of
+three allocation policies:
+\begin{equation}\label{eq:drift_policies}
+  \big(\mdot_{\text{in}}^{\text{corr}}(t),\, \mdot_{\text{out}}^{\text{corr}}(t)\big) =
+  \begin{cases}
+    \big(\mdot_{\text{in}}^{\text{raw}}(t) - \varepsilon_{\text{drift}},\ \mdot_{\text{out}}^{\text{raw}}(t)\big),
+      & \text{policy} = \texttt{'inlet'},\\[4pt]
+    \big(\mdot_{\text{in}}^{\text{raw}}(t),\ \mdot_{\text{out}}^{\text{raw}}(t) + \varepsilon_{\text{drift}}\big),
+      & \text{policy} = \texttt{'outlet'},\\[4pt]
+    \big(\mdot_{\text{in}}^{\text{raw}}(t) - \tfrac{1}{2}\varepsilon_{\text{drift}},\
+         \mdot_{\text{out}}^{\text{raw}}(t) + \tfrac{1}{2}\varepsilon_{\text{drift}}\big),
+      & \text{policy} = \texttt{'split'\ (or other)}.
+  \end{cases}
+\end{equation}
+\impl{engine/simulation.py:530-553}
+Under all three policies, the net mass-accumulation rate entering the pipeline is shifted
+identically by
+$\mdot_{\text{in}}^{\text{corr}}(t) - \mdot_{\text{out}}^{\text{corr}}(t) =
+\mdot_{\text{in}}^{\text{raw}}(t) - \mdot_{\text{out}}^{\text{raw}}(t) - \varepsilon_{\text{drift}}$,
+removing secular linepack drift when simulating raw DCS flowmeter histories (such as
+\src{configs/simulation_config.json:21-25}, where $\varepsilon_{\text{drift}} = +1.4527\text{ kg/s}$
+under policy \texttt{'inlet'}).

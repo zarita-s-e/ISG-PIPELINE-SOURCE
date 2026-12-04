@@ -1,0 +1,95 @@
+\chapter{Hydraulic Friction Model}\label{ch:friction}
+
+\section{Darcy--Weisbach Wall Shear Formulation}
+Frictional pressure loss per unit length in pipe flow is governed by the
+Darcy--Weisbach relation
+\begin{equation}\label{eq:darcy_weisbach}
+  \left|\frac{\dd P}{\dd x}\right|_{\text{fric}}
+  = \frac{f}{2 D}\,\rho v^2
+  = \frac{f}{2 D \rho A^2}\,\mdot^2, \qquad
+  v = \frac{\mdot}{\rho A},
+\end{equation}
+\impl{engine/friction.py:177, engine/steady_state.py:100-103, engine/transient_kernels.py:321}
+where $f$ is the dimensionless Moody (Darcy) friction factor ($f = 4 f_{\text{Fanning}}$).
+In the steady-state solver (\src{engine/steady_state.py:103,217}), forward flow
+$\mdot \ge 0$ produces $\Delta P_{\text{fric}} = -\frac{f\,\Delta x}{2D}\rho v^2$,
+whereas in the transient momentum kernel (\src{engine/transient_kernels.py:321}) the
+signed product $\mdot|\mdot|$ preserves dissipative opposition under flow reversal.
+
+\section{Reynolds Number and Roughness Scaling}
+Inside \texttt{create\_friction\_factor\_function}, the effective relative roughness
+$(\varepsilon/D)_{\text{eff}}$ incorporates both the calibrated nominal wall roughness
+$\varepsilon$ (\texttt{pipeline\_config.roughness}, in metres) and a dimensionless
+uncertain sweep multiplier $\alpha_\varepsilon$ (\texttt{roughness\_multiplier},
+default $1.0$):
+\begin{equation}\label{eq:rel_roughness}
+  \left(\frac{\varepsilon}{D}\right)_{\!\text{eff}}
+  = \frac{\alpha_\varepsilon \, \varepsilon}{D}.
+\end{equation}
+\impl{engine/friction.py:109,140}
+
+Given segment mass flow $\mdot$, segment-average pressure $\bar{P}$, and segment-average
+temperature $\bar{T}$, local gas density $\rho(\bar{P},\bar{T})$ and dynamic viscosity
+$\mu(\bar{P},\bar{T})$ are queried from the PVT closures (falling back to constant
+\texttt{fluid\_config.viscosity} only if \texttt{viscosity\_func is None},
+\src{engine/friction.py:143-158}). Bulk velocity and the local pipe Reynolds number are
+computed as
+\begin{equation}\label{eq:reynolds}
+  v = \frac{\mdot}{\rho A}, \qquad
+  Re = \left|\frac{\rho v D}{\mu}\right| = \frac{|\mdot|\,D}{A\,\mu(\bar{P}, \bar{T})}.
+\end{equation}
+\impl{engine/friction.py:173-180}
+Notice from the second equality in \eqref{eq:reynolds} that for a fixed mass flow rate
+$\mdot$, $\rho$ cancels algebraically between $\rho v = \mdot/A$, making $Re$ a weak
+function of pressure and temperature solely through gas viscosity $\mu(\bar{P},\bar{T})$.
+
+\section{Laminar--Turbulent Piecewise Haaland Correlation}
+In fully rough or transitional turbulent flow ($Re \ge 2300$), the implicit
+Colebrook--White equation \cite{colebrook1939turbulent},
+\begin{equation}\label{eq:colebrook_implicit}
+  \frac{1}{\sqrt{f}} = -2.0 \log_{10}\!\left(
+    \frac{(\varepsilon/D)_{\text{eff}}}{3.7} + \frac{2.51}{Re\sqrt{f}}
+  \right),
+\end{equation}
+requires iterative root-finding at every segment and time step. To avoid nonlinear
+inner iterations inside the ODE loop, \src{engine/friction.py} implements Haaland's
+explicit correlation \cite{haaland1983simple}, which approximates
+\eqref{eq:colebrook_implicit} to within $\sim 1.5\%$ across $4\times 10^3 \le Re \le 10^8$.
+
+Specifically, the vectorized Numba kernel \texttt{compute\_haaland\_vectorized(Re, eps\_D)}
+used in all simulations evaluates the three-branch piecewise function:
+\begin{equation}\label{eq:haaland_piecewise}
+  f\big(Re, \tilde{\varepsilon}\big) =
+  \begin{cases}
+    0, & Re < 10^{-3} \text{ or non-finite},\\[4pt]
+    \dfrac{64}{Re}, & 10^{-3} \le Re < 2300,\\[8pt]
+    \left[-1.8 \log_{10}\!\left(
+      \left(\dfrac{\tilde{\varepsilon}}{3.7}\right)^{\!1.11}
+      + \dfrac{6.9}{Re} + 10^{-30}
+    \right)\right]^{-2}, & Re \ge 2300,
+  \end{cases}
+\end{equation}
+\impl{engine/friction.py:84-101}
+where $\tilde{\varepsilon} \equiv (\varepsilon/D)_{\text{eff}}$ denotes the effective
+relative roughness \eqref{eq:rel_roughness}.
+A scalar companion \texttt{haaland\_friction\_factor(Re, eps\_D)} is also defined in
+\src{engine/friction.py:28-81} with the same $Re < 2300$ switch and $10^{-30}$ logarithm
+underflow guard (without the $Re < 10^{-3}$ zero-clamp; therefore passing $Re=0$ to the
+scalar helper would divide by zero, whereas the active vectorized kernel safely returns
+$f = 0$ at stagnant flow $\mdot = 0$).
+
+Note a subtle transitional jump at $Re = 2300$: the laminar branch gives
+$f(2300^-) = 64/2300 \approx 0.02783$, whereas the turbulent Haaland branch
+\eqref{eq:haaland_piecewise} at $(\varepsilon/D)_{\text{eff}} = 6.13\times 10^{-5}$ gives
+$f(2300^+) \approx 0.04852$.
+In practice, KBA--HRM operates three to four orders of magnitude above transition: at
+reference conditions ($\mdot = 114\text{ kg/s}$, $D = 1.2192\text{ m}$,
+$A = 1.1675\text{ m}^2$, $\varepsilon = 7.47\times 10^{-5}\text{ m}$,
+$\mu = 1.292\times 10^{-5}\text{ Pa}\cdot\text{s}$),
+\begin{equation*}
+  \left(\frac{\varepsilon}{D}\right)_{\!\text{eff}} = 6.127\times 10^{-5}, \qquad
+  Re = 9.213 \times 10^6, \qquad
+  f = 0.011217,
+\end{equation*}
+which lies firmly in the partially-to-fully rough turbulent regime even during severe
+turndowns ($\mdot = 15\text{ kg/s} \Rightarrow Re \approx 1.21\times 10^6$).

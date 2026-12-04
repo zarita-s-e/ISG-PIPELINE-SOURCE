@@ -1,0 +1,104 @@
+\chapter{Automated Verification and Test Suite}\label{ch:testing}
+
+The repository includes 21 automated \texttt{pytest} / \texttt{unittest} tests split
+across two directories: \src{tests/} (7 tests covering boundary-condition schedules,
+GUI calibration parsing/threads, and transient OLS calibration) and
+\src{data_generation/tests/} (14 tests covering YAML configuration, sampling designs,
+history synthesis, event generation, physics integration, validation gates, and ML
+sliding-window extraction). Running the complete suite from the repository root via
+\begin{lstlisting}
+./venv/bin/python -m pytest -q tests data_generation/tests
+\end{lstlisting}
+executes all 21 tests in $\sim 15\text{ s}$ with $100\%$ pass rate (\texttt{21 passed}).
+
+\section{Engine and GUI Calibration Tests (\texttt{tests/})}
+\begin{enumerate}[nosep]
+\item \src{tests/test_boundary_logic.py} (3 tests):
+  \begin{itemize}[nosep]
+  \item \texttt{test\_step\_bc\_scalar\_transition} (\texttt{:6}): Verifies piecewise-linear
+        midpoint values during scalar-duration multiplier ramps \eqref{eq:step_bc_linear}.
+  \item \texttt{test\_step\_bc\_array\_transition} (\texttt{:31}): Verifies per-segment
+        array transition durations $\tau_k$ on flow schedules.
+  \item \texttt{test\_temp\_bc\_array\_transition} (\texttt{:52}): Verifies per-segment
+        array transition durations on Kelvin temperature schedules.
+  \end{itemize}
+\item \src{tests/test_steady_state_matching.py} (2 tests):
+  \begin{itemize}[nosep]
+  \item \texttt{test\_run\_steady\_state\_matching\_parsing} (\texttt{:17}): Headless Qt
+        test mocking UI widgets to verify barg/$^\circ$C parsing and invocation of
+        \texttt{SteadyStateMatchingThread}.
+  \item \texttt{test\_steady\_state\_matching\_thread} (\texttt{:70}): Mocks
+        \texttt{solve\_steady\_state} and \texttt{minimize\_scalar} to verify unit
+        conversion, objective accumulation \eqref{eq:ss_calibration_obj}, and optimal
+        roughness reporting ($\varepsilon^*$ in mm and $\text{MAE}_{\mdot}$).
+  \end{itemize}
+\item \src{tests/test_transient_matching.py} (1 test):
+  \begin{itemize}[nosep]
+  \item \texttt{test\_run\_geo\_calibration\_gui} (\texttt{:14}): Synthesises an exact
+        synthetic DCS history with known $(k_c, b)$, mocks density lookup and Plotly
+        file output, and verifies that \texttt{run\_geo\_calibration\_gui} recovers
+        positive finite $k_c$, drift, and $R^2$.
+  \end{itemize}
+\item \src{tests/test_gui_manual.py} (1 test):
+  \begin{itemize}[nosep]
+  \item \texttt{test\_manual} (\texttt{:15}): End-to-end smoke test of programmatic step
+        and CSV boundary loading on \texttt{PipelineSimulatorGUI} (using
+        \texttt{QT\_QPA\_PLATFORM=offscreen} when headless).
+  \end{itemize}
+\end{enumerate}
+
+\section{Synthetic Generator and ML Pipeline Tests}
+The 14 tests in \src{data_generation/tests/} cover Phase~1 and Phase~2:
+\begin{enumerate}[nosep]
+\item \src{data_generation/tests/test_config.py} (1 test):
+  \begin{itemize}[nosep]
+  \item \texttt{test\_config\_load\_and\_validate} (\texttt{:10}): Loads
+        \src{data_generation/configs/simulation.yaml} with recursive \texttt{includes:}
+        resolution and runs \texttt{validate\_simulation\_config}.
+  \end{itemize}
+\item \src{data_generation/tests/test_sampling.py} (3 tests):
+  \begin{itemize}[nosep]
+  \item \texttt{test\_random\_sampling} (\texttt{:19}),
+        \texttt{test\_lhs\_sampling} (\texttt{:32}), and
+        \texttt{test\_grid\_sweep} (\texttt{:48}): Verify dimensionality, determinism,
+        and strict adherence to $[\min, \max]$ envelope bounds across all three samplers
+        in \src{distributions.py}.
+  \end{itemize}
+\item \src{data_generation/tests/test_history.py} (2 tests):
+  \begin{itemize}[nosep]
+  \item \texttt{test\_generate\_history\_stable} (\texttt{:7}) and
+        \texttt{test\_generate\_history\_ramp} (\texttt{:21}): Verify initial steady-hold
+        prefix $[0, T_{\text{hold}}]$ and exact terminal return to baseline $\mdot_{\text{ss}}$
+        at $t_{\text{ev}}$.
+  \end{itemize}
+\item \src{data_generation/tests/test_events.py} (2 tests):
+  \begin{itemize}[nosep]
+  \item \texttt{test\_generate\_event\_inlet\_shutdown} (\texttt{:7}) and
+        \texttt{test\_generate\_event\_combined\_disturbance} (\texttt{:32}): Verify
+        dual-schedule generation, envelope clamping, and ramp timing in
+        \texttt{generate\_event} and \texttt{event\_to\_schedule}.
+  \end{itemize}
+\item \src{data_generation/tests/test_validation.py} (4 tests):
+  \begin{itemize}[nosep]
+  \item \texttt{test\_validation\_finite} (\texttt{:17}),
+        \texttt{test\_validation\_temperature\_validity} (\texttt{:81}),
+        \texttt{test\_validation\_state\_continuity} (\texttt{:123}), and
+        \texttt{test\_numeric\_instability\_first\_30\_min} (\texttt{:165}): Verify
+        rejection of \texttt{NaN}s, out-of-range temperatures, excessive $\dd P/\dd t$,
+        and high-frequency initial ringing \eqref{eq:val_ringing}.
+  \end{itemize}
+\item \src{data_generation/tests/test_windows.py} (1 test):
+  \begin{itemize}[nosep]
+  \item \texttt{test\_generate\_windows} (\texttt{:8}): Verifies $60\text{ s}$ resampling,
+        sliding-window count, relative time indexing $\tau \le 0$ vs.\ $\tau > 0$,
+        $p_0$ delta-pressure transformation \eqref{eq:delta_pressure}, and spatial column
+        pruning.
+  \end{itemize}
+\item \src{data_generation/tests/test_integration.py} (1 test):
+  \begin{itemize}[nosep]
+  \item \texttt{test\_run\_single\_scenario\_integration} (\texttt{:18}): Runs a full
+        coupled steady-state + transient solve via \texttt{run\_single\_scenario} on the
+        real KBA--HRM lookup table and elevation profile, asserting \texttt{SUCCESS} and
+        finite trajectories.
+  \end{itemize}
+\end{enumerate}

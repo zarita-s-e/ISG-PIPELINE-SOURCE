@@ -1,0 +1,91 @@
+% =============================================================================
+% KBA-HRM Pipeline Digital Twin -- Research & Methodology Document
+% Build:  latexmk -pdf main.tex   (or: pdflatex main; bibtex main; pdflatex x2)
+% Every equation is traced to the implementing code as  file:line.
+% Line numbers refer to the repository state "STABLE 3-9-26".
+% =============================================================================
+\documentclass[11pt,a4paper,oneside]{report}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,longtable,tabularx,array}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{xurl}
+\usepackage[hidelinks,hypertexnames=false]{hyperref}
+\emergencystretch=2em
+\let\origunderscore\_
+\renewcommand{\_}{\ifmmode\origunderscore\else\origunderscore\penalty\exhyphenpenalty\hspace{0pt}\fi}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+
+% ---- code-reference macro:  \src{engine/friction.py:63}
+\DeclareUrlCommand\src{\urlstyle{tt}}
+% ---- "implemented by" tag placed after an equation
+\newcommand{\impl}[1]{\par\noindent\hfill{\footnotesize Implemented in \src{#1}}\par}
+\newcommand{\mdot}{\dot m}
+\newcommand{\dd}{\mathrm{d}}
+
+\lstset{basicstyle=\ttfamily\footnotesize,breaklines=true,frame=single,
+        columns=fullflexible,keepspaces=true}
+
+\title{\textbf{KBA--HRM Gas Pipeline Digital Twin}\\[4pt]
+\large Physics Engine, Field Calibration, Synthetic Data Generation\\
+and ML Dataset Preparation for Surrogate Modelling\\[6pt]
+\normalsize Research \& Methodology Document}
+\author{ISG Pipeline Project}
+\date{Code base: \texttt{STABLE 3-9-26}}
+
+\begin{document}
+\maketitle
+\begin{abstract}
+This document describes, from first principles down to the implementing source
+lines, the KBA--HRM pipeline digital twin. The system couples (i) a one-dimensional
+isothermal-in-time, spatially non-isothermal transient gas-flow simulator built on a
+staggered finite-volume grid and integrated with an adaptive Runge--Kutta method,
+(ii) a multicomponent real-gas property model generated with the CoolProp
+Helmholtz-energy equation of state and tabulated on a uniform $(P,T)$ grid, (iii)
+calibration procedures against SCADA/DCS field data (steady-state wall-roughness
+matching and a linepack-based capacitance factor $k_c$ with a metering-drift term),
+(iv) a stochastic scenario generator with a finite-state-machine operational model,
+physics-based acceptance validation, and (v) an ML pipeline that converts accepted
+trajectories into stratified, normalised, sliding-window datasets for deep surrogate
+models, and (vi) stage-level solver cost profiling, zero-allocation fused LLVM
+integration kernels, and gauge-conditioned \texttt{float32} batched $(B, N)$ GPU
+vectorisation. Every equation in this document is annotated with the function and
+\texttt{file:line} that implements it. Known discrepancies between intent and
+implementation are reported explicitly in Chapter~\ref{ch:limitations}.
+\end{abstract}
+
+\tableofcontents
+
+\input{chapters/ch01_introduction}
+\input{chapters/ch02_architecture}
+\input{chapters/ch03_governing_equations}
+\input{chapters/ch04_pvt}
+\input{chapters/ch05_friction}
+\input{chapters/ch06_thermal_geometry}
+\input{chapters/ch07_numerics}
+\input{chapters/ch08_boundary_conditions}
+\input{chapters/ch09_calibration}
+\input{chapters/ch10_data_generation}
+\input{chapters/ch11_validation}
+\input{chapters/ch12_ml_preparation}
+\input{chapters/ch13_gui}
+\input{chapters/ch14_testing}
+\input{chapters/ch15_limitations}
+\input{chapters/ch16_solver_benchmarks}
+
+\appendix
+\input{appendices/appA_nomenclature}
+\input{appendices/appB_code_map}
+\input{appendices/appC_configuration}
+
+\bibliographystyle{plain}
+\bibliography{references}
+\end{document}

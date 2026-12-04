@@ -1,0 +1,285 @@
+\chapter{Solver Numerical Cost, Kernel Fusion, and Batched GPU Vectorisation}\label{ch:benchmarks}
+
+While the baseline \src{engine/} implementation prioritises modular clarity for
+single-trajectory desktop studies, large-scale synthetic scenario generation, ensemble
+uncertainty quantification, and online model-predictive control require orders-of-magnitude
+higher integration throughput. The \src{benchmarks/} package
+(\src{benchmarks/common.py}, \src{cpu_profiling.py}, \src{cpu_solvers.py},
+\src{gpu_solvers.py}, \src{run_benchmarks.py}) and root notebook
+\src{colab_solver_benchmark.ipynb} establish a rigorous performance model, eliminate
+interpreter and memory-allocation bottlenecks via fused LLVM kernels, and extend the
+staggered finite-volume PDE to batched $(B, N)$ tensor execution on CUDA GPUs via
+PyTorch \cite{paszke2019pytorch} and JAX/XLA \cite{bradbury2018jax}.
+
+\section{Asymptotic Complexity and Acoustic CFL Stiffness}
+
+Integrating the semi-discrete system \eqref{eq:state_vec} of state dimension
+$D_{\text{state}} = 2N - 1$ across $B$ scenarios with an $N_{\text{stages}}$-stage
+time-stepping scheme over $N_{\text{steps}}$ time steps requires asymptotic work
+\begin{equation}\label{eq:bench_complexity}
+  W_{\text{total}} = \mathcal{O}\!\big(B \cdot N \cdot N_{\text{stages}} \cdot N_{\text{steps}}\big).
+\end{equation}
+\impl{benchmarks/run_benchmarks.py:405-592,851-1175}
+
+Because real-gas acoustic waves propagate at the effective isothermal wave speed
+$c_{\text{eff}} = [k_c(\partial\rho/\partial P)_T]^{-1/2} \approx 355\text{--}410\text{ m/s}$
+\eqref{eq:sound_speed_cfl}, the extreme imaginary eigenvalues of the staggered spatial
+operator scale as $|\lambda_{\max}| \approx 2\,c_{\text{eff}}/\Delta x$ with
+$\Delta x = L/(N-1)$. For classical 4-stage explicit Runge--Kutta (\texttt{RK4}), whose
+imaginary-axis stability interval is $[-2\sqrt{2}\,\mathrm{i},\, +2\sqrt{2}\,\mathrm{i}]$,
+\texttt{compute\_cfl\_safe\_dt} enforces the acoustic Courant step bound
+\begin{equation}\label{eq:rk4_cfl_bound}
+  \Delta t_{\text{RK4}}(N)
+  = \min\!\left(\Delta t_{\text{cap}},\, \sigma_{\text{CFL}}\frac{\sqrt{2 k_c}\,\Delta x}{c_{\max}}\right),
+  \qquad \Delta x = \frac{L}{N-1},
+\end{equation}
+\impl{benchmarks/common.py:492-520}
+with $\Delta t_{\text{cap}} = 5.0\text{ s}$, safety factor $\sigma_{\text{CFL}} = 0.72$
+(and hard stability guard $0.88\text{--}0.90$ in \src{benchmarks/cpu_solvers.py:1513-1515}
+and \src{benchmarks/gpu_solvers.py:591-601}), and $c_{\max} = 380\text{ m/s}$.
+Consequently, for $N \le 100$ ($\Delta x \ge 4\,546\text{ m}$), explicit \texttt{RK45}
+with $\Delta t_{\max} = 14.0\text{ s}$ operates below the acoustic limit ($N_{\text{steps}}$
+independent of $N$, $\mathcal{O}(N)$ scaling), whereas for $N \ge 200$ acoustic stiffness
+shrinks $\Delta t \propto N^{-1}$ and drives explicit integration cost to
+$\mathcal{O}(N^2)$. Implicit stiff integrators (\texttt{BDF} and L-stable 5th-order
+\texttt{Radau} \cite{hairer1996solving}) supplied with the sparse Jacobian pattern $S$
+\eqref{eq:jac_sparsity} ($\operatorname{nnz}(S) = 6N - 5$;
+\src{benchmarks/cpu_solvers.py:56-89}) factorise each Newton system in $\mathcal{O}(N)$
+operations while keeping $N_{\text{steps}}$ nearly invariant with respect to $N$.
+
+\section{Baseline Stage Anatomy and Optimisation Margins}
+
+Instrumenting \src{engine/} via \texttt{profile\_baseline\_engine}
+(\src{benchmarks/cpu_profiling.py:344-458}) on the 12-hour \texttt{abrupt\_demand}
+benchmark ($N = 50$, $t_{\text{end}} = 43\,200\text{ s}$, $3\,092$ accepted steps,
+$18\,548$ RHS evaluations; clean median $3\,748.02\text{ ms}$ on an 8-core Linux x86\_64
+host) decomposes runtime across eight exclusive stages (Table~\ref{tab:exp1_anatomy}).
+
+\begin{table}[htbp]
+\centering
+\caption{Baseline \texttt{engine/} 8-stage cost anatomy ($N = 50$, $12.0\text{ h}$ \texttt{abrupt\_demand}, clean median $3\,748.02\text{ ms}$).}\label{tab:exp1_anatomy}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrll}
+\toprule
+Stage & Calls & Clean [ms] & Share [\%] & $\mu$s/call & Root Bottleneck \\
+\midrule
+\texttt{postprocessing} & $3\,092$ & $1\,089.03$ & $29.06$ & $352.21$ & Nested Python $N \times T$ loop (\src{simulation.py:249-260}) \\
+\texttt{bc\_interp1d\_closures} & $74\,192$ & $971.26$ & $25.91$ & $13.09$ & $4\times$ SciPy \texttt{interp1d}/stage (\src{boundary_conditions.py:86-96}) \\
+\texttt{scipy\_solve\_ivp\_overhead} & $3\,092$ & $462.64$ & $12.34$ & $149.62$ & Python \texttt{RK45} stepper dispatch (\src{simulation.py:164-169}) \\
+\texttt{rhs\_mass\_momentum\_assembly} & $18\,548$ & $454.10$ & $12.12$ & $24.48$ & $6$ Python$\leftrightarrow$Numba hops, $11$ heap allocs/stage \\
+\texttt{pvt\_bilinear\_lookups} & $74\,192$ & $446.10$ & $11.90$ & $6.01$ & $4$ lookups/stage incl.\ duplicate \texttt{rho\_func} (\src{friction.py:173}) \\
+\texttt{haaland\_friction} & $18\,548$ & $202.83$ & $5.41$ & $10.94$ & Intermediate \texttt{Re}/\texttt{f} vector buffers \\
+\texttt{temperature\_profile} & $18\,549$ & $116.12$ & $3.10$ & $6.26$ & Nodal/midpoint array allocs (PCHIP already hoisted) \\
+\texttt{steady\_state\_solve} & $1$ & $5.94$ & $0.16$ & $5\,938.72$ & One-shot $t=0$ spatial Picard march \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+Over $81.1\%$ of baseline wall time arises from non-physics overhead: (i) the scalar
+double loop in \texttt{compute\_line\_pack}, (ii) $74\,192$ Python \texttt{interp1d}
+invocations, (iii) Python \texttt{solve\_ivp} wrapper dispatch and $11$ temporary array
+allocations per RHS stage, and (iv) a redundant call to \texttt{rho\_func} inside
+\texttt{create\_friction\_factor\_function} (\src{engine/friction.py:173}) where density
+cancels algebraically in $Re = |m|D/(A\mu)$. (Note that hoisting
+\texttt{f\_shape = \_pchip\_model(s\_nodes)} in \src{engine/transient_kernels.py:509-511}
+already avoids an additional $121.52\text{ ms}$ of per-stage cubic \texttt{PPoly}
+evaluations.)
+
+\section{Fused LLVM Kernels and Batched \texorpdfstring{$(B, N)$}{(B, N)} Tensor Formulation}
+
+\subsection{Single-Pass Zero-Allocation Numba Integrators}
+In \src{benchmarks/cpu_solvers.py}, \texttt{fused\_pvt\_lookup\_1d} (\texttt{:93-181}) and
+\texttt{\_fused\_rhs\_inplace} (\texttt{:215-401}) compute clamped uniform-grid cell
+coordinates $(i_P, i_T, u, v)$ once per node (for $(\partial\rho/\partial P)_T$) and once
+per segment midpoint (sharing bilinear weights $w_{00}, w_{10}, w_{01}, w_{11}$ across
+$\bar{\rho}_j$ and $\bar{\mu}_j$), writing $\dot{\mathbf{y}}$ in-place with zero heap
+allocations. Compiling the full Dormand--Prince 5(4) FSAL Butcher tableau
+\cite{dormand1980family} and SciPy's 4th-order dense-output polynomial matrix
+$\mathbf{P}_{\text{dense}} \in \mathbb{R}^{7 \times 4}$ inside \texttt{@njit(nogil=True)}
+\cite{lam2015numba} (\texttt{\_rk45\_trajectory\_kernel},
+\src{benchmarks/cpu_solvers.py:668-1193}) eliminates all Python interpreter calls during
+time integration:
+\begin{equation}\label{eq:dense_output_rk45}
+  \mathbf{y}(t_n + \theta h) = \mathbf{y}_n + h \sum_{s=0}^{6} \mathbf{k}_s
+  \sum_{q=1}^{4} P_{\text{dense},s,q-1}\,\theta^q, \qquad \theta = \frac{t_{\text{eval}} - t_n}{h} \in (0, 1].
+\end{equation}
+\impl{benchmarks/cpu_solvers.py:49,1149-1185}
+For multi-core CPU batches, \texttt{solve\_numba\_batch\_rk45\_prange}
+(\src{benchmarks/cpu_solvers.py:1269-1351,1877-2020}) dispatches independent adaptive
+trajectories across threads via \texttt{numba.prange(B)}.
+
+\subsection{Batched \texorpdfstring{$(B, N)$}{(B, N)} Tensor PDE and XLA \texorpdfstring{\texttt{lax.scan}}{lax.scan} Fusion}
+To map $B$ concurrent transient scenarios onto SIMD/SIMT GPU pipelines in
+\src{benchmarks/gpu_solvers.py}, the state is represented as contiguous rank-2 tensors
+$\mathbf{P} \in \mathbb{R}^{B \times N}$ and $\mathbf{M} \in \mathbb{R}^{B \times (N-1)}$
+with stacked schedule tensor $\mathcal{S} \in \mathbb{R}^{4 \times B \times K}$. At any
+query tensor $(\mathbf{P}_q, \mathbf{T}_q)$ of shape $(B, M)$ ($M \in \{N, N-1\}$),
+\texttt{fused\_bilinear\_pvt\_batch} (\src{benchmarks/gpu_solvers.py:358-490}) maps 2D
+table coordinates to coalesced 1D linear gather indices:
+\begin{equation}\label{eq:batched_pvt_gather}
+\begin{aligned}
+  \ell_{b,m} &= i_{P,b,m}\,n_T + i_{T,b,m}, \\
+  \bm{\psi}_{b,m}
+  &= (1-u)(1-v)\,\mathcal{G}[\ell_{b,m}]
+  + u(1-v)\,\mathcal{G}[\ell_{b,m}+n_T]
+  + (1-u)v\,\mathcal{G}[\ell_{b,m}+1]
+  + uv\,\mathcal{G}[\ell_{b,m}+n_T+1],
+\end{aligned}
+\end{equation}
+\impl{benchmarks/gpu_solvers.py:402-452,821-872,1474-1511,2086-2121}
+where $\mathcal{G} \in \mathbb{R}^{(n_P n_T)\times C}$ packs $(\rho, \mu)$ or
+$(\partial\rho/\partial P)_T$. The batched semi-discrete conservation laws evaluate
+simultaneously over $b \in \{0,\dots,B-1\}$:
+\begin{equation}\label{eq:batched_pde_rhs}
+\begin{aligned}
+  \dot{P}_{b,i} &= \frac{M_{\text{in},b,i} - M_{\text{out},b,i}}{k_c A \Delta x \max(\partial_P\rho_{b,i}, 10^{-10})}, \\
+  \dot{M}_{b,j} &= \frac{A}{\Delta x}\!\left(P_{b,j} - P_{b,j+1}
+    - \frac{f_{b,j}\Delta x}{2 D \bar{\rho}_{b,j} A^2} M_{b,j}|M_{b,j}|
+    - \bar{\rho}_{b,j} g \Delta z_j\right).
+\end{aligned}
+\end{equation}
+\impl{benchmarks/gpu_solvers.py:801-901,1459-1538,2065-2152}
+For adaptive lockstep Dormand--Prince stepping across $B$ trajectories
+(\src{benchmarks/gpu_solvers.py:1114-1119,1701-1706,2454-2459}), step acceptance is
+governed by the worst-case RMS error norm across the batch:
+\begin{equation}\label{eq:lockstep_rk45_err}
+  E_{\text{batch}} = \max_{0 \le b < B}
+  \sqrt{\frac{1}{2N-1}\!\left[
+    \sum_{i=0}^{N-1}\!\left(\frac{e_{P,b,i}}{\text{atol} + \text{rtol}\,|P_{b,i}|_{\max}}\right)^{\!2}
+    + \sum_{j=0}^{N-2}\!\left(\frac{e_{M,b,j}}{\text{atol} + \text{rtol}\,|M_{b,j}|_{\max}}\right)^{\!2}
+  \right]}.
+\end{equation}
+\impl{benchmarks/gpu_solvers.py:1112-1119,1699-1706,2452-2459}
+In \texttt{TorchBatchedSolver} (\texttt{:1210-1877}), full RK4 and RK45 steps are fused
+with \texttt{torch.compile} under \texttt{torch.no\_grad()} (and \texttt{inference\_mode()}
+when eager); in \texttt{JaxBatchedSolver} (\texttt{:1885-2588}), the single-scenario RHS
+is vectorised with \texttt{jax.vmap} and nested inside \texttt{jax.lax.scan}
+(\texttt{fori\_loop} for \texttt{rk4}, \texttt{while\_loop} for \texttt{rk45}) to compile
+the entire trajectory into one zero-roundtrip XLA kernel.
+
+\section{Gauge-Pressure Conditioned \texorpdfstring{\texttt{float32}}{float32} Formulation}
+
+On Colab T4 (Turing) and L4 (Ada) GPUs, IEEE-754 \texttt{float32} arithmetic executes
+$32\times\text{--}64\times$ faster than \texttt{float64}. However, at absolute pipeline
+pressures $P \in [6.58, 7.11]\times 10^6\text{ Pa}$ ($2^{22} \le P < 2^{23}$), binary32
+($24$-bit significand) has unit-in-the-last-place spacing
+$\operatorname{ULP}_{\text{f32}}(P) = 2^{22-23} = 0.5000\text{ Pa}$, truncating small stage
+increments $\Delta t\,\dot{P}_i$ and quantising $P_j - P_{j+1}$. Exploiting translational
+invariance of $\partial_t P$ and $\partial_x P$, \texttt{use\_gauge\_state=True} evolves
+the gauge perturbation relative to $P_{\text{ref}} = 6.50 \times 10^6\text{ Pa}$ (an exact
+integer in binary32 since $6\,500\,000 < 2^{24}$):
+\begin{equation}\label{eq:gauge_fp32_state}
+  \widetilde{P}_{b,i}(t) = P_{b,i}(t) - P_{\text{ref}}, \qquad
+  u_{P,b,i} = \frac{\operatorname{clip}(\widetilde{P}_{b,i},\, P_{\min}-P_{\text{ref}},\, P_{\max}-P_{\text{ref}}) + (P_{\text{ref}} - P_{\min})}{\Delta P_{\text{grid}}},
+\end{equation}
+\impl{benchmarks/gpu_solvers.py:85,697-700,750-786,1179-1182}
+initialising $\widetilde{P}_{b,i}(0)$ in \texttt{float64} prior to casting and
+reconstructing $P_{b,i} = \operatorname{float64}(\widetilde{P}_{b,i}) + P_{\text{ref}}$
+at output checkpoints. Conditioning shrinks $\operatorname{ULP}_{\text{f32}}$ from
+$0.5000\text{ Pa}$ down to $0.0625\text{ Pa}$ ($8\times$ finer) at KBA ($71.1\text{ bar}$)
+and $0.0078125\text{ Pa}$ ($64\times$ finer) near HRM ($65.8\text{ bar}$).
+
+\section{Verified Benchmark Results}
+
+Tables~\ref{tab:exp23_summary} and \ref{tab:exp45_summary} report measured performance
+and accuracy against \texttt{compute\_reference\_solution} (\texttt{DOP853},
+$\text{rtol}=10^{-9}, \text{atol}=10^{-11}$; \src{benchmarks/common.py:978-1028}) from
+the full suite (\src{benchmarks/run_benchmarks.py}).
+
+\begin{table}[htbp]
+\centering
+\caption{Single-scenario method comparison ($N=50, 12\text{ h}$, mean over 4 presets) and fine-grid scaling ($N=25 \to 400$, $4\text{ h}$ \texttt{abrupt\_demand}).}\label{tab:exp23_summary}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrrrrr}
+\toprule
+Solver Method & \multicolumn{4}{c}{Exp 3 ($N=50,\,12\text{ h}$, 4 Presets)} & \multicolumn{3}{c}{Exp 2 ($4\text{ h}$ Wall Time [ms])} \\
+\cmidrule(lr){2-5}\cmidrule(lr){6-8}
+ & Warm [ms] & JIT [ms] & Sim-h/s & Max $|\Delta P|$ [Pa] & $N=25$ & $N=100$ & $N=400$ \\
+\midrule
+\texttt{Baseline\_SciPy\_RK45} & $3\,387.33$ & $0.15$ & $3.63$ & $0.819$ & $956.02$ & $1\,587.23$ & $11\,902.21$ \\
+\texttt{SciPy\_RK23} & $1\,696.27$ & $0.15$ & $7.25$ & $2.549$ & $476.46$ & $1\,170.25$ & $7\,709.53$ \\
+\texttt{SciPy\_DOP853} & $6\,612.65$ & $0.15$ & $1.85$ & $0.366$ & $1\,665.50$ & $2\,754.14$ & $22\,931.03$ \\
+\texttt{SciPy\_BDF\_fastRHS} & $418.23$ & $7.23$ & $29.13$ & $74.977$ & $100.04$ & $1\,614.13$ & $12\,823.29$ \\
+\texttt{SciPy\_Radau\_fastRHS} & $1\,009.65$ & $7.23$ & $12.05$ & $5.959$ & $233.85$ & $517.44$ & $979.15$ \\
+\texttt{SciPy\_RK45\_fastRHS} & $608.88$ & $7.23$ & $19.93$ & $0.819$ & $145.59$ & $331.15$ & $3\,336.73$ \\
+\texttt{Numba\_RK45\_fused} & $\mathbf{95.40}$ & $10.72$ & $\mathbf{126.67}$ & $0.819$ & $\mathbf{11.74}$ & $\mathbf{72.11}$ & $1\,390.43$ \\
+\texttt{Numba\_RK4\_fused} & $158.79$ & $7.15$ & $75.75$ & $\mathbf{0.062}$ & $22.45$ & $109.16$ & $\mathbf{724.44}$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Multi-scenario batch scaling (Exp 4, $N=50, 4\text{ h}$) and 12-hour \texttt{float32} gauge conditioning (Exp 5, $N=50, 12\text{ h}$, \texttt{rk4}).}\label{tab:exp45_summary}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrr@{\hspace{14pt}}lrrr}
+\toprule
+\multicolumn{4}{c}{Exp 4: Batch Scaling ($B = 64 \ / \ B = 256$)} & \multicolumn{4}{c}{Exp 5: 12 h \texttt{RK4} Max $|\Delta P|$ [Pa] (Drift [kg])} \\
+\cmidrule(r){1-4}\cmidrule(l){5-8}
+Method & Scen/s & Sim-h/s & Speedup & Preset & \texttt{f64} & \texttt{f32\_raw} & \texttt{f32\_gauge} \\
+\midrule
+\texttt{Seq\_Baseline\_RK45}* & $0.57$ & $2.29$ & $1.0\times$ & \texttt{steady\_hold} & $0.000$ & $0.338$ ($+0.10$) & $\mathbf{0.031}$ ($-0.01$) \\
+\texttt{Numba\_prange\_RK45} & $\mathbf{69.13}$ & $\mathbf{276.50}$ & $\mathbf{120.8\times}$ & \texttt{scheduled\_ramp} & $0.007$ & $25.664$ ($+54.4$) & $\mathbf{1.342}$ ($+1.09$) \\
+\texttt{Numba\_prange\_RK4} & $39.75$ & $159.01$ & $69.5\times$ & \texttt{abrupt\_demand} & $0.062$ & $43.449$ ($+27.5$) & $\mathbf{1.418}$ ($-1.24$) \\
+\texttt{Numpy\_RK4\_f32g} ($B{=}256$) & $4.09$ & $16.36$ & $7.1\times$ & \texttt{supply\_drop} & $0.026$ & $28.207$ ($-43.2$) & $\mathbf{0.842}$ ($+3.06$) \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+Fused \texttt{Numba\_RK45\_fused} delivers a $35.5\times$ mean single-scenario speedup
+(up to $81.5\times$ at $N=25$) with identical sub-Pascal accuracy ($0.819\text{ Pa}$),
+\texttt{Numba\_prange\_RK45} reaches $276.5\text{ pipeline-h/s}$ ($120.8\times$ vs.\
+sequential baseline) on 8 CPU threads, L-stable \texttt{SciPy\_Radau\_fastRHS} achieves
+$12.2\times$ at $N=400$ with $N$-invariant step counts, and gauge-conditioned
+\texttt{float32} suppresses 12-hour binary32 rounding error by $19.1\times\text{--}33.5\times$
+($\le 1.42\text{ Pa}$), verified automatically by \src{tests/test_benchmarks.py}.
+
+\subsection{Live Google Colab Tesla T4 Benchmark on Full 371-Hour \texttt{simulation\_config.json}}
+
+Table~\ref{tab:colab_t4_sim_config} reports empirical cloud GPU measurements on Google
+Colab (\textbf{NVIDIA Tesla T4}, $14.56\text{ GB}$ VRAM, Compute Capability 7.5, 2-core
+host CPU, Python 3.13 / NumPy 2.x) executing the full 15.46-day field-matched
+\src{configs/simulation_config.json} workload ($N=40$, $\Delta x = 11.54\text{ km}$,
+$t_{\text{end}} = 1\,335\,600\text{ s} = 371\text{ h}$, $\text{rtol}=\text{atol}=10^{-5}$,
+$\Delta t_{\max}=14\text{ s}$, 371-row \texttt{KBA}/\texttt{HRM} schedules with
+$+1.4527\text{ kg/s}$ inlet drift; \src{benchmarks/run_sim_config_perf.py}).
+
+\begin{table}[htbp]
+\centering
+\caption{Empirical Google Colab Tesla T4 benchmark on the 371-hour ($15.46\text{-day}, N=40$) \texttt{simulation\_config.json} field workload.}\label{tab:colab_t4_sim_config}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrr@{\hspace{14pt}}rlrrrr}
+\toprule
+\multicolumn{5}{c}{Single-Run Latency \& Accuracy ($B = 1$, $371\text{ h}$)} & \multicolumn{6}{c}{Ensemble Batch Scaling ($B = 1 \dots 4096$, $371\text{ h}$ Each)} \\
+\cmidrule(r){1-5}\cmidrule(l){6-11}
+Solver & Wall [s] & Sim-h/s & Speedup & Max $|\Delta P|$ & $B$ & Solver & Wall [s] & Scen/s & Sim-h/s & Speedup \\
+\midrule
+\texttt{Engine\_Full\_GUI} & $97.871$ & $3.8$ & $1.0\times$ & $3.11\text{ Pa}$ & $16$ & \texttt{CPU\_Numba\_RK4\_f64} & $16.767$ & $0.95$ & $354.0$ & $93.4\times$ \\
+\texttt{Engine\_ODE\_Only} & $75.357$ & $4.9$ & $1.3\times$ & $3.11\text{ Pa}$ & $16$ & \texttt{T4\_JAX\_Scan\_f32g} & $18.171$ & $0.88$ & $326.7$ & $86.2\times$ \\
+\texttt{SciPy\_Radau\_fast} & $3.654$ & $101.5$ & $26.8\times$ & $55.02\text{ Pa}$ & $64$ & \texttt{T4\_JAX\_Scan\_f32g} & $18.153$ & $3.53$ & $1\,308.0$ & $345.1\times$ \\
+\texttt{Numba\_Fused\_RK45} & $2.710$ & $136.9$ & $36.1\times$ & $0.29\text{ Pa}$ & $256$ & \texttt{T4\_JAX\_Scan\_f32g} & $18.721$ & $13.67$ & $5\,073.2$ & $1\,338.3\times$ \\
+\texttt{Numba\_Fused\_RK4} & $\mathbf{1.247}$ & $\mathbf{297.4}$ & $\mathbf{78.5\times}$ & $\mathbf{0.01\text{ Pa}}$ & $1024$ & \texttt{T4\_JAX\_Scan\_f32g} & $19.791$ & $51.74$ & $19\,195.7$ & $5\,063.9\times$ \\
+\texttt{JAX\_T4\_Scan\_f64} & $21.465$ & $17.3$ & $4.6\times$ & $0.01\text{ Pa}$ & $2048$ & \texttt{T4\_JAX\_Scan\_f64} & $103.422$ & $19.80$ & $7\,346.6$ & $1\,938.1\times$ \\
+\texttt{JAX\_T4\_Scan\_f32g} & $17.519$ & $21.2$ & $5.6\times$ & $2.23\text{ Pa}$ & $2048$ & \texttt{T4\_Torch\_Comp\_f32g} & $50.495$ & $40.56$ & $15\,047.3$ & $3\,969.5\times$ \\
+\texttt{JAX\_T4\_Scan\_f32\_raw} & $17.541$ & $21.2$ & $5.6\times$ & $33.33\text{ Pa}$ & $2048$ & \texttt{T4\_JAX\_Scan\_f32g} & $26.175$ & $78.24$ & $29\,027.7$ & $7\,657.6\times$ \\
+\texttt{Torch\_T4\_Comp\_f64} & $46.199$ & $8.0$ & $2.1\times$ & $0.01\text{ Pa}$ & $\mathbf{4096}$ & \texttt{T4\_JAX\_Scan\_f32g} & $\mathbf{37.745}$ & $\mathbf{108.52}$ & $\mathbf{40\,259.6}$ & $\mathbf{10\,620.7\times}$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+Four hardware-algorithm regimes emerge directly from Table~\ref{tab:colab_t4_sim_config}:
+(i)~for $B < 18$, CPU \texttt{Numba\_Fused\_RK4} ($1.247\text{ s}$, $78.5\times$,
+$0.010\text{ Pa}$ error) beats GPU execution because $79$ state scalars reside in L1 cache
+($13.0\,\mu\text{s/step}$) whereas $95\,718$ serial time steps under-occupy the T4's 40 SMs;
+(ii)~from $B = 1$ to $B = 1\,024$, \texttt{JAX\_XLA\_Scan} wall time stays nearly flat
+($17.65\text{ s} \to 19.79\text{ s}$), reaching $\mathbf{10\,620.7\times}$ ($275.8$
+simulated pipeline-years/min) at $B = 4\,096$; (iii)~lowering all $95\,718$ steps into a
+single XLA \texttt{While} kernel avoids the $\sim 50\text{ s}$ Python-dispatch floor seen
+in step-compiled \texttt{Torch\_Compiled\_RK4}; and (iv)~gauge conditioning ($\widetilde{P}
+= P - 6.50\text{ MPa}$) cuts 371-hour T4 \texttt{float32} error $15.0\times$ ($33.33 \to
+2.23\text{ Pa}$) while bypassing Turing's $1{:}32$ FP64 rate ($3.95\times$ faster than
+\texttt{float64} at $B = 2\,048$).

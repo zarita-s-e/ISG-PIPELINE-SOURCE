@@ -1,0 +1,139 @@
+\chapter{Pipeline Geometry, Elevation, and Thermal Profile}\label{ch:thermal_geom}
+
+\section{Cross-Sectional and Axial Geometry}
+Geometric parameters are encapsulated in \texttt{PipelineConfig}
+(\src{engine/data_structures.py:44-105}). For internal diameter $D$, total length $L$,
+and $N \ge 2$ uniformly spaced pressure nodes $x_i = i\,\Delta x$ ($i = 0,\dots,N-1$),
+the cross-sectional area and segment length are computed as
+\begin{equation}\label{eq:geom_area_dx}
+  A = \frac{\pi D^2}{4}, \qquad
+  \Delta x = \frac{L}{N - 1}, \qquad
+  x_i = i\,\Delta x \quad (i = 0,\dots,N-1).
+\end{equation}
+\impl{engine/data_structures.py:79-92}
+For the KBA--HRM reference configuration ($D = 1.2192\text{ m}$, $L = 450\,085.0\text{ m}$,
+$N = 40$), \eqref{eq:geom_area_dx} yields $A = 1.167454\text{ m}^2$ and
+$\Delta x = 11\,540.641\text{ m}$. If no external elevation profile is attached
+(\texttt{dz\_array is None}), \texttt{PipelineConfig.dz} distributes the scalar
+\texttt{elevation\_change} $\Delta z_{\text{tot}}$ uniformly across the $N-1$ segments:
+$\Delta z_i = \Delta z_{\text{tot}}/(N-1)$ (\src{engine/data_structures.py:95-104}).
+
+\section{Surveyed Elevation Profile and Hydrostatic Discretisation}
+In production runs, \texttt{load\_elevation\_profile(data\_files\_config, pipeline\_config)}
+reads the surveyed block-valve coordinate table \src{data/BV_x_z.csv} (13 survey
+stations $(x_k^{\text{surv}}, z_k^{\text{surv}})_{k=0}^{12}$ spanning $x = 0\text{ m}$ to
+$x = 450\,085\text{ m}$), verifies that $\max_k x_k^{\text{surv}} \ge L$, and projects
+elevation onto the $N$ solver nodes by piecewise-linear interpolation
+(\texttt{np.interp}):
+\begin{equation}\label{eq:elev_interp}
+  z_i = z^{\text{surv}}(x_i)
+  = z_k^{\text{surv}} + \frac{x_i - x_k^{\text{surv}}}{x_{k+1}^{\text{surv}} - x_k^{\text{surv}}}
+    \big(z_{k+1}^{\text{surv}} - z_k^{\text{surv}}\big)
+  \quad \text{for } x_k^{\text{surv}} \le x_i \le x_{k+1}^{\text{surv}},
+\end{equation}
+\impl{engine/properties.py:115-151}
+followed by first-order forward differencing to obtain the $N-1$ segment elevation
+increments consumed by the hydrostatic term \eqref{eq:dp_grav_seg}:
+\begin{equation}\label{eq:elev_dz}
+  \Delta z_i = z_{i+1} - z_i \qquad (i = 0,\dots,N-2), \qquad
+  \sum_{i=0}^{N-2} \Delta z_i = z_{N-1} - z_0 = +289.0\text{ m}.
+\end{equation}
+\impl{engine/properties.py:154-159}
+
+Table~\ref{tab:bv_survey} lists all 13 survey points in \src{data/BV_x_z.csv} alongside
+the 13 dimensionless knots of the learned thermal shape model
+\src{data/temperature_shape_model.pkl}. Notably, terrain undulation is non-monotonic:
+between $x = 382.1\text{ km}$ ($z = 374\text{ m}$) and $x = 419.9\text{ km}$
+($z = 729\text{ m}$), the pipeline climbs $+355\text{ m}$ over $37.7\text{ km}$,
+contributing $\sim 1.7\text{ bar}$ of local hydrostatic back-pressure at $\rho \approx 50\text{ kg/m}^3$.
+
+\begin{table}[htbp]
+\centering
+\caption{Surveyed block-valve elevation coordinates (\texttt{data/BV\_x\_z.csv}) and empirical PCHIP dimensionless thermal shape knots (\texttt{data/temperature\_shape\_model.pkl}).}
+\label{tab:bv_survey}
+\small
+\begin{tabular}{rrrrrr}
+\toprule
+Station $k$ & $x_k^{\text{surv}}$ [m] & $x_k^{\text{surv}}/L$ [-] & $z_k^{\text{surv}}$ [m] & PCHIP knot $s_k$ [-] & Shape $f_{\text{shape}}(s_k)$ [-] \\
+\midrule
+0 (KBA) & $0$ & $0.000000$ & $462$ & $0.000000$ & $0.000000$ \\
+1 & $3\,744$ & $0.008318$ & $465$ & $0.083184$ & $0.161861$ \\
+2 & $75\,945$ & $0.168735$ & $474$ & $0.168735$ & $0.344319$ \\
+3 & $113\,716$ & $0.252654$ & $425$ & $0.252654$ & $0.499236$ \\
+4 & $151\,989$ & $0.337690$ & $400$ & $0.337690$ & $0.600807$ \\
+5 & $190\,949$ & $0.424251$ & $412$ & $0.424251$ & $0.683400$ \\
+6 & $228\,671$ & $0.508062$ & $581$ & $0.508062$ & $0.721298$ \\
+7 & $266\,235$ & $0.591522$ & $493$ & $0.591522$ & $0.759166$ \\
+8 & $306\,110$ & $0.680116$ & $526$ & $0.680116$ & $0.781528$ \\
+9 & $345\,502$ & $0.767637$ & $544$ & $0.767637$ & $0.803920$ \\
+10 & $382\,136$ & $0.849031$ & $374$ & $0.849031$ & $0.855559$ \\
+11 & $419\,873$ & $0.932875$ & $729$ & $0.932875$ & $0.893428$ \\
+12 (HRM) & $450\,085$ & $1.000000$ & $751$ & $1.000000$ & $1.000000$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Empirical PCHIP Spatial Temperature Model}
+
+\subsection{Physical Motivation vs.\ Sukhov's Analytical Law}
+In classical steady-state buried-pipeline heat transfer (Sukhov's formula with
+Joule--Thomson cooling neglected), gas injected at $T_{\text{in}}$ above ambient soil
+temperature $T_{\text{soil}}$ cools exponentially with normalized distance $s = x/L$:
+\begin{equation*}
+  \frac{T(s) - T_{\text{in}}}{T_{\text{out}} - T_{\text{in}}}
+  = \frac{1 - \exp(-a\,s)}{1 - \exp(-a)}, \qquad
+  a = \frac{\pi D U_{\text{wall}} L}{\mdot c_p}.
+\end{equation*}
+Along the $450\text{ km}$ KBA--HRM desert route, however, soil thermal conductivity,
+burial cover, J--T expansion cooling ($\mu_{\text{JT}} \Delta P$), and regional ambient
+soil temperatures vary spatially. Rather than assuming a constant parameter $a$, the
+digital twin embeds an empirically calibrated dimensionless shape function
+$f_{\text{shape}} : [0,1] \to [0,1]$ stored as a pickled
+\texttt{scipy.interpolate.PchipInterpolator} object in
+\src{data/temperature_shape_model.pkl} and loaded at import time in
+\src{engine/properties.py:32-33}.
+
+\subsection{Piecewise Cubic Hermite Interpolating Polynomial (PCHIP)}
+Given the 13 strictly increasing knot abscissae $0 = s_0 < s_1 < \dots < s_{12} = 1$
+and monotonically increasing ordinate values $0 = y_0 < y_1 < \dots < y_{12} = 1$ in
+Table~\ref{tab:bv_survey} (corresponding to normalized block-valve temperature
+measurements; note $s_2,\dots,s_{12}$ match $x_k^{\text{surv}}/L$ to 6 decimal places,
+while $s_1 = 0.083184$ corresponds to $37.44\text{ km}$), the Fritsch--Carlson PCHIP
+construction \cite{fritsch1980monotone} represents $f_{\text{shape}}(s)$ on each
+subinterval $[s_k, s_{k+1}]$ of width $h_k = s_{k+1} - s_k$ as a cubic Hermite
+polynomial in local coordinate $\theta = (s - s_k)/h_k \in [0,1]$:
+\begin{equation}\label{eq:pchip_cubic}
+  f_{\text{shape}}(s)
+  = (2\theta^3 - 3\theta^2 + 1)\,y_k
+  + (\theta^3 - 2\theta^2 + \theta)\,h_k d_k
+  + (-2\theta^3 + 3\theta^2)\,y_{k+1}
+  + (\theta^3 - \theta^2)\,h_k d_{k+1},
+\end{equation}
+\impl{engine/properties.py:33,112}
+where nodal slopes $d_k = f'_{\text{shape}}(s_k)$ are chosen as weighted harmonic means
+of adjacent secant slopes $\delta_k = (y_{k+1}-y_k)/h_k$:
+\begin{equation}\label{eq:pchip_slopes}
+  \frac{w_1 + w_2}{d_k} = \frac{w_1}{\delta_{k-1}} + \frac{w_2}{\delta_k}
+  \quad (\text{if } \delta_{k-1}\delta_k > 0,\ \text{else } d_k = 0),
+  \qquad w_1 = 2h_k + h_{k-1},\ \ w_2 = h_k + 2h_{k-1}.
+\end{equation}
+This guarantees $C^1([0,1])$ smoothness and strict monotonicity ($f_{\text{shape}}(0)=0$,
+$f_{\text{shape}}(1)=1$, $f'_{\text{shape}}(s) \ge 0$ everywhere) with zero overshoot.
+Physically, $50\%$ of the total temperature drop occurs within the first $25.3\%$ of the
+pipeline ($f_{\text{shape}}(0.2527) = 0.4992$), reflecting rapid initial heat loss downstream
+of the warm KBA discharge ($46\,^\circ\text{C}$).
+
+\subsection{Runtime Evaluation}
+The general helper \texttt{temperature\_profile(x, x\_min, x\_max, T\_start, T\_end)}
+computes
+\begin{equation}\label{eq:temp_profile_fn}
+  s = \frac{x - x_{\min}}{x_{\max} - x_{\min}}, \qquad
+  T(x) = T_{\text{start}} + f_{\text{shape}}(s)\,\big(T_{\text{end}} - T_{\text{start}}\big).
+\end{equation}
+\impl{engine/properties.py:106-113}
+During transient integration, \texttt{create\_rhs\_function} pre-evaluates
+$\mathbf{f}_{\text{shape}} = f_{\text{shape}}(\texttt{np.linspace}(0, 1, N))$ once outside
+the time-stepping closure (\src{engine/transient_kernels.py:509-511}) so each ODE stage
+requires only a vectorised fused multiply-add
+$\mathbf{T}(t) = T_{\text{in}}(t) + \mathbf{f}_{\text{shape}}\,[T_{\text{out}}(t) - T_{\text{in}}(t)]$
+(\src{engine/transient_kernels.py:540}).

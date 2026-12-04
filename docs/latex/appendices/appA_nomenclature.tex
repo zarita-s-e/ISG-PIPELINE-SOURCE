@@ -1,0 +1,63 @@
+\chapter{Nomenclature and Symbols}\label{app:nomenclature}
+
+\begin{longtable}{p{2.4cm}p{8.6cm}p{3.2cm}}
+\caption{Principal mathematical symbols and SI units.}\label{tab:nomenclature}\\
+\toprule
+Symbol & Physical or Numerical Meaning & Internal Unit \\
+\midrule
+\endfirsthead
+\toprule
+Symbol & Physical or Numerical Meaning & Internal Unit \\
+\midrule
+\endhead
+\multicolumn{3}{l}{\textbf{Latin Symbols}}\\
+$A$ & Pipeline internal cross-sectional area ($\pi D^2/4$) & $\text{m}^2$ \\
+$b$ & Calibrated secular linepack drift slope in OLS regression & $\text{kg/h}$ \\
+$c, c_{\text{eff}}$ & Isothermal real-gas acoustic wave speed $(\partial\rho/\partial P)_T^{-1/2}$ & $\text{m/s}$ \\
+$C_i$ & Nodal hydraulic capacitance $k_c A \Delta x (\partial\rho/\partial P)_T$ & $\text{kg/Pa}$ \\
+$D$ & Pipeline internal diameter ($1.2192\text{ m}$) & $\text{m}$ \\
+$e_{\text{mass}}(t)$ & Instantaneous global mass-balance rate residual $\dot{M} - (\mdot_{\text{in}}-\mdot_{\text{out}})$ & $\text{kg/s}$ \\
+$f, f_i$ & Darcy--Weisbach (Moody) friction factor & $-$ \\
+$f_{\text{shape}}(s)$ & Empirical PCHIP dimensionless axial temperature shape on $s \in [0,1]$ & $-$ \\
+$F, F_s$ & ML forecast horizon ($1440\text{ min}$, $86\,400\text{ s}$) & $\text{min},\ \text{s}$ \\
+$g$ & Standard gravitational acceleration ($9.80665$) & $\text{m/s}^2$ \\
+$H, H_s$ & ML history lookback length ($60\text{ min}$, $3600\text{ s}$) & $\text{min},\ \text{s}$ \\
+$k_c$ & Effective linepack capacitance multiplier (\texttt{kc\_multiplier}) & $-$ \\
+$L$ & Total pipeline axial length ($450\,085.0\text{ m}$) & $\text{m}$ \\
+$\mdot, \mdot_i$ & Axial gas mass flow rate (segment $i$ midpoint) & $\text{kg/s}$ \\
+$\mdot_{\text{in}}, \mdot_{\text{out}}$ & Upstream (KBA) and downstream (HRM) boundary mass flows & $\text{kg/s}$ \\
+$M(t)$ & Total pipeline gas mass inventory (linepack) & $\text{kg}$ \\
+$M_{\text{mol}}$ & Mixture or pure-fluid molar mass & $\text{kg/mol}$ \\
+$Ma$ & Bulk axial Mach number $v / c$ & $-$ \\
+$N$ & Number of staggered pressure/temperature nodes ($40$) & $-$ \\
+$n_P, n_T$ & PVT lookup grid dimensions along pressure and temperature ($50 \times 50$) & $-$ \\
+$P, P_i$ & Static absolute gas pressure (node $i$) & $\text{Pa}$ \\
+$p_{0,k}$ & Forecast-origin ($\tau = 0$) anchor pressure for channel $k$ & $\text{Pa}$ \\
+$\Delta P_k(\tau)$ & Target pressure excursion $P_k(t_0 + \tau) - p_{0,k}$ & $\text{Pa}$ \\
+$P_{\text{trip}}$ & Contractual HRM plant-trip floor ($40\text{ barg} = 4\,101\,325\text{ Pa}$) & $\text{Pa}$ \\
+$R_u, R_{\text{spec}}$ & Universal ($8.31446\text{ J/(mol}\cdot\text{K)}$) and specific ($R_u/M_{\text{mol}}$) gas constants & $\text{J/(mol}\cdot\text{K)}, \text{J/(kg}\cdot\text{K)}$ \\
+$Re$ & Pipe Reynolds number $|\mdot|D / (A\mu)$ & $-$ \\
+$s$ & Normalised axial coordinate $x / L \in [0, 1]$ & $-$ \\
+$t, t_{\text{end}}$ & Simulation elapsed time and horizon ($324\,000\text{ s}$) & $\text{s}$ \\
+$t_{\text{crit}}, t_{\text{rec}}$ & Derived critical-pressure breach time and $95\%$ linepack recovery time & $\text{s}$ \\
+$T, T_i$ & Thermodynamic gas temperature (node $i$) & $\text{K}$ \\
+$u, v$ & Local normalized bilinear cell coordinates on $[0,1]^2$ (Ch.~\ref{ch:pvt}); $v$ also gas velocity & $-$, $\text{m/s}$ \\
+$V_{\text{node}}$ & Discrete nodal control volume $A\,\Delta x$ & $\text{m}^3$ \\
+$x_i, z_i$ & Axial distance from KBA and centreline elevation above sea level & $\text{m}$ \\
+$\Delta x, \Delta z_i$ & Uniform node spacing $L/(N-1)$ and segment elevation change $z_{i+1}-z_i$ & $\text{m}$ \\
+$\mathbf{y}(t)$ & Coupled semi-discrete ODE state vector $[P_0,\dots,P_{N-1},\mdot_0,\dots,\mdot_{N-2}]^{\mathsf{T}}$ & $\text{Pa},\ \text{kg/s}$ \\
+$Z$ & Real-gas compressibility factor $P / (\rho R_{\text{spec}} T)$ & $-$ \\
+\midrule
+\multicolumn{3}{l}{\textbf{Greek Symbols}}\\
+$\alpha(\delta,\tau,\mathbf{x})$ & Dimensionless molar Helmholtz free energy in CoolProp HEOS & $-$ \\
+$\alpha_\varepsilon$ & Dimensionless wall-roughness sweep multiplier (\texttt{roughness\_multiplier}) & $-$ \\
+$\varepsilon$ & Absolute internal pipe-wall hydraulic roughness ($7.47\times 10^{-5}\text{ m}$) & $\text{m}$ \\
+$\varepsilon_{\text{inlet}}, \varepsilon_{\text{drift}}$ & Equivalent constant inlet flowmeter bias ($-b/3600$) & $\text{kg/s}$ \\
+$\kappa_T$ & Isothermal compressibility $\rho^{-1}(\partial\rho/\partial P)_T$ & $\text{Pa}^{-1}$ \\
+$\mu$ & Dynamic (shear) gas viscosity & $\text{Pa}\cdot\text{s}$ \\
+$\nu_{\text{CFL}}$ & Acoustic Courant--Friedrichs--Lewy number $c_{\text{eff}}\Delta t / \Delta x$ & $-$ \\
+$\rho, \bar{\rho}_i$ & Real-gas mass density (nodal or segment-midpoint average) & $\text{kg/m}^3$ \\
+$\sigma(x)$ & Standard logistic sigmoid $(1 + e^{-x})^{-1}$ & $-$ \\
+$\tau$ & Window-relative time coordinate $\tilde{t} - t_0 \in [-H_s, F_s]$ & $\text{s}$ \\
+\bottomrule
+\end{longtable}

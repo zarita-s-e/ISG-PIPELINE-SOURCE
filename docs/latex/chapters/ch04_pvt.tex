@@ -1,0 +1,206 @@
+\chapter{Real-Gas Thermodynamics and PVT Lookup Tables}\label{ch:pvt}
+
+\section{Why Offline HEOS Tabulation Is Necessary}
+At KBA--HRM operating pressures ($40\text{--}75\text{ bar}$) and temperatures
+($288\text{--}325\text{ K}$), natural gas deviates substantially from ideal-gas
+behaviour ($Z \approx 0.86\text{--}0.91$). Invoking a multi-parameter Helmholtz-energy
+equation of state directly inside the transient ODE right-hand side would require
+solving nonlinear density-root iterations at $N$ nodes and $N-1$ segments on every
+Runge--Kutta stage (tens of thousands of evaluations per scenario). Instead, the system
+decouples thermodynamics into:
+\begin{enumerate}[nosep]
+\item \textbf{Offline Pre-Tabulation} (\src{engine/PVT_lookup.py} for pure fluids and
+      \src{engine/PVT_lookup_multicomponent.py} for multi-component mixtures), storing
+      four state surfaces on a uniform $(P,T)$ Cartesian grid in compressed
+      \texttt{.npz} format; and
+\item \textbf{Online $O(1)$ Uniform Bilinear Interpolation}
+      (\src{engine/properties.py:36}) compiled to native SIMD-capable machine code via
+      Numba \texttt{@njit(cache=True)}.
+\end{enumerate}
+
+\section{Helmholtz Energy Equation of State (CoolProp HEOS)}
+CoolProp's \texttt{HEOS} backend \cite{bell2014coolprop} implements the GERG-2008 /
+wide-range multi-fluid Helmholtz formulation \cite{kunz2012gerg2008}, in which the
+molar dimensionless Helmholtz free energy $\alpha$ of an $N_c$-component mixture with
+mole fractions $\mathbf{x} = (x_1,\dots,x_{N_c})$ is decomposed into an ideal-gas part
+$\alpha^0$ and a residual part $\alpha^{\text{r}}$:
+\begin{equation}\label{eq:heos_general}
+  \alpha(\delta, \tau, \mathbf{x})
+  = \alpha^0(\rho_m, T, \mathbf{x}) + \alpha^{\text{r}}(\delta, \tau, \mathbf{x}),
+  \qquad
+  \delta = \frac{\rho_m}{\rho_{r}(\mathbf{x})}, \quad
+  \tau = \frac{T_{r}(\mathbf{x})}{T},
+\end{equation}
+where $\rho_m = \rho / M$ is molar density, $M = \sum_{k=1}^{N_c} x_k M_k$ is mixture
+molar mass $[\text{kg/mol}]$, and $\rho_r(\mathbf{x}), T_r(\mathbf{x})$ are
+composition-dependent reducing functions. Pressure $P$, mass density $\rho$, and the
+exact analytical isothermal compressibility derivative $(\partial\rho/\partial P)_T$
+follow directly from first and second partial derivatives of $\alpha^{\text{r}}$ with
+respect to $\delta$.
+
+\subsection{Composition Normalisation}
+User-supplied gas chromatograph compositions $\{c_k\}$ may be entered in mole percent
+or unnormalised fractions and may contain zero-valued trace species. Both
+\texttt{build\_heos\_mix\_string} and \texttt{normalize\_composition} strip non-positive
+entries and normalise strictly to unit sum:
+\begin{equation}\label{eq:comp_norm}
+  x_k = \frac{c_k}{\sum_{j:\,c_j > 0} c_j} \quad \text{for all } c_k > 0, \qquad
+  \sum_{k} x_k = 1.
+\end{equation}
+\impl{engine/PVT_lookup_multicomponent.py:50-53, engine/utils.py:97-132}
+
+\subsection{Multicomponent Property Evaluation}
+In \texttt{compute\_props\_heos} and the parallel worker \texttt{\_compute\_pressure\_slice},
+CoolProp's low-level \texttt{AbstractState("HEOS", mix\_string)} is instantiated once
+per isobar, updated with \texttt{state.update(CP.PT\_INPUTS, P, T)}, and queried for
+exact analytical state properties:
+\begin{align}
+  \rho(P,T) &= \texttt{state.rhomass()},
+  \label{eq:heos_rho}\\
+  \left(\frac{\partial \rho}{\partial P}\right)_{\!T}(P,T)
+  &= \texttt{state.first\_partial\_deriv(CP.iDmass, CP.iP, CP.iT)},
+  \label{eq:heos_drhodp}\\
+  \mu(P,T) &= \texttt{state.viscosity()},
+  \label{eq:heos_mu}\\
+  Z(P,T) &= \frac{P}{\rho(P,T)\,R_{\text{spec}}\,T}, \qquad
+  R_{\text{spec}} = \frac{R_u}{M},
+  \label{eq:heos_z}
+\end{align}
+\impl{engine/PVT_lookup_multicomponent.py:69-85,119-136}
+where $R_u = \texttt{CP.PropsSI('GAS\_CONSTANT', 'Methane')} = 8.314462618\text{ J/(mol}\cdot\text{K)}$
+and $M = \texttt{state.molar\_mass()}$. Using \texttt{first\_partial\_deriv} in
+\eqref{eq:heos_drhodp} avoids finite-difference truncation noise in capacitance $C_i$.
+By sweeping temperature $T_j$ along fixed isobars $P_i$ inside
+\texttt{multiprocessing.Pool} (\src{engine/PVT_lookup_multicomponent.py:208-267}), each
+worker reuses a single compiled \texttt{AbstractState} object across all $n_T$ points.
+
+\subsection{Pure-Fluid Property Evaluation}
+For single-component fluids (\src{engine/PVT_lookup.py}), \texttt{compute\_properties\_at\_point}
+queries high-level \texttt{PropsSI} calls and obtains $(\partial\rho/\partial P)_T$
+from isothermal compressibility $\kappa_T = \frac{1}{\rho}\left(\frac{\partial\rho}{\partial P}\right)_T$:
+\begin{align}\label{eq:pure_drhodp}
+  \rho &= \texttt{PropsSI('D','P',P,'T',T,fluid)}, \nonumber\\
+  \kappa_T &= \texttt{PropsSI('isothermal\_compressibility','P',P,'T',T,fluid)}, \qquad
+  \left(\frac{\partial\rho}{\partial P}\right)_{\!T} = \rho\,\kappa_T,
+\end{align}
+\impl{engine/PVT_lookup.py:121-162}
+with $R_{\text{spec}} = \texttt{PropsSI('GAS\_CONSTANT',fluid)} / \texttt{PropsSI('M',fluid)}$
+(matching \texttt{FluidConfig} property \texttt{specific\_gas\_constant} in
+\src{engine/data_structures.py:125-132}).
+
+\subsection{Phase-Envelope NaN Infilling}
+Near the two-phase cricondenbar/cricondentherm boundary, HEOS flash updates can fail
+to converge and return \texttt{NaN}. Both generators repair invalid grid entries via
+nearest-neighbour Euclidean distance transform on grid index coordinates using
+\texttt{scipy.ndimage.distance\_transform\_edt}:
+\begin{equation}\label{eq:edt_infill}
+  G_{i,j} \leftarrow G_{i^*(i,j),\, j^*(i,j)}, \qquad
+  (i^*, j^*) = \operatorname*{arg\,min}_{(p,q):\,G_{p,q}\text{ finite}}
+  \sqrt{(i-p)^2 + (j-q)^2}.
+\end{equation}
+\impl{engine/PVT_lookup.py:194-221, engine/PVT_lookup_multicomponent.py:269-294}
+
+\section{Shipped KBA--HRM Mixture Table and Schema}
+Each \texttt{.npz} archive contains seven keys: 1D uniform axes \texttt{P\_grid}
+($\mathbb{R}^{n_P}$, Pa) and \texttt{T\_grid} ($\mathbb{R}^{n_T}$, K), 2D float64
+matrices \texttt{rho\_grid}, \texttt{viscosity\_grid}, \texttt{drho\_dp\_grid}, and
+\texttt{z\_factor\_grid} (all of shape $n_P \times n_T$), plus a JSON string
+\texttt{metadata} (\src{engine/PVT_lookup_multicomponent.py:296-331}).
+
+The production lookup table shipped in
+\src{lookup_tables/gas_properties_mixture_Methane_96.4pct_Nitrogen_2.2pct_Ethane_1.2pct_table.npz}
+covers $P \in [10^5,\, 10^7]\text{ Pa}$ ($1\text{--}100\text{ bar}$, $n_P = 50$,
+$\Delta P = 202\,040.82\text{ Pa}$) and $T \in [230,\, 350]\text{ K}$
+($-43.15\text{ to }76.85\,^\circ\text{C}$, $n_T = 50$, $\Delta T = 2.44898\text{ K}$).
+Although its metadata records \texttt{"failed\_points": 0} out of $2\,500$, direct
+inspection of the archive reveals $0$ \texttt{NaN} entries in \texttt{rho\_grid},
+\texttt{drho\_dp\_grid}, and \texttt{z\_factor\_grid}, alongside $418$ \texttt{NaN}
+entries in \texttt{viscosity\_grid} inside the two-phase dome ($T \le 288.78\text{ K}$
+near $P \approx 39.4\text{ bar}$). This occurs because \texttt{state.viscosity()} in
+\texttt{\_compute\_pressure\_slice} (\src{engine/PVT_lookup_multicomponent.py:128-138})
+returns \texttt{NaN} inside the two-phase envelope \emph{without raising an exception},
+leaving \texttt{failed\_points == 0}; whereas standalone CLI execution
+(\src{PVT_lookup_multicomponent.py:598}) invokes \texttt{handle\_invalid\_points()}
+unconditionally, the GUI worker threads (\src{GUI/threads.py:55,118}) guard execution behind
+\texttt{if generator.failed\_points > 0}, skipping NaN repair. Table~\ref{tab:gas_comp}
+lists its normalised 10-component composition alongside representative interpolated
+properties at KBA--HRM conditions.
+
+\begin{table}[htbp]
+\centering
+\caption{Normalised molar composition of the KBA--HRM sales gas in the shipped HEOS lookup table and evaluated properties at representative pipeline conditions.}
+\label{tab:gas_comp}
+\small
+\begin{tabular}{lr@{\hspace{2em}}lll}
+\toprule
+Component (CoolProp ID) & Mole fraction $x_k$ & State $(P, T)$ & Property & Value \\
+\midrule
+Methane ($\text{CH}_4$) & $0.9639300$ & $6.8\text{ MPa},\, 305\text{ K}$ & $\rho$ & $49.291\text{ kg/m}^3$ \\
+Nitrogen ($\text{N}_2$) & $0.0218507$ & (mid-line avg.) & $(\partial\rho/\partial P)_T$ & $7.942 \times 10^{-6}\text{ s}^2/\text{m}^2$ \\
+Ethane ($\text{C}_2\text{H}_6$) & $0.0121637$ & & $c = (\partial\rho/\partial P)_T^{-1/2}$ & $354.84\text{ m/s}$ \\
+Propane ($\text{C}_3\text{H}_8$) & $0.0014404$ & & $\mu$ & $1.292 \times 10^{-5}\text{ Pa}\cdot\text{s}$ \\
+IsoButane ($i\text{-C}_4\text{H}_{10}$) & $0.0001751$ & & & \\
+\cmidrule{3-5}
+n-Butane ($n\text{-C}_4\text{H}_{10}$) & $0.0001630$ & $6.5\text{ MPa},\, 291\text{ K}$ & $\rho$ & $50.328\text{ kg/m}^3$ \\
+CarbonDioxide ($\text{CO}_2$) & $0.0001560$ & (near HRM) & $(\partial\rho/\partial P)_T$ & $8.659 \times 10^{-6}\text{ s}^2/\text{m}^2$ \\
+Isopentane ($i\text{-C}_5\text{H}_{12}$) & $0.0000660$ & & $c = (\partial\rho/\partial P)_T^{-1/2}$ & $339.83\text{ m/s}$ \\
+n-Hexane ($n\text{-C}_6\text{H}_{14}$) & $0.0000350$ & & $\mu$ & $1.249 \times 10^{-5}\text{ Pa}\cdot\text{s}$ \\
+n-Pentane ($n\text{-C}_5\text{H}_{12}$) & $0.0000200$ & & & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Runtime Interpolation Schemes}
+
+\subsection{Engine \texorpdfstring{$O(1)$}{O(1)} Clamped Uniform Bilinear Kernel}
+At simulation startup, \texttt{create\_property\_functions\_from\_npz} loads
+\texttt{rho\_grid}, \texttt{drho\_dp\_grid}, and \texttt{viscosity\_grid} as
+C-contiguous \texttt{float64} arrays, extracts uniform grid step sizes
+$\Delta P = P_{\text{grid}}[1] - P_{\text{grid}}[0]$ and
+$\Delta T = T_{\text{grid}}[1] - T_{\text{grid}}[0]$, and returns three closures
+\texttt{rho\_func}, \texttt{drho\_dp\_func}, and \texttt{viscosity\_func}
+(\src{engine/properties.py:161-225}). Note that \texttt{z\_factor\_grid} is stored in
+the \texttt{.npz} archive for plotting and validation, whereas runtime solver closures
+use $\rho$, $(\partial\rho/\partial P)_T$, and $\mu$ directly.
+
+Each closure delegates to the Numba-compiled kernel
+\texttt{bilinear\_interp\_2d\_uniform(P, T, grid, P\_min, dP, nP, T\_min, dT, nT)},
+which computes cell indices $(i_P, i_T)$ and local coordinates $(u, v) \in [0,1]^2$ in
+$O(1)$ arithmetic without binary search, clamping out-of-range queries flatly to the
+table boundary ($P_{\max} = P_{\min} + (n_P-1)\Delta P$, $T_{\max} = T_{\min} + (n_T-1)\Delta T$):
+\begin{equation}\label{eq:bilinear_index}
+  (i_P, u) =
+  \begin{cases}
+    (0,\, 0), & P \le P_{\min},\\
+    (n_P - 2,\, 1), & P \ge P_{\max},\\
+    \big(\lfloor \tilde{p} \rfloor,\, \tilde{p} - \lfloor \tilde{p} \rfloor\big), &
+      P_{\min} < P < P_{\max},\ \tilde{p} = \dfrac{P - P_{\min}}{\Delta P},
+  \end{cases}
+\end{equation}
+\impl{engine/properties.py:61-74}
+with an identical mapping $(i_T, v)$ along temperature (\src{engine/properties.py:77-90},
+including an integer guard $i_P \ge n_P - 1 \Rightarrow (n_P - 2, 1)$ against
+floating-point round-off at $P \to P_{\max}^-$). The interpolated value is the
+standard tensor-product bilinear blend of the four surrounding grid corners:
+\begin{equation}\label{eq:bilinear_blend}
+  \hat{G}(P,T) = (1-u)(1-v)\,G_{i_P, i_T}
+               + u(1-v)\,G_{i_P+1, i_T}
+               + (1-u)v\,G_{i_P, i_T+1}
+               + uv\,G_{i_P+1, i_T+1}.
+\end{equation}
+\impl{engine/properties.py:93-103}
+
+\subsection{Auxiliary SciPy Interpolator in \texttt{pvt\_helpers.py}}
+For offline transient linepack calibration (\src{engine/geo_kc_calibration.py}),
+\texttt{load\_density\_interpolator} constructs a
+\texttt{scipy.interpolate.RegularGridInterpolator((P\_grid, T\_grid), rho\_grid, method='linear', bounds\_error=False, fill\_value=None)},
+and \texttt{compute\_density(interpolator, P\_bar, T\_degC)} converts inputs via
+\begin{equation}\label{eq:pvt_helpers_conv}
+  P_{\text{Pa}} = P_{\text{bar}} \times 10^5, \qquad
+  T_{\text{K}} = T_{^\circ\text{C}} + 273.15.
+\end{equation}
+\impl{engine/pvt_helpers.py:18-86}
+Unlike \texttt{bilinear\_interp\_2d\_uniform} (which clamps at table edges),
+\texttt{fill\_value=None} in \texttt{RegularGridInterpolator} performs linear
+extrapolation outside $[P_{\min}, P_{\max}] \times [T_{\min}, T_{\max}]$; within the
+interior, both methods evaluate the identical bilinear surface \eqref{eq:bilinear_blend}.

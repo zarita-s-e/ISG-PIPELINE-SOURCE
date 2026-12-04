@@ -1,0 +1,184 @@
+\chapter{ML Dataset Preparation for Surrogate Models}\label{ch:ml}
+
+Phase~2 (\texttt{python -m data\_generation prepare-ml}, orchestrated by
+\texttt{run\_prepare\_ml} in \src{data_generation/ml_prep/ml_prep.py:434-488}) transforms
+raw irregular-time ODE trajectories into leakage-free, uniform-cadence, conditioned
+sequence-to-sequence learning examples tailored for deep neural surrogates (Transformers,
+LSTMs, Temporal Convolutional Networks, or 1D Neural Operators).
+
+\section{Conditioned Sequence-to-Sequence Surrogate Problem}
+Let $t_0$ denote a forecast origin along an accepted scenario. Given:
+\begin{enumerate}[nosep]
+\item \textbf{Observed Past Context} $\mathbf{X}_{\text{hist}} \in \mathbb{R}^{L_H \times d_h}$
+      over $\tau \in [-H,\, 0]$ ($H = 60\text{ min}$, $L_H = 61$ steps at $\Delta t_{\text{ML}} = 60\text{ s}$)
+      comprising boundary pressures, flows, temperatures, linepack, and net boundary flow;
+\item \textbf{Future Prescribed Boundary Controls} $\mathbf{U}_{\text{fut}} \in \mathbb{R}^{L_F \times 4}$
+      over $\tau \in (0,\, F]$ ($F = 1440\text{ min} = 24\text{ h}$, $L_F = 1440$ steps)
+      comprising planned/dispatch flows and boundary temperatures
+      $(\mdot_{\text{in}}, \mdot_{\text{out}}, T_{\text{in}}, T_{\text{out}})$; and
+\item \textbf{Static Physical Conditioning \& Anchor Pressures}
+      $\mathbf{c} = (\alpha_\varepsilon, k_c, \varepsilon_{\text{drift}})$ and
+      $\mathbf{p}_0 = \big(P_{\text{in}}(t_0), P_{\text{out}}(t_0), P_0(t_0), \dots, P_{N-1}(t_0)\big)$,
+\end{enumerate}
+the surrogate model predicts the \textbf{Future Hydraulic Response}
+$\mathbf{Y}_{\text{fut}} \in \mathbb{R}^{L_F \times d_y}$ containing pressure changes
+$\Delta P_k(\tau) = P_k(t_0 + \tau) - P_k(t_0)$ across boundaries and all $N$ spatial
+nodes, together with linepack $M(t_0 + \tau)$ and net flow.
+
+\section{Stratified Scenario-Level Splitting (\texttt{assign\_splits})}
+Splitting individual sliding windows at random across train/validation/test would leak
+overlapping 24-hour trajectories between splits. Instead, \texttt{assign\_splits}
+(\src{data_generation/ml_prep/ml_prep.py:23-95}) partitions at the \emph{scenario} level
+with target fractions $(f_{\text{tr}}, f_{\text{val}}, f_{\text{te}}) = (0.70, 0.15, 0.15)$
+(\src{data_generation/configs/windows.yaml:5-7}, normalised to sum to $1$).
+
+To preserve joint event-and-history diversity, a hierarchical stratification key is
+constructed with two small-sample fallbacks:
+\begin{equation}\label{eq:strat_key}
+  \kappa(s) =
+  \begin{cases}
+    \texttt{scenario\_family}(s) \mathbin{\Vert} \texttt{"\_"} \mathbin{\Vert} \texttt{history\_pattern}(s),
+      & \text{if stratum count } \ge 3,\\
+    \texttt{scenario\_family}(s), & \text{else if family count } \ge 3,\\
+    \texttt{"Other"}, & \text{otherwise.}
+  \end{cases}
+\end{equation}
+\impl{data_generation/ml_prep/ml_prep.py:43-56}
+Within each stratum of size $n$, integer allocations are rounded via
+$n_{\text{tr}} = \operatorname{round}(f_{\text{tr}} n)$ and
+$n_{\text{val}} = \operatorname{round}(f_{\text{val}} n)$, enforcing at least $1$ sample
+per split whenever $n \ge 3$ (borrowing $1$ from train to test if $n \ge 4$ and
+$n_{\text{te}} = 0$, \src{ml_prep.py:62-76}). Post-split balance is audited by
+\texttt{validate\_split\_distributions} (\src{ml_prep.py:271-306}, warning if any family's
+split share deviates by $>2.5\%$ and $>\max(3,\, 0.05\,n_{\text{split}})$ scenarios), and
+trajectories are linked into \texttt{<out>/\{train,validation,test\}/trajectories/} via
+POSIX symbolic links with \texttt{shutil.copy2} fallback (\src{ml_prep.py:117-129}).
+
+\section{Derived Physics Features, Safety Labels, and Metering-Drift Injection}
+Two preprocessing enrichments are applied before normalisation and windowing:
+\begin{enumerate}[nosep]
+\item \textbf{Uncompensated Flowmeter Drift Simulation:} Both
+      \texttt{compute\_and\_save\_normalization} (\src{ml_prep.py:238-239}) and
+      \texttt{\_process\_single\_window\_scenario} (\src{ml_prep.py:352-353}) add the
+      scenario's sampled \texttt{inlet\_drift\_kg\_s} onto \texttt{inlet\_flow\_kg\_s}:
+      \begin{equation}\label{eq:ml_drift_inject}
+        \mdot_{\text{in}}^{\text{obs}}(t) = \mdot_{\text{in}}^{\text{true}}(t) + \varepsilon_{\text{drift}},
+      \end{equation}
+      \impl{data_generation/ml_prep/ml_prep.py:238-239,352-353}
+      while \texttt{runner.py:281-285} simulates the physics with \texttt{drift\_info['enabled'] = False}
+      (true physical flow). Thus, the ML model observes biased meter readings
+      $\mdot_{\text{in}}^{\text{obs}}(t)$ alongside conditioning scalar
+      $\texttt{cond\_inlet\_drift\_kg\_s} = \varepsilon_{\text{drift}}$ (or learns to infer
+      real linepack evolution under biased telemetry).
+\item \textbf{Derived Feature \& Sequence-Level Safety Labels:}
+      \texttt{compute\_derived\_features} appends instantaneous mass imbalance
+      \begin{equation}\label{eq:net_flow_feat}
+        \texttt{net\_boundary\_flow\_kg\_s}(t) = \mdot_{\text{in}}(t) - \mdot_{\text{out}}(t),
+      \end{equation}
+      \impl{data_generation/ml_prep/ml_prep.py:162-181}
+      while \src{data_generation/ml_prep/derived_labels.py} computes two scalar scenario
+      labels merged into \texttt{ml\_manifest.parquet}:
+      \begin{align}
+        t_{\text{crit}} &= \min\big\{t_k : P_{\text{out}}(t_k) < P_{\text{trip}}\big\},
+        \quad P_{\text{trip}} = 40.0\times 10^5 + 101\,325 = 4\,101\,325\text{ Pa},
+        \label{eq:label_tcrit}\\
+        t_{\text{rec}} &= \min\big\{t_k \ge t_{\text{drop}} : M(t_k) \ge 0.95\,M_{\text{nom}}\big\},
+        \quad t_{\text{drop}} = \min\big\{t_j : M(t_j) < 0.95\,M_{\text{nom}}\big\},
+        \label{eq:label_trec}
+      \end{align}
+      \impl{data_generation/ml_prep/derived_labels.py:15-56}
+      where $M_{\text{nom}} = 28\,300\,115.6\text{ kg}$ (\src{validation.yaml:22}),
+      returning \texttt{None} when the threshold is never crossed.
+\end{enumerate}
+
+\section{Leakage-Free Training Normalisation (\texttt{normalization.json})}
+\texttt{compute\_and\_save\_normalization} (\src{data_generation/ml_prep/ml_prep.py:217-269})
+concatenates \textbf{exclusively} the \texttt{train}-split trajectories, applies
+\eqref{eq:ml_drift_inject}--\eqref{eq:net_flow_feat}, and computes six summary statistics
+for every numeric column $c \notin \{\texttt{time\_s}, \texttt{time}\}$:
+\begin{equation}\label{eq:norm_stats}
+  \mu_c = \operatorname{mean}(x_c), \quad
+  \sigma_c = \operatorname{std}(x_c), \quad
+  x_{c,\min}, \quad x_{c,\max}, \quad
+  p_{05}(x_c) = Q_{0.05}(x_c), \quad
+  p_{95}(x_c) = Q_{0.95}(x_c),
+\end{equation}
+\impl{data_generation/ml_prep/ml_prep.py:253-268}
+persisting them to \texttt{<out>/metadata/normalization.json}. Window Parquet files
+themselves are intentionally stored in unnormalised physical SI units
+(\texttt{generate\_windows} and \texttt{save\_windows} perform no in-place feature
+scaling; note also that \src{windows.yaml:8-9} configures \texttt{noise.enabled: false}),
+allowing downstream PyTorch \texttt{Dataset} loaders to apply z-score
+$(x - \mu_c)/\sigma_c$ or robust inter-quantile $(x - p_{05})/(p_{95} - p_{05})$ scaling
+on the fly from \texttt{normalization.json}.
+
+\section{Causal Resampling, Windowing, \texorpdfstring{$p_0$}{p0} Deltas, and Balancing}
+Inside \texttt{generate\_windows} (\src{data_generation/ml_prep/windows.py:112-292}),
+each trajectory is converted into sliding windows through five exact steps:
+\begin{enumerate}[nosep]
+\item \textbf{Causal Uniform Resampling:} Because \texttt{solve\_ivp} outputs adaptive
+      non-uniform timestamps $\{t_k\}$, the trajectory is resampled onto the uniform grid
+      $\tilde{t}_m = t_{\min} + m\,\Delta t_{\text{ML}}$ ($\Delta t_{\text{ML}} = 60\text{ s}$)
+      via \texttt{pd.merge\_asof(..., direction="backward")}:
+      \begin{equation}\label{eq:causal_resample}
+        \tilde{\mathbf{x}}(\tilde{t}_m) = \mathbf{x}\big(\max\{t_k \le \tilde{t}_m\}\big),
+      \end{equation}
+      \impl{data_generation/ml_prep/windows.py:145-159}
+      strictly preventing future ODE states ($t_k > \tilde{t}_m$) from leaking backward
+      across sharp step transitions.
+\item \textbf{Sliding Window Slicing \& Relative Clock:} Letting $H_s = 60 H = 3600\text{ s}$,
+      $F_s = 60 F = 86\,400\text{ s}$, and stride $\Delta_{\text{str}} = 60 \times 15 = 900\text{ s}$,
+      the forecast origin $t_0$ steps from $t_{\min} + H_s$ to $t_{\max} - F_s$ by
+      $\Delta_{\text{str}}$. At each $t_0$ (with $\epsilon = 10^{-6}\text{ s}$ tolerance
+      guards), time is re-zeroed to $\tau = \tilde{t} - t_0$:
+      \begin{equation}\label{eq:window_masks}
+        \mathcal{I}_{\text{hist}}(t_0) = \big\{\tilde{t} \in [t_0 - H_s - \epsilon,\, t_0 + \epsilon]\big\},
+        \qquad
+        \mathcal{I}_{\text{fut}}(t_0) = \big\{\tilde{t} \in (t_0 + \epsilon,\, t_0 + F_s + \epsilon]\big\}.
+      \end{equation}
+      \impl{data_generation/ml_prep/windows.py:167-203}
+\item \textbf{$p_0$-Anchored Delta-Pressure Target Formulation:} Absolute pipeline
+      pressures span $40\text{--}75\text{ bar}$, whereas short-horizon evolutions around
+      $t_0$ can be fractions of a bar. For every pressure column
+      $P_k \in \{\texttt{inlet\_pressure\_Pa}, \texttt{outlet\_pressure\_Pa},
+      \texttt{P\_node\_0}, \dots, \texttt{P\_node\_39}\}$, the anchor $p_{0,k} = P_k(\tau = 0)$
+      is recorded from the final history row (\src{windows.py:213-217}) and replaced in
+      the future target frame by its relative excursion:
+      \begin{equation}\label{eq:delta_pressure}
+        \Delta P_k(\tau) = P_k(t_0 + \tau) - P_k(t_0) \qquad (\tau > 0), \qquad
+        \hat{P}_k(t_0 + \tau) = p_{0,k} + \widehat{\Delta P}_k(\tau).
+      \end{equation}
+      \impl{data_generation/ml_prep/windows.py:75-95,222}
+\item \textbf{Spatial Feature Pruning \& Three-Partition Serialisation:} Internal spatial
+      columns (\texttt{P\_node\_*}, \texttt{F\_seg\_*}, \texttt{T\_node\_*}) are dropped
+      from \texttt{history} (simulating real SCADA where only station endpoints KBA/HRM
+      are metered!), while \texttt{F\_seg\_*} and \texttt{T\_node\_*} are dropped from
+      \texttt{target} (\src{windows.py:229-233}), retaining \texttt{delta\_P\_node\_*}
+      for full-field pressure supervision. In \texttt{save\_windows}
+      (\src{windows.py:295-370}), each window is written as three tagged row partitions
+      inside \texttt{<scenario\_id>\_windows.parquet}: \texttt{"history"},
+      \texttt{"future\_prescribed\_inputs"} ($\tau, \mdot_{\text{in}}, \mdot_{\text{out}}, T_{\text{in}}, T_{\text{out}}$),
+      and \texttt{"future\_responses"} ($\tau$, $\Delta P_{\text{in}}$, $\Delta P_{\text{out}}$,
+      $\Delta P_{\text{node\_0..39}}$, $M$, $\mdot_{\text{net}}$), stamped with
+      \texttt{cond\_*} and \texttt{p0\_*} metadata columns.
+\item \textbf{Transient Regime Classification \& Steady-State Downsampling:} Defining
+      future pressure swing $\Delta P_{\text{rng}} = \max_\tau \Delta P_{\text{in}}(\tau) - \min_\tau \Delta P_{\text{in}}(\tau)$
+      and maximum boundary flow swing
+      $\Delta \mdot_{\text{rng}} = \max_{f \in \{\text{in},\text{out}\}}(\max_\tau \mdot_f - \min_\tau \mdot_f)$,
+      each window is classified as
+      \begin{equation}\label{eq:window_class}
+        \text{class}(w) =
+        \begin{cases}
+          \texttt{heavy\_transient}, & \Delta P_{\text{rng}} > 300\,000\text{ Pa}\ (3\text{ bar}) \ \lor\ \Delta \mdot_{\text{rng}} > 15.0\text{ kg/s},\\[3pt]
+          \texttt{steady\_state}, & \Delta P_{\text{rng}} < 50\,000\text{ Pa}\ (0.5\text{ bar}) \ \land\ \Delta \mdot_{\text{rng}} \le 5.0\text{ kg/s},\\[3pt]
+          \texttt{mild\_transient}, & \text{otherwise.}
+        \end{cases}
+      \end{equation}
+      \impl{data_generation/ml_prep/windows.py:241-262}
+      To prevent quiescent segments from dominating gradient updates, non-stable
+      \texttt{steady\_state} windows are retained only with probability
+      $p_{\text{keep}} = \texttt{keep\_steady\_state\_ratio} = 0.05$ ($5\%$, seeded by
+      scenario seed; \src{windows.py:266-275}), and post-extraction class balance across
+      splits is checked within $\pm 15\%$ by \texttt{validate\_window\_distributions}
+      (\src{ml_prep.py:308-337}).
+\end{enumerate}

@@ -1,0 +1,92 @@
+\chapter{Graphical User Interfaces and Visualisation Suite}\label{ch:gui}
+
+The repository provides two complementary visual environments: (i) a desktop engineering
+workbench in \src{GUI/} for interactive pipeline simulation, PVT generation, and field
+calibration, and (ii) two browser-based Streamlit applications in \src{data_generation/}
+for synthetic campaign configuration and DuckDB-backed ML dataset exploration.
+
+\section{PyQt6 Desktop Engineering Workbench (\texttt{GUI/})}
+
+\subsection{Mixin Window Architecture and Readiness Engine}
+Launched from \src{GUI.py:1-12} via \src{GUI/main.py:13-36}, \texttt{PipelineSimulatorGUI}
+(\src{GUI/main_window.py:73}) combines a left multi-tab input panel with a right
+real-time readiness checklist and telemetry console (\src{main_window.py:315-906}).
+Eight specialised tab mixins modularise the interface:
+\begin{enumerate}[nosep]
+\item \textbf{Pipeline Tab (\src{GUI/tabs/pipeline.py}):} Configures $L$, $D$, roughness
+      $\varepsilon$ [mm], node count $N$, and interactive CSV/table editing of surveyed
+      elevation $(x, z)$ coordinates (validated for monotonicity and range in
+      \src{main_window.py:1019-1045}).
+\item \textbf{Fluid / PVT Tab (\src{GUI/tabs/fluid.py}) \& \texttt{CompositionDialog} (\src{GUI/dialogs.py:17}):}
+      Selects pure CoolProp fluids or opens a 21-species CoolProp HEOS gas-chromatograph
+      modal dialog (\src{dialogs.py:37-43}, pre-populated with 15 ISG default keys at
+      \texttt{:46-62}) with live mole-fraction sum normalisation, launches offline HEOS
+      table generation, and opens interactive Plotly 3D surface / 2D contour HTML files
+      (\src{main_window.py:1847-2039}).
+\item \textbf{Simulation Tab (\src{GUI/tabs/simulation.py}):} Sets initial KBA/HRM
+      pressures [barg], temperatures [$^\circ$C], mass flow [kg/s], HRM trip floor
+      [barg], horizon $t_{\text{end}}$ [h], start \texttt{QDateTime}, and ODE tolerances
+      $(\text{rtol}, \text{atol}, \Delta t_{\max})$.
+\item \textbf{Boundary Conditions Tab (\src{GUI/tabs/boundary.py}):} Switches between
+      dimensionless \texttt{multiplier} schedules, \texttt{absolute} kg/s setpoint tables
+      (with global or per-row ramp durations and timestamp sorting), and direct SCADA
+      \texttt{csv} time-series ingestion (\src{data/KBA-HRM - KBA.csv} and
+      \src{data/KBA-HRM - HRM.csv}).
+\item \textbf{Steady State Matching Tab (\src{GUI/tabs/steady_state.py}):} Multi-row DCS
+      table and optimizer bounds $[\varepsilon_{\min}, \varepsilon_{\max}]$ for automatic
+      roughness calibration \eqref{eq:ss_calibration_obj}, auto-populating the Pipeline
+      tab roughness spinbox upon convergence (\src{steady_state.py:256}).
+\item \textbf{Transient Matching Tab (\src{GUI/tabs/transient.py}):} Loads
+      \src{data/TRANSIENT.csv}, configures spatial segment count $N_{\text{seg}}$, solves
+      \eqref{eq:geo_ols} for $(k_c, b, \varepsilon_{\text{inlet}})$, imports/exports
+      \texttt{kc\_model.json}, and provides independent checkboxes to activate $k_c$
+      capacitance scaling and inlet drift compensation in subsequent simulations.
+\item \textbf{Results Tab (\src{GUI/tabs/results.py}) \& Plotting Engine (\src{engine/plotting.py}):}
+      Dispatches selective or batch rendering of 18 Matplotlib/Seaborn diagnostics,
+      including spatial profiles ($P, \mdot, T, \rho, \mu, z$), Hovm\"oller $(x,t)$
+      heatmaps, linepack \& mass-conservation panels, and three interactive cursor/slider
+      time-series viewers (\src{engine/plotting.py:304-1039}).
+\item \textbf{Export Tab (\src{GUI/tabs/export.py}):} Exports 11 telemetry categories
+      across three file formats---CSV, TSV, and Excel \texttt{.xlsx}
+      (\src{GUI/tabs/export.py:97})---covering times, pressures (Pa or barg), mass flows
+      (kg/s or kg/h), linepack, temperatures (K or $^\circ$C), densities, viscosities,
+      conservation diagnostics, configuration, HRM trip events, and executive summary.
+\end{enumerate}
+
+\subsection{Asynchronous Worker Threads and HRM Trip Time Interpolation}
+All CPU-bound operations run inside five \texttt{QThread} subclasses in
+\src{GUI/threads.py}: \texttt{PVTGenerationThread} (\texttt{:20}),
+\texttt{PVTGenerationThreadMulti} (\texttt{:86}), \texttt{SimulationThread} (\texttt{:150}),
+\texttt{SteadyStateMatchingThread} (\texttt{:458}), and \texttt{TransientMatchingThread}
+(\texttt{:678}).
+
+After \texttt{SimulationThread} completes \texttt{run\_pipeline\_simulation},
+\texttt{detect\_hrm\_trips} (\src{GUI/threads.py:358-456}) scans the HRM outlet pressure
+trajectory $P_{N-1}(t_k)$ for the first downward crossing below the contractual trip
+pressure $P_{\text{trip}}$ ($P_{N-1}(t_k) \ge P_{\text{trip}}$ and
+$P_{N-1}(t_{k+1}) < P_{\text{trip}}$) and computes the exact sub-step trip instant by
+linear interpolation:
+\begin{equation}\label{eq:hrm_trip_interp}
+  t_{\text{trip}} = t_k + \frac{P_{\text{trip}} - P_{N-1}(t_k)}{P_{N-1}(t_{k+1}) - P_{N-1}(t_k)}\,(t_{k+1} - t_k),
+\end{equation}
+\impl{GUI/threads.py:397-407}
+mapping $t_{\text{trip}}$ to a calendar timestamp via
+$\texttt{simulation\_start\_datetime} + \texttt{timedelta(seconds=}t_{\text{trip}}\texttt{)}$.
+
+\section{Streamlit Configuration Studio and Dataset Explorer}
+Two web dashboards support synthetic dataset engineering:
+\begin{itemize}[nosep]
+\item \textbf{Scenario Configurator (\src{data_generation/scenario_configurator.py}):}
+      Provides interactive sliders with automatic probability-sum renormalisation
+      (\texttt{normalize\_group}, \texttt{:153-171}) across history and event weights,
+      edits envelope/sweep/validation/window YAML configs and
+      \src{configs/simulation_config.json}, and renders live stochastic previews of
+      \texttt{generate\_event} schedules (\texttt{:565}).
+\item \textbf{ML Dataset Explorer (\src{data_generation/analysis/dashboard.py}):} Uses
+      in-process analytical SQL via \texttt{duckdb} (\texttt{load\_parquet\_duckdb},
+      \texttt{:57-61}; \texttt{aggregate\_window\_classes}, \texttt{:65-87}) to query
+      multi-gigabyte Parquet manifests, inspect individual full-state $(x,t)$ pressure
+      and flow trajectories, verify normalisation distributions, and overlay
+      \texttt{history} / \texttt{future\_prescribed\_inputs} / \texttt{future\_responses}
+      partitions of extracted ML windows.
+\end{itemize}

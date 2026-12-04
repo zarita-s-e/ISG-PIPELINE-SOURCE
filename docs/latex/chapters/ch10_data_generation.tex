@@ -1,0 +1,219 @@
+\chapter{Synthetic Data Generation Methodology}\label{ch:datagen}
+
+To train deep surrogate models that generalise across normal dispatch, severe upsets,
+and epistemic plant uncertainty, Phase~1 (\texttt{python -m data\_generation generate},
+\src{data_generation/cli.py:230-327}) procedurally synthesises, simulates, validates,
+and archives $N_{\text{scen}}$ independent 90-hour pipeline trajectories.
+
+\section{Deterministic Two-Tier Seeding and 7D Latin Hypercube Sampling}
+Given a master integer seed $s_0$ (\texttt{--seed}, default $42$),
+\texttt{\_sample\_scenarios} (\src{data_generation/cli.py:39-227}) constructs two
+statistically controlled pseudo-random streams:
+\begin{enumerate}[nosep]
+\item \textbf{Quasi-Monte Carlo Operating \& Parameter Design:} To guarantee uniform
+      space-filling projections across both boundary states and uncertain calibration
+      parameters, \texttt{generate\_lhs\_operating\_points} draws an oversampled pool of
+      $10\,N_{\text{scen}}$ points in $[0,1)^7$ using SciPy's
+      \texttt{scipy.stats.qmc.LatinHypercube(d=7, seed=s\_0)} \cite{mckay1979comparison}
+      and scales them affinely via \texttt{qmc.scale} to the configured bounds
+      $[\ell_d, u_d]$:
+      \begin{equation}\label{eq:lhs_7d}
+        \mathbf{u}^{(m)} \sim \text{LHS}_7(s_0), \qquad
+        \theta_d^{(m)} = \ell_d + (\,u_d - \ell_d\,)\,u_d^{(m)}
+        \quad (m = 0,\dots,10 N_{\text{scen}}-1),
+      \end{equation}
+      \impl{data_generation/simulation/distributions.py:104-144, data_generation/cli.py:90}
+      spanning the 7-tuple
+      \begin{equation*}
+        \bm{\theta} = \big(P_{\text{in}},\ P_{\text{out}},\ T_{\text{in}},\ T_{\text{out}},\
+                           \alpha_\varepsilon,\ k_c,\ \varepsilon_{\text{drift}}\big).
+      \end{equation*}
+      (Additional uniform, near-boundary $20\%$ edge-band, and $p^5$ Cartesian grid-sweep
+      samplers are provided in \src{data_generation/simulation/distributions.py:16-101,147-185}
+      for unit tests and sensitivity sweeps.)
+\item \textbf{Feasibility Rejection via Steady-State Solve:} For candidate $m$, the
+      sampler builds \texttt{friction\_func} with $\alpha_\varepsilon^{(m)}$ and invokes
+      \texttt{solve\_steady\_state} (\src{data_generation/cli.py:139-160}). Candidates
+      whose $(P_{\text{in}}^{(m)}, P_{\text{out}}^{(m)})$ cannot support a physical
+      forward steady flow (e.g.\ $P_{\text{in}}$ below hydrostatic head plus $P_{\text{out}}$)
+      raise \texttt{RuntimeError} and are discarded ($m \leftarrow m+1$); accepted
+      scenarios receive sequential IDs \texttt{S000000}, \texttt{S000001}, \dots\ and an
+      independent per-scenario generator \texttt{s\_rng = np.random.default\_rng(s\_seed)}
+      drawn from $s_0$ (\src{data_generation/cli.py:96-99}).
+\end{enumerate}
+
+Table~\ref{tab:lhs_bounds} lists the active 7D sampling envelope and parameter-sweep
+ranges configured in \src{data_generation/configs/envelope.yaml} and
+\src{data_generation/configs/simulation.yaml}. Note that steady-state baseline flow bounds
+for history clamping are intersected via
+$[\max(\mdot_{\text{in},\min}, \mdot_{\text{out},\min}),\, \min(\mdot_{\text{in},\max}, \mdot_{\text{out},\max})]
+= [105.0,\, 119.0]\text{ kg/s}$ (\src{data_generation/simulation/distributions.py:27-52}).
+
+\begin{table}[htbp]
+\centering
+\caption{Configured 7D LHS operating envelope and epistemic parameter sweep bounds.}
+\label{tab:lhs_bounds}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lllll}
+\toprule
+Dimension / Variable & Config Key & Min & Nominal & Max \\
+\midrule
+Inlet pressure $P_{\text{in}}$ [Pa] & \texttt{envelope.inlet\_pressure\_Pa} & $5.0\times 10^6$ & $6.8\times 10^6$ & $7.5\times 10^6$ \\
+Outlet pressure $P_{\text{out}}$ [Pa] & \texttt{envelope.outlet\_pressure\_Pa} & $4.0\times 10^6$ & $6.078325\times 10^6$ & $6.8\times 10^6$ \\
+Inlet temperature $T_{\text{in}}$ [K] & \texttt{envelope.inlet\_temperature\_K} & $313.0$ & $319.15$ & $325.0$ \\
+Outlet temperature $T_{\text{out}}$ [K] & \texttt{envelope.outlet\_temperature\_K} & $288.0$ & $291.01$ & $295.0$ \\
+Roughness mult.\ $\alpha_\varepsilon$ [-] & \texttt{parameter\_sweep.roughness\_multiplier} & $0.50$ & $1.00$ & $0.90$ \\
+Capacitance mult.\ $k_c$ [-] & \texttt{parameter\_sweep.kc\_multiplier} & $0.90$ & $1.00$ & $1.05$ \\
+Inlet meter drift $\varepsilon_{\text{drift}}$ [kg/s] & \texttt{parameter\_sweep.inlet\_drift\_kg\_s} & $0.00$ & $0.00$ & $2.50$ \\
+\midrule
+Inlet dynamic flow $\mdot_{\text{in}}$ [kg/s] & \texttt{envelope.inlet\_flow\_kg\_s} & $20.0$ & $114.0$ & $140.0$ \\
+Outlet dynamic flow $\mdot_{\text{out}}$ [kg/s] & \texttt{envelope.outlet\_flow\_kg\_s} & $105.0$ & $114.0$ & $119.0$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\section{Three-Phase Temporal Structure and Pre-Event History Archetypes}
+Every scenario spans $t \in [0, t_{\text{end}}]$ ($t_{\text{end}} = 90\text{ h}$) across
+three contiguous temporal intervals (\src{data_generation/cli.py:103-125}):
+\begin{equation}\label{eq:scenario_timeline}
+  \underbrace{[0,\ T_{\text{hold}}]}_{\text{Steady hold } (0.5\text{ h})}
+  \;\cup\;
+  \underbrace{[T_{\text{hold}},\ T_{\text{hold}} + T_{\text{dyn}}]}_{\text{Dynamic pre-event history}}
+  \;\cup\;
+  \underbrace{[t_{\text{ev}},\ t_{\text{end}}]}_{\text{Primary event / FSM }(t_{\text{ev}} = T_{\text{hold}} + T_{\text{dyn}})}.
+\end{equation}
+\impl{data_generation/cli.py:109-123, data_generation/simulation/history.py:47-55}
+With probability \texttt{class\_a\_ratio} ($0.0$ in \src{simulation.yaml}), a non-FSM
+scenario is assigned \textbf{Class~A} ($T_{\text{dyn}} = 0$, \texttt{stable} hold);
+otherwise \textbf{Class~B} draws $T_{\text{dyn}} \in \{1, 2, 4, 6, 12\}\text{ h}$
+uniformly from \texttt{history.duration\_minutes} (\src{events.yaml:2-7}) and selects
+one of seven history archetypes in \texttt{generate\_history}
+(\src{data_generation/simulation/history.py:16-218}, falling back to \texttt{stable} if
+$T_{\text{dyn}} < 0.5\text{ h}$). Every archetype begins after the flat steady hold
+$[0, T_{\text{hold}}]$ at $\mdot_{\text{ss}}$ and strictly returns to $\mdot_{\text{ss}}$
+at $t_{\text{ev}}$:
+\begin{enumerate}[nosep]
+\item \textbf{\texttt{stable} / \texttt{fsm\_continuous}} (weight $0.0$, \texttt{:66-83}):
+      Constant $\mdot_{\text{ss}}$ across $\max(1, \lfloor 2 T_{\text{dyn}} \rfloor)$
+      sub-steps.
+\item \textbf{\texttt{slow\_drift}} (weight $0.2375$, \texttt{:87-94}): Steps over
+      $0.1\text{ h}$ to $v_0 \sim \mathcal{U}[\mdot_{\min}, \mdot_{\max}]$ and drifts
+      back to $\mdot_{\text{ss}}$ across $T_{\text{dyn}} - 0.1\text{ h}$.
+\item \textbf{\texttt{ramp}} (weight $0.2375$, \texttt{:98-107}): Holds
+      $v_0 \sim \mathcal{U}[\mdot_{\min}, \mdot_{\max}]$ until
+      $t_r \sim \mathcal{U}[0.1, 0.5 T_{\text{dyn}}]$, then ramps back to $\mdot_{\text{ss}}$
+      over $\Delta t_r \sim \mathcal{U}[0.1, 0.3 T_{\text{dyn}}]$.
+\item \textbf{\texttt{oscillation}} (weight $0.0$, \texttt{:111-131}): Samples period
+      $P_{\text{osc}} \sim \mathcal{U}[0.5, 2.0]\text{ h}$ and amplitude
+      $A_{\text{osc}} \sim \mathcal{U}[0.01, 0.10]\,\mdot_{\text{ss}}$, evaluating
+      \begin{equation}\label{eq:hist_osc}
+        v(t_k) = \operatorname{clip}\!\Big(\mdot_{\text{ss}} + A_{\text{osc}} \sin\!\Big(\frac{2\pi t_k}{P_{\text{osc}}}\Big),\
+                 \mdot_{\min},\ \mdot_{\max}\Big),
+      \end{equation}
+      \impl{data_generation/simulation/history.py:113-126}
+      with last knot pinned to $\mdot_{\text{ss}}$.
+\item \textbf{\texttt{multiple\_disturbances}} (weight $0.05$, \texttt{:135-155}): Draws
+      $K \in \{2, 3\}$ sorted step times in $[0.1, T_{\text{dyn}} - 0.2]$ to random
+      levels in $[\mdot_{\min}, \mdot_{\max}]$ before returning to $\mdot_{\text{ss}}$.
+\item \textbf{\texttt{recovery\_before\_event}} (weight $0.2375$, \texttt{:159-175}):
+      Perturbs to $v_d$ at $t_d \sim \mathcal{U}[0.1, 0.4 T_{\text{dyn}}]$ and recovers
+      over $0.2\text{ h}$ at $t_{\text{rec}} \sim \mathcal{U}[t_d + 0.1, T_{\text{dyn}} - 0.1]$.
+\item \textbf{\texttt{near\_boundary}} (weight $0.2375$, \texttt{:179-197}): Excursions
+      to $5\%$ inside either $\mdot_{\min}$ or $\mdot_{\max}$ for $80\%$ of $T_{\text{dyn}}$,
+      returning over the final $20\%$.
+\end{enumerate}
+
+\section{Transient Event Families and Continuous FSM Operator Model}
+At $t_{\text{ev}} = T_{\text{hold}} + T_{\text{dyn}}$, \texttt{generate\_event}
+(\src{data_generation/simulation/events.py:310-601}) synthesises one of eight event
+families according to \texttt{events.weights} (with single-ramp durations capped by
+$\Delta t_{\text{cap}} = \min(1.0\text{ h},\, 0.5(t_{\text{end}}^{\text{hr}} - t_{\text{ev}}^{\text{hr}}))$
+at \src{events.py:339}---an important detail discussed in Chapter~\ref{ch:limitations}):
+
+\begin{table}[htbp]
+\centering
+\caption{Implemented synthetic event families in \texttt{data\_generation/simulation/events.py}.}
+\label{tab:event_families}
+\footnotesize
+\begin{tabular}{p{3.5cm}rp{1.6cm}p{7.8cm}}
+\toprule
+Family & Weight & Type & Target \& Ramp Formulation (\texttt{events.py} lines) \\
+\midrule
+\texttt{inlet\_shutdown} & $0.0760$ & Dual (\texttt{fsm\_*}) & Inlet drops to $\max(\text{target}, \mdot_{\text{in},\min}) = 20\text{ kg/s}$ over $\Delta t_{\text{in}}$; outlet follows after delay $\delta t \sim \mathcal{U}[0.05, 0.15]\text{ h}$ (\texttt{:364-397}). \\
+\texttt{inlet\_reduction} & $0.0949$ & \texttt{inlet\_flow} & Partial turndown to $\mathcal{U}[\mdot_{\text{in},\min},\, \max(\mdot_{\text{in},\min}, 0.8\,\mdot_{\text{ss}})]$ (\texttt{:402-420}). \\
+\texttt{inlet\_recovery} & $0.0773$ & \texttt{inlet\_flow} & Step-up to $\mathcal{U}[\min(1.05\,\mdot_{\text{ss}}, 0.99\mdot_{\max}),\, \min(1.2\,\mdot_{\text{ss}}, \mdot_{\max})]$ (\texttt{:425-451}). \\
+\texttt{outlet\_withdrawal\_change} & $0.0579$ & \texttt{outlet\_flow} & If $\mdot_{\text{ss}} > \tfrac{1}{2}(\mdot_{\text{out},\min}+\mdot_{\text{out},\max})$, drops into $[\mdot_{\text{out},\min}, 0.9\mdot_{\text{ss}}]$; else rises into $[1.1\mdot_{\text{ss}}, \mdot_{\text{out},\max}]$ (\texttt{:456-480}). \\
+\texttt{combined\_disturbance} & $0.0227$ & \texttt{combined} & Simultaneous identical ramp on both KBA and HRM into $[\mdot_{\cap,\min}, 0.85\mdot_{\text{ss}}]$ (\texttt{:485-501}). \\
+\texttt{maintenance\_intervention} & $0.1535$ & \texttt{inlet\_flow} & Ramp to $\mathcal{U}[\mdot_{\text{in},\min}, \mdot_{\text{in},\max}]$, hold $h \sim \mathcal{U}[2, 12]\text{ h}$, recover to $\mdot_{\text{ss}}$ (\texttt{:506-539}; see routing caveat in Ch.~\ref{ch:limitations}). \\
+\texttt{no\_event\_control} & $0.0278$ & \texttt{none} & Control baseline holding $\mdot_{\text{ss}}$ to $t_{\text{end}}$ (\texttt{:544-554}). \\
+\texttt{fsm\_continuous} & $0.4900$ & Dual (\texttt{fsm\_*}) & 1-minute discretised 4-state Markov/FSM inlet sequence + slow random-walk outlet + Gaussian-filtered noise (\texttt{:559-597}). \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Continuous Finite-State-Machine (\texttt{fsm\_continuous}) Synthesis}
+Representing $49\%$ of the configured training mix, \texttt{\_generate\_fsm\_flows}
+(\src{data_generation/simulation/events.py:87-307}) generates realistic multi-day
+compressor dispatch at resolution $\Delta t_{\text{fsm}} = 1.0\text{ min}$ over
+$N_{\text{steps}} = \lfloor 60(t_{\text{end}}^{\text{hr}} - t_{\text{ev}}^{\text{hr}})/\Delta t_{\text{fsm}} \rfloor$.
+At each macro-transition while $k < N_{\text{steps}}$, the inlet controller draws state
+$S \in \{\texttt{NOMINAL}, \texttt{SUSTAINED\_DRAFT}, \texttt{VOLATILE\_CYCLE}, \texttt{TRIP}\}$
+with normalised probabilities $\mathbf{p} = (0.15,\, 0.2833,\, 0.2833,\, 0.2833)$
+(\src{events.yaml:48-52}):
+\begin{itemize}[nosep]
+\item \textbf{\texttt{NOMINAL} (\texttt{:142-163}):} Ramps over $360\text{ min}$ to
+      $\operatorname{clip}(\mdot_{\text{ss}} + \mathcal{U}[-4, +4],\, \mdot_{\text{in},\min}, \mdot_{\text{in},\max})$
+      and holds for $\mathcal{U}\{60,\dots,719\}\text{ min}$.
+\item \textbf{\texttt{SUSTAINED\_DRAFT} (\texttt{:165-186}):} Fast $12\text{ min}$ drop
+      to $\mathcal{U}[70, 85]\text{ kg/s}$, held for $\mathcal{U}\{240,\dots,479\}\text{ min}$.
+\item \textbf{\texttt{VOLATILE\_CYCLE} (\texttt{:188-225}):} Repeats $C \sim \mathcal{U}\{1,2,3\}$
+      pack/draft cycles alternating between $\mathcal{U}[70, 85]\text{ kg/s}$ ($90\text{ min}$
+      ramp, $120\text{--}720\text{ min}$ hold) and $\mathcal{U}[114, 140]\text{ kg/s}$
+      ($90\text{ min}$ ramp, $120\text{--}720\text{ min}$ hold).
+\item \textbf{\texttt{TRIP} (\texttt{:227-251}):} Emergency $20\text{ min}$ crash to
+      $\mathcal{U}[40, 60]\text{ kg/s}$, hold for $\mathcal{U}\{45,\dots,119\}\text{ min}$,
+      and $60\text{ min}$ recovery back to $\mdot_{\text{ss}}$.
+\end{itemize}
+
+Every FSM transition uses \texttt{s\_curve\_ramp(start\_v, end\_v, duration\_mins, dt\_min)}
+on $u \in [-5, 5]$ ($N_r = \lfloor \Delta t_{\text{ramp}}/\Delta t_{\text{fsm}} \rfloor$):
+\begin{equation}\label{eq:fsm_scurve}
+  q_{\text{ramp}}[j] = v_{\text{start}} + \frac{v_{\text{end}} - v_{\text{start}}}{1 + \exp(-u_j)},
+  \qquad u_j = -5 + \frac{10\,j}{N_r - 1} \quad (j = 0,\dots,N_r-1).
+\end{equation}
+\impl{data_generation/simulation/events.py:57-65}
+Independently, HRM outlet demand executes slow linear ramps ($30\text{--}60\text{ min}$)
+between $4\text{--}8\text{ h}$ plateaus within $\mdot_{\text{ss}} + \mathcal{U}[-3, +3]\text{ kg/s}$
+(\src{events.py:254-269}). Both streams are then superposed with temporally correlated
+zero-mean operational turbulence generated by 1D Gaussian convolution
+(\texttt{scipy.ndimage.gaussian\_filter1d}) rescaled to exact target standard deviation
+$\sigma_{\text{std}}$ ($\sigma_{\text{std,in}} = 2.4\text{ kg/s}$ with kernel width
+$\sigma_{\text{kern,in}} = 25\text{ steps}$; $\sigma_{\text{std,out}} = 1.0\text{ kg/s}$
+with $\sigma_{\text{kern,out}} = 30\text{ steps}$) and clipped to envelope bounds:
+\begin{equation}\label{eq:gaussian_noise}
+  \eta = G_{\sigma_{\text{kern}}} * \bm{\xi}, \quad \xi_k \stackrel{\text{i.i.d.}}{\sim} \mathcal{N}(0,1),
+  \qquad
+  \tilde{\eta} = \frac{\sigma_{\text{std}}}{\operatorname{std}(\eta)}\,\eta.
+\end{equation}
+\impl{data_generation/simulation/events.py:68-84,282-297}
+
+\section{Parallel Execution, Trajectory Schema, and Atomic Manifest}
+In \texttt{run\_parallel} (\src{data_generation/simulation/parallel.py:78-142}), worker
+processes set \texttt{OMP\_NUM\_THREADS = OPENBLAS\_NUM\_THREADS = MKL\_NUM\_THREADS = 1}
+(\texttt{:27-34}) to avoid BLAS thread oversubscription, execute
+\texttt{run\_single\_scenario}, run \texttt{validate\_result}, and write Parquet files via
+\texttt{save\_trajectory} (\src{data_generation/simulation/serialization.py:19-65}) to
+\texttt{trajectories/<id>.parquet} (if \texttt{ACCEPTED}) or
+\texttt{rejected/trajectories/<id>.parquet} (if \texttt{REJECTED}). Each trajectory table
+stores 11 base columns (\texttt{time\_s}, \texttt{inlet\_pressure\_Pa},
+\texttt{inlet\_flow\_kg\_s}, \texttt{inlet\_temperature\_K}, \texttt{outlet\_pressure\_Pa},
+\texttt{outlet\_flow\_kg\_s}, \texttt{outlet\_temperature\_K}, \texttt{linepack\_kg},
+\texttt{roughness\_multiplier}, \texttt{kc\_multiplier}, \texttt{inlet\_drift\_kg\_s})
+plus $40$ nodal pressures \texttt{P\_node\_0..39} and $39$ segment flows
+\texttt{F\_seg\_0..38} when \texttt{save\_full\_state: true}, embedding the full JSON
+\texttt{Scenario} dictionary inside PyArrow schema metadata key \texttt{b"scenario"}.
+Progress is checkpointed every $50$ scenarios by sequential main-process flushes to
+\texttt{manifest.parquet} in \texttt{ManifestManager.flush}
+(\src{data_generation/simulation/manifest.py:87-101}), allowing interrupted runs to
+resume seamlessly via \texttt{is\_completed(scenario\_id)} (\texttt{:155-159}).
