@@ -4,14 +4,21 @@
 # Once a pipeline scenario is successfully simulated, the resulting continuous
 # time-series is sliced into discrete "Windows" to train supervised ML models.
 # This module implements the sliding window logic, strictly enforcing the
-# separation of History (Looinletck) and Future (Target/Horizon) to guarantee
+# separation of History (Lookback) and Future (Target/Horizon) to guarantee
 # zero temporal data leakage.
+#
+# TARGETS USE ΔP (DELTA PRESSURE):
+#   Future pressure targets are grounded as ΔP = P(t) − P(t₀), where t₀ is
+#   the exact boundary between history and future (the last history timestep).
+#   This ensures the model's first prediction is anchored to P₀ + ΔP.
+#   Both boundary node pressures and internal spatial pressures (P_node_*)
+#   are converted to ΔP.
 # ==============================================================================
 
 import pandas as pd
 import numpy as np
 from typing import List, Dict, Any
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from ..config import WindowsConfig
 
 
@@ -42,6 +49,65 @@ class MLWindow:
     # Classification of the window ('steady_state', 'mild_transient', 'heavy_transient')
     window_class: str = "unknown"
 
+    # Conditioning parameters from the simulation sweep
+    conditioning: Dict[str, float] = field(default_factory=dict)
+
+    # Anchor pressures P₀ at the history/future boundary (for reconstructing absolute P)
+    p0_anchors: Dict[str, float] = field(default_factory=dict)
+
+
+# ---- Pressure column identification helpers ----
+
+_BOUNDARY_PRESSURE_COLS = ["inlet_pressure_Pa", "outlet_pressure_Pa"]
+
+
+def _identify_pressure_columns(df: pd.DataFrame) -> List[str]:
+    """Return all pressure columns present in a DataFrame.
+
+    Includes boundary pressures (inlet/outlet) and spatial node pressures
+    (P_node_0, P_node_1, …) when save_full_state was enabled.
+    """
+    spatial = sorted([c for c in df.columns if c.startswith("P_node_")])
+    boundary = [c for c in _BOUNDARY_PRESSURE_COLS if c in df.columns]
+    return boundary + spatial
+
+
+def _compute_delta_pressure(
+    target_df: pd.DataFrame,
+    p0_anchors: Dict[str, float],
+    pressure_cols: List[str],
+) -> pd.DataFrame:
+    """Convert absolute pressure columns in *target_df* to ΔP = P(t) − P₀.
+
+    The anchor values P₀ come from the **last** row of the history window
+    (time = t_start) so that the first model prediction can be reconstructed
+    as P₀ + ΔP without any data leakage.
+
+    Original columns are renamed from ``<col>`` to ``delta_<col>`` so that
+    downstream consumers can distinguish ΔP targets from absolute pressures
+    in the history block.
+    """
+    df = target_df.copy()
+    for col in pressure_cols:
+        if col in df.columns and col in p0_anchors:
+            df[f"delta_{col}"] = df[col] - p0_anchors[col]
+            df.drop(columns=[col], inplace=True)
+    return df
+
+
+# ---- Conditioning parameter helpers ----
+
+_CONDITIONING_COLS = ["roughness_multiplier", "kc_multiplier", "inlet_drift_kg_s"]
+
+
+def _extract_conditioning(trajectory_df: pd.DataFrame) -> Dict[str, float]:
+    """Read the (constant) conditioning scalars from the trajectory DataFrame."""
+    cond: Dict[str, float] = {}
+    for col in _CONDITIONING_COLS:
+        if col in trajectory_df.columns:
+            cond[col] = float(trajectory_df[col].iloc[0])
+    return cond
+
 
 def generate_windows(
     trajectory_df: pd.DataFrame,
@@ -57,12 +123,21 @@ def generate_windows(
     nature. Machine learning models (like Transformers or LSTMs) typically require fixed
     time intervals. This function first interpolates the data onto a rigid, regular grid,
     and then slices it into History and Target blocks without causing target leakage.
+
+    Target Grounding:
+    All future pressure targets (boundary *and* spatial P_node_*) are converted from
+    absolute pressure to ΔP = P(t) − P(t₀), where t₀ is the last history timestep.
+    The P₀ anchor values are stored in the MLWindow for reconstruction.
     """
 
     rng = np.random.default_rng(seed)
 
-    # 1. Resample trajectory to ml_sampling_dt (e.g. 1 sample every 60s)
-    df = trajectory_df
+    # Extract conditioning parameters (constant per trajectory)
+    conditioning = _extract_conditioning(trajectory_df)
+
+    # Drop conditioning columns from the time-series to avoid polluting features
+    ts_cols_to_drop = [c for c in _CONDITIONING_COLS if c in trajectory_df.columns]
+    df = trajectory_df.drop(columns=ts_cols_to_drop) if ts_cols_to_drop else trajectory_df
 
     t_min = df["time_s"].min()
     t_max = df["time_s"].max()
@@ -82,6 +157,9 @@ def generate_windows(
     )
 
     resampled_df.set_index("time_s", inplace=True)
+
+    # Identify all pressure columns for ΔP conversion (boundary + spatial)
+    all_pressure_cols = _identify_pressure_columns(resampled_df)
 
     windows = []
 
@@ -127,13 +205,43 @@ def generate_windows(
         # Ensure we actually grabbed data before appending
         if len(history_df) > 0 and len(target_df) > 0:
 
+            # ---------------------------------------------------------
+            # P₀ ANCHOR EXTRACTION
+            # ---------------------------------------------------------
+            # The last row of the history is at time t=0 (after normalization).
+            # Its pressure values serve as the P₀ anchor for ΔP grounding.
+            last_hist_row = history_df.iloc[-1]
+            p0_anchors: Dict[str, float] = {}
+            for col in all_pressure_cols:
+                if col in last_hist_row.index:
+                    p0_anchors[col] = float(last_hist_row[col])
+
+            # ---------------------------------------------------------
+            # ΔP CONVERSION (Target only)
+            # ---------------------------------------------------------
+            target_df = _compute_delta_pressure(target_df, p0_anchors, all_pressure_cols)
+
+            # ---------------------------------------------------------
+            # DATA LEAKAGE PREVENTION (EXCLUDE SPATIAL SENSORS)
+            # ---------------------------------------------------------
+            # Real-world ML models only observe boundary conditions.
+            # Drop interior spatial states from history (inputs) and target (except delta_P).
+            hist_drop = [c for c in history_df.columns if c.startswith("P_node_") or c.startswith("F_seg_") or c.startswith("T_node_")]
+            history_df.drop(columns=hist_drop, inplace=True, errors='ignore')
+            
+            tgt_drop = [c for c in target_df.columns if c.startswith("F_seg_") or c.startswith("T_node_")]
+            target_df.drop(columns=tgt_drop, inplace=True, errors='ignore')
+
             # -------------------------------------------------------------
             # CLASSIFICATION & FILTERING
-            # -------------------------------------------------------------
-            if "inlet_pressure_Pa" in target_df.columns:
-                p_col = "inlet_pressure_Pa"
-            elif "outlet_pressure_Pa" in target_df.columns:
-                p_col = "outlet_pressure_Pa"
+            # ---------------------------------------------------------
+            # Classification uses the absolute ΔP range in the target window.
+            # Since targets are now stored as ΔP, the range is equivalent:
+            # max(ΔP) − min(ΔP) == max(P) − min(P).
+            if "delta_inlet_pressure_Pa" in target_df.columns:
+                p_col = "delta_inlet_pressure_Pa"
+            elif "delta_outlet_pressure_Pa" in target_df.columns:
+                p_col = "delta_outlet_pressure_Pa"
             else:
                 p_col = None
 
@@ -174,6 +282,8 @@ def generate_windows(
                 target_df=target_df.reset_index(),
                 metadata={},
                 window_class=w_class,
+                conditioning=conditioning,
+                p0_anchors=p0_anchors,
             )
             windows.append(window)
 
@@ -190,6 +300,10 @@ def save_windows(windows: List[MLWindow], output_path: str):
     To optimize downstream loading by PyTorch DataLoaders, the windows are flattened
     into a partitioned tabular structure: 'history', 'future_prescribed_inputs'
     (boundary conditions the model receives), and 'future_responses' (the labels it predicts).
+
+    Conditioning parameters and P₀ anchor values are stored as scalar columns on
+    every row so that downstream consumers can reconstruct absolute pressures and
+    condition the model on simulation physics parameters.
     """
     if not windows:
         return
@@ -208,7 +322,15 @@ def save_windows(windows: List[MLWindow], output_path: str):
             "window_class": w.window_class,
         }
 
-        # 1. History Block (All available states up to time t)
+        # Add conditioning parameters as scalar columns
+        for cond_key, cond_val in w.conditioning.items():
+            base_meta[f"cond_{cond_key}"] = cond_val
+
+        # Add P₀ anchor values for absolute pressure reconstruction
+        for p0_key, p0_val in w.p0_anchors.items():
+            base_meta[f"p0_{p0_key}"] = p0_val
+
+        # 1. History Block (All available states up to time t — absolute pressures)
         hist = w.history_df.copy()
         for k, v in base_meta.items():
             hist[k] = v
@@ -230,8 +352,8 @@ def save_windows(windows: List[MLWindow], output_path: str):
         records.append(fut_in)
 
         # 3. Future Responses Block
-        # These are the internal pressures, temperatures, and linepacks that the
-        # ML model is being trained to predict.
+        # These are the ΔP pressures (delta_*), temperatures, linepacks, and spatial
+        # ΔP targets (delta_P_node_*) that the ML model is being trained to predict.
         response_cols = [
             c
             for c in w.target_df.columns

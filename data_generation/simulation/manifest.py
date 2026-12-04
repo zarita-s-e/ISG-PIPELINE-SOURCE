@@ -45,7 +45,7 @@ class ManifestManager:
         """Load the manifest from disk into memory, creating it if it doesn't exist."""
         if self._cache is None:
             if self.manifest_path.exists():
-                self._cache = pd.read_parquet(self.manifest_path, engine="fastparquet")
+                self._cache = pd.read_parquet(self.manifest_path)
             else:
                 self._cache = pd.DataFrame(
                     columns=[

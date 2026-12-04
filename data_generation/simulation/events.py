@@ -334,9 +334,9 @@ def generate_event(
     family_params = parameters.get(family, {})
 
     # Calculate the absolute maximum ramp allowed based on the remaining simulation time.
-    # We restrict the ramp to at most half the remaining time to ensure the transient
-    # fully develops and settles before the simulation terminates.
-    abs_max_ramp = min(1.0, (t_end_hr - event_time_hr) * 0.5)
+    # FIX-02: Removed legacy 1.0 h clamp so configured [ramp_min_h, ramp_max_h] up to 24 h
+    # are honored directly.
+    abs_max_ramp = max(0.0, (t_end_hr - event_time_hr) * 0.5)
 
     # Determine which physical boundary constraints apply based on the event name.
     if family.startswith("outlet_"):
@@ -506,6 +506,8 @@ def generate_event(
     elif family == "maintenance_intervention":
         min_ramp = float(family_params.get("min_ramp_hr", 0.1))
         max_r = min(abs_max_ramp, float(family_params.get("max_ramp_hr", 0.5)))
+        # Ensure down-ramp + hold + recovery-ramp fit monotonically within [event_time_hr, t_end_hr]
+        max_r = min(max_r, max(0.01, (t_end_hr - event_time_hr) * 0.45))
         min_ramp = min(min_ramp, max_r)
         min_hold = float(family_params.get("min_hold_hr", 1.0))
         max_hold = float(family_params.get("max_hold_hr", 4.0))
@@ -520,12 +522,15 @@ def generate_event(
         # Calculate when the recovery ramp starts
         rec_time = event_time_hr + hold
 
-        # Ensure the recovery fits within the simulation duration
-        if rec_time > t_end_hr - 0.5:
-            rec_time = t_end_hr - 0.5
+        # Ensure the recovery ramp completes within the simulation duration
+        max_rec_time = t_end_hr - ramp_dur
+        if rec_time > max_rec_time:
+            rec_time = max_rec_time
 
         # Guard: recovery must start after initial ramp completes
         rec_time = max(rec_time, event_time_hr + ramp_dur + 0.01)
+        if rec_time > max_rec_time:
+            rec_time = max_rec_time
 
         return EventDefinition(
             event_type="inlet_flow",

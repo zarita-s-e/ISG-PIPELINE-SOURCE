@@ -10,7 +10,7 @@
 import numpy as np
 from typing import Dict, List
 from scipy.stats import qmc
-from ..config import OperatingEnvelope, VariableBounds
+from ..config import OperatingEnvelope, VariableBounds, ParameterSweepConfig
 
 
 def sample_variable(rng: np.random.Generator, bounds: VariableBounds) -> float:
@@ -102,7 +102,7 @@ def sample_near_boundary(
 
 
 def generate_lhs_operating_points(
-    n_samples: int, envelope: OperatingEnvelope, seed: int = 42
+    n_samples: int, envelope: OperatingEnvelope, sweep_config: ParameterSweepConfig, seed: int = 42
 ) -> List[Dict[str, float]]:
     """
     Generate n_samples using Latin Hypercube Sampling (LHS).
@@ -110,23 +110,23 @@ def generate_lhs_operating_points(
     Context:
     Pure random sampling can leave clusters and gaps. LHS divides each dimension
     into equally probable intervals, guaranteeing a highly stratified and comprehensive
-    coverage of the 5-dimensional operating space (m, Pin, Pout, Tin, Tout).
+    coverage of the 8-dimensional operating space (m, Pin, Pout, Tin, Tout, and 3 sweep config params).
     """
-    # Initialize Quasi-Monte Carlo LHS sampler for 5 dimensions
-    sampler = qmc.LatinHypercube(d=5, seed=seed)
+    # Initialize Quasi-Monte Carlo LHS sampler for 7 dimensions
+    sampler = qmc.LatinHypercube(d=7, seed=seed)
 
     # Generate points in [0, 1] unit hypercube
     sample_grid = sampler.random(n=n_samples)
 
-    flow_bounds = _get_steady_state_flow_bounds(envelope)
-
-    # Map the 5 dimensions to their respective physical bounds
+    # Map the 7 dimensions to their respective physical bounds
     variables = [
-        ("mass_flow", flow_bounds),
         ("p_inlet", envelope.inlet_pressure_Pa),
         ("p_outlet", envelope.outlet_pressure_Pa),
         ("T_inlet", envelope.inlet_temperature_K),
         ("T_outlet", envelope.outlet_temperature_K),
+        ("roughness_multiplier", sweep_config.roughness_multiplier),
+        ("kc_multiplier", sweep_config.kc_multiplier),
+        ("inlet_drift_kg_s", sweep_config.inlet_drift_kg_s),
     ]
 
     l_bounds = [v[1].min for v in variables]

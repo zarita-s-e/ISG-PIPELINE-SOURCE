@@ -83,6 +83,14 @@ class SteadyHoldConfig:
 
 
 @dataclass
+class ParameterSweepConfig:
+    """Configurable physics parameter values for simulation conditioning sweep."""
+    roughness_multiplier: VariableBounds = field(default_factory=lambda: VariableBounds(nominal=1.0, min=1.0, max=1.0))
+    kc_multiplier: VariableBounds = field(default_factory=lambda: VariableBounds(nominal=1.0, min=1.0, max=1.0))
+    inlet_drift_kg_s: VariableBounds = field(default_factory=lambda: VariableBounds(nominal=0.0, min=0.0, max=0.0))
+
+
+@dataclass
 class NumericInstabilityThresholds:
     max_flips_per_30_min: float
     max_tv_ratio: float
@@ -129,6 +137,7 @@ class SimulationConfig:
     history: HistoryConfig
     events: EventsConfig
     validation: ValidationConfig
+    parameter_sweep: ParameterSweepConfig = field(default_factory=ParameterSweepConfig)
     class_a_ratio: float = 0.5
     noise: Dict[str, bool] = field(default_factory=lambda: {"enabled": False})
     units: Dict[str, str] = field(default_factory=dict)
@@ -342,6 +351,23 @@ def load_simulation_config(yaml_path: str | Path) -> SimulationConfig:
         },
     )
 
+    sweep_data = data.get("parameter_sweep", {})
+    
+    def parse_bounds(b_dict, nom, m_min, m_max):
+        if isinstance(b_dict, dict):
+            return VariableBounds(
+                nominal=float(b_dict.get("nominal", nom)),
+                min=float(b_dict.get("min", m_min)),
+                max=float(b_dict.get("max", m_max))
+            )
+        return VariableBounds(nominal=nom, min=m_min, max=m_max)
+        
+    parameter_sweep = ParameterSweepConfig(
+        roughness_multiplier=parse_bounds(sweep_data.get("roughness_multiplier"), 1.0, 1.0, 1.0),
+        kc_multiplier=parse_bounds(sweep_data.get("kc_multiplier"), 1.0, 1.0, 1.0),
+        inlet_drift_kg_s=parse_bounds(sweep_data.get("inlet_drift_kg_s"), 0.0, 0.0, 0.0),
+    )
+
     return SimulationConfig(
         steady_hold=steady_hold,
         simulator=simulator,
@@ -349,6 +375,7 @@ def load_simulation_config(yaml_path: str | Path) -> SimulationConfig:
         history=history,
         events=events,
         validation=val,
+        parameter_sweep=parameter_sweep,
         class_a_ratio=float(data.get("class_a_ratio", 0.5)),
         noise=data.get("noise", {"enabled": False}),
         units=data.get("units", {}),

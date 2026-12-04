@@ -1,6 +1,6 @@
 windows:
   history_length_minutes: 60.0
-  forecast_horizon_minutes: 360.0
+  forecast_horizon_minutes: 1440.0
   stride_minutes: 15.0
   ml_sampling_dt_seconds: 60.0
 splitting:

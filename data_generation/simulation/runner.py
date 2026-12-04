@@ -103,16 +103,11 @@ def make_absolute_bc(times_hr, values, transition):
     time_points.append(1e10)
     flow_vals.append(current_val)
 
-    import math
+    from data_generation.events import scurve_unit
 
     t_list = [float(x) for x in time_points]
     v_list = [float(x) for x in flow_vals]
     n_pts = len(t_list)
-
-    # Pre-calculate sigmoid bounds for x in [-6, 6] to ensure exact 0 to 1 transition
-    s_min = 1.0 / (1.0 + math.exp(6.0))
-    s_max = 1.0 / (1.0 + math.exp(-6.0))
-    s_range = s_max - s_min
 
     def sigmoid_interp(t: float) -> float:
         if t <= t_list[0]:
@@ -135,10 +130,7 @@ def make_absolute_bc(times_hr, values, transition):
             return v0
 
         norm_t = (t - t0) / (t1 - t0)
-        x = (norm_t - 0.5) * 12.0
-        s_raw = 1.0 / (1.0 + math.exp(-x))
-
-        s = (s_raw - s_min) / s_range
+        s = float(scurve_unit(norm_t))
         return v0 + (v1 - v0) * s
 
     return sigmoid_interp
@@ -156,28 +148,42 @@ def build_boundary_conditions(
     event = scenario.event_schedule
     post = scenario.post_event_schedule
 
-    # Determine which schedule drives which end of the pipeline.
-    # Note: A fully robust implementation would chronologically concatenate pre+event+post.
+    # FIX-01: Exhaustive match/case dispatch on scenario_family (never silently
+    # collapse maintenance_intervention or unknown families to steady holds).
     if event.get("is_dual"):
+        if scenario.scenario_family not in {"inlet_shutdown", "fsm_continuous"}:
+            raise ValueError(
+                f"Unrecognized dual scenario_family: {scenario.scenario_family!r}."
+            )
         inlet_sched = event["inlet"]
         outlet_sched = event["outlet"]
     else:
-        inlet_sched = (
-            event
-            if (
-                "inlet" in scenario.scenario_family
-                or "combined" in scenario.scenario_family
-            )
-            else pre
-        )
-        outlet_sched = (
-            event
-            if (
-                "outlet" in scenario.scenario_family
-                or "combined" in scenario.scenario_family
-            )
-            else pre
-        )
+        match scenario.scenario_family:
+            case (
+                "inlet_shutdown"
+                | "inlet_reduction"
+                | "inlet_recovery"
+                | "maintenance_intervention"
+            ):
+                inlet_sched = event
+                outlet_sched = pre
+            case "outlet_withdrawal_change":
+                inlet_sched = pre
+                outlet_sched = event
+            case "combined_disturbance":
+                inlet_sched = event
+                outlet_sched = event
+            case "no_event_control":
+                inlet_sched = pre
+                outlet_sched = pre
+            case "fsm_continuous":
+                inlet_sched = event.get("inlet", event)
+                outlet_sched = event.get("outlet", pre)
+            case _:
+                raise ValueError(
+                    f"Unrecognized scenario_family: {scenario.scenario_family!r}. "
+                    "Silent fallback to steady holds is forbidden (FIX-01)."
+                )
 
     inlet_func = make_absolute_bc(
         inlet_sched["times_hr"], inlet_sched["values"], inlet_sched["transition_time"]
@@ -214,6 +220,10 @@ def run_single_scenario(
     defined inside `engine/data_structures.py`. It invokes the main orchestrator
     (`run_pipeline_simulation`), suppresses CLI spam, and extracts the numpy matrices.
     """
+
+    # Compile the continuous boundary condition functions BEFORE try/except so
+    # FIX-01 ValueError on unrecognized scenario_family propagates explicitly.
+    bc = build_boundary_conditions(scenario, config)
 
     try:
         # 1. Translate Geometry Configuration
@@ -258,9 +268,6 @@ def run_single_scenario(
             elevation_file=config.simulator.elevation_file,
         )
 
-        # Compile the continuous boundary condition functions
-        bc = build_boundary_conditions(scenario, config)
-
         import builtins
         import contextlib
         import os
@@ -275,7 +282,14 @@ def run_single_scenario(
                 sim_config=simulation,
                 data_files_config=data_files,
                 boundary_conditions_override=bc,
-                fixed_mass_flow=True,
+                fixed_mass_flow=False,
+                kc_multiplier=scenario.kc_multiplier,
+                roughness_multiplier=scenario.roughness_multiplier,
+                drift_info={
+                    'enabled': False,
+                    'value': scenario.inlet_drift_kg_s,
+                    'policy': 'inlet',
+                },
             )
 
         # Synchronize initial conditions with the solved steady-state operating point from engine
@@ -292,14 +306,20 @@ def run_single_scenario(
         N = pipeline.n_nodes
 
         # Extract edge variables (Inlet=0, Outlet=N-1)
+        # FIX-03: Use true endpoint boundary fluxes from engine v4 when available
+        # rather than staggered interior segment midpoints F_seg[0] / F_seg[N-2].
         inlet_p = results["pressures"][0, :]
         outlet_p = results["pressures"][N - 1, :]
-        inlet_m = results["mass_flows"][
-            0, :
-        ]  # Mass flow evaluated at center of first segment
-        outlet_m = results["mass_flows"][
-            N - 2, :
-        ]  # Mass flow evaluated at center of last segment
+        inlet_m = (
+            results["boundary_inlet_flow"]
+            if "boundary_inlet_flow" in results and results["boundary_inlet_flow"] is not None
+            else results["mass_flows"][0, :]
+        )
+        outlet_m = (
+            results["boundary_outlet_flow"]
+            if "boundary_outlet_flow" in results and results["boundary_outlet_flow"] is not None
+            else results["mass_flows"][N - 2, :]
+        )
 
         if "temperatures" in results:
             inlet_t = results["temperatures"][0, :]

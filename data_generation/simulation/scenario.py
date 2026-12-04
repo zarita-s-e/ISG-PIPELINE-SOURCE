@@ -31,7 +31,7 @@ class Scenario:
     # The pre-event operational pattern (e.g., "stable", "slow_drift", "near_boundary")
     history_pattern: str
 
-    # Dictionary of physical parameters at t=0: {p_inlet, p_outlet, T_inlet, T_outlet, mass_flow}
+    # Dictionary of physical parameters at t=0: {p_inlet, p_outlet, T_inlet, T_outlet}
     initial_conditions: Dict[str, float]
 
     # Piecewise schedule governing the pipeline before the main event strikes
@@ -67,6 +67,11 @@ class Scenario:
     # Free-form dictionary for tracking custom flags or ML specific targets
     metadata: Dict[str, Any] = field(default_factory=dict)
 
+    # Simulation physics conditioning parameters (for parameter sweep)
+    roughness_multiplier: float = 1.0
+    kc_multiplier: float = 1.0
+    inlet_drift_kg_s: float = 0.0
+
     def to_dict(self) -> Dict[str, Any]:
         """Serialize the Scenario object into a standard Python dictionary."""
         return {
@@ -86,6 +91,9 @@ class Scenario:
             "dynamic_history_duration": self.dynamic_history_duration,
             "total_pre_incident_duration": self.total_pre_incident_duration,
             "metadata": self.metadata,
+            "roughness_multiplier": self.roughness_multiplier,
+            "kc_multiplier": self.kc_multiplier,
+            "inlet_drift_kg_s": self.inlet_drift_kg_s,
         }
 
     @classmethod

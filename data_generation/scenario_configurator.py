@@ -288,12 +288,64 @@ with tabs[0]:
     steady_hold["duration_minutes"] = hold_dur
     sim_cfg_raw["steady_hold"] = steady_hold
 
+    # ---------------------------------------------------------
+    # PARAMETER SWEEP CONFIGURATION
+    # ---------------------------------------------------------
+    st.markdown("---")
+    st.subheader("Parameter Sweep Configuration")
+    st.markdown(
+        "Configure the discrete grid values for simulation physics parameters. "
+        "Each scenario will randomly sample one value from each list during generation."
+    )
+
+    sweep_raw = sim_cfg_raw.get("parameter_sweep", {})
+
+    sweep_col1, sweep_col2, sweep_col3 = st.columns(3)
+
+    with sweep_col1:
+        r_min, r_max = st.slider(
+            "Roughness Multiplier Bounds",
+            0.5, 2.0,
+            value=(
+                float(sweep_raw.get("roughness_multiplier", {}).get("min", 1.0)),
+                float(sweep_raw.get("roughness_multiplier", {}).get("max", 1.0))
+            ),
+            step=0.05,
+        )
+        sweep_raw["roughness_multiplier"] = {"nominal": 1.0, "min": r_min, "max": r_max}
+
+    with sweep_col2:
+        k_min, k_max = st.slider(
+            "Kc Multiplier Bounds",
+            0.5, 2.0,
+            value=(
+                float(sweep_raw.get("kc_multiplier", {}).get("min", 1.0)),
+                float(sweep_raw.get("kc_multiplier", {}).get("max", 1.0))
+            ),
+            step=0.05,
+        )
+        sweep_raw["kc_multiplier"] = {"nominal": 1.0, "min": k_min, "max": k_max}
+
+    with sweep_col3:
+        i_min, i_max = st.slider(
+            "Inlet Drift Bounds (kg/s)",
+            0.0, 5.0,
+            value=(
+                float(sweep_raw.get("inlet_drift_kg_s", {}).get("min", 0.0)),
+                float(sweep_raw.get("inlet_drift_kg_s", {}).get("max", 0.0))
+            ),
+            step=0.05,
+        )
+        sweep_raw["inlet_drift_kg_s"] = {"nominal": 0.0, "min": i_min, "max": i_max}
+
+    sim_cfg_raw["parameter_sweep"] = sweep_raw
+
 # ---------------------------------------------------------
 # TAB 2: OPERATING ENVELOPE
 # ---------------------------------------------------------
 with tabs[1]:
     st.header("Pipeline Safe Operating Envelope")
-    st.markdown("Configure physical operating boundaries (Flows, Pressures, Temperatures) for initial condition sampling.")
+    st.markdown("Configure physical operating boundaries (Pressures, Temperatures) for LHS sampling and event baseline mass flows.")
 
     envelope = env_cfg.get("envelope", {})
 

@@ -100,7 +100,7 @@ def _process_single_label_task(args):
     traj_path = Path(data_dir) / "trajectories" / f"{scenario_id}.parquet"
 
     if traj_path.exists():
-        df = pd.read_parquet(traj_path, engine="fastparquet")
+        df = pd.read_parquet(traj_path)
         df = compute_derived_features(df)
 
         crit_time = compute_critical_pressure_time(df)
@@ -232,7 +232,13 @@ def compute_and_save_normalization(
     for scenario_id in train_scenarios:
         traj_path = source_dir / "trajectories" / f"{scenario_id}.parquet"
         if traj_path.exists():
-            train_dfs.append(pd.read_parquet(traj_path, engine="fastparquet"))
+            df = pd.read_parquet(traj_path)
+            
+            # Apply measurement overlay (sensor drift calibration error)
+            if "inlet_drift_kg_s" in df.columns:
+                df["inlet_flow_kg_s"] += df["inlet_drift_kg_s"]
+                
+            train_dfs.append(df)
 
     if not train_dfs:
         return
@@ -340,7 +346,12 @@ def _process_single_window_scenario(args):
     if not src.exists():
         return 0, []
 
-    df = pd.read_parquet(src, engine="fastparquet")
+    df = pd.read_parquet(src)
+    
+    # Apply measurement overlay (sensor drift calibration error)
+    if "inlet_drift_kg_s" in df.columns:
+        df["inlet_flow_kg_s"] += df["inlet_drift_kg_s"]
+        
     df = compute_derived_features(df)
 
     windows = generate_windows(df, scenario_id, windows_config, seed=seed)
@@ -435,7 +446,7 @@ def run_prepare_ml(
         print("Error: manifest.parquet not found.")
         return
 
-    sim_manifest_df = pd.read_parquet(manifest_path, engine="fastparquet")
+    sim_manifest_df = pd.read_parquet(manifest_path)
 
     # Filter for accepted scenarios if the column exists
     if "status" in sim_manifest_df.columns:
