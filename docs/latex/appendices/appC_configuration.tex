@@ -1,0 +1,105 @@
+\chapter{Configuration Keys and Parquet Dataset Schemas}\label{app:config}
+
+\section{Shared JSON Configuration (\texttt{configs/simulation\_config.json})}
+Table~\ref{tab:json_keys} documents the keys stored in \src{configs/simulation_config.json}
+and how they are consumed by \src{engine/}, \src{scripts/run_engine_benchmarks.py}, and
+\src{data_generation/config.py}.
+
+\begin{longtable}{p{4.7cm}p{2.2cm}p{7.7cm}}
+\caption{Schema of \texttt{configs/simulation\_config.json}.}\label{tab:json_keys}\\
+\toprule
+JSON Key & Type / Unit & Role and Consumer \\
+\midrule
+\endfirsthead
+\toprule
+JSON Key & Type / Unit & Role and Consumer \\
+\midrule
+\endhead
+\texttt{diameter} & float [m] & Internal pipe diameter ($1.2192$); read by \texttt{engine/} \& \texttt{config.py}. \\
+\texttt{roughness} & float [m] & Calibrated absolute wall roughness ($7.47\times 10^{-5}$); \texttt{engine/} \& \texttt{config.py}. \\
+\texttt{n\_nodes} & int [-] & Staggered node count $N$ ($40$); \texttt{engine/} \& \texttt{config.py}. \\
+\texttt{length} & float [m] & Optional pipe length; \texttt{config.py:226} defaults to $450\,085.0\text{ m}$. \\
+\texttt{pvt\_file} & str & Relative path to \texttt{.npz} table; \texttt{config.py} extracts basename under \texttt{lookup\_tables/}. \\
+\texttt{elevation\_file} & str & Relative path to elevation CSV; \texttt{config.py} extracts basename under \texttt{data/}. \\
+\texttt{elevation\_data} & list / null & Optional inline elevation table overrides. \\
+\texttt{fluid\_name} & str & Mixture/fluid identifier string. \\
+\texttt{p\_inlet}, \texttt{p\_outlet} & float [Pa] & Initial absolute boundary pressures (stripped by \texttt{cli.py generate}). \\
+\texttt{T\_inlet}, \texttt{T\_outlet} & float [K] & Initial absolute boundary temperatures (stripped by \texttt{cli.py generate}). \\
+\texttt{outlet\_trip\_pressure\_barg} & float [barg] & Canonical contractual Outlet trip pressure threshold ($40.0\,\text{barg}$). \\
+\texttt{t\_end} & float [s] & Simulation horizon ($324\,000.0\text{ s} = 90\text{ h}$); \texttt{engine/} \& \texttt{config.py}. \\
+\texttt{simulation\_start\_datetime} & ISO str & Reference timestamp metadata for plot and CSV alignment. \\
+\texttt{rtol}, \texttt{atol}, \texttt{max\_step} & float & \texttt{solve\_ivp} tolerances ($10^{-5}, 10^{-5}$) and step cap ($14.0\text{ s}$). \\
+\texttt{kc\_multiplier}, \texttt{kc\_model} & float, dict & Capacitance factor $k_c$ ($1.0$) and optional calibrated metadata. \\
+\texttt{drift\_info} & dict & \texttt{\{enabled, value [kg/s], policy\}}; \texttt{engine/} \& \texttt{config.py}. \\
+\texttt{use\_lru\_cache} & bool & Legacy cache flag (retained for backward JSON compatibility). \\
+\texttt{gas\_composition} & dict & 15-component reference molar gas composition for CoolProp HEOS tabulation. \\
+\texttt{inlet\_file}, \texttt{outlet\_file}, \texttt{ss\_file}, \texttt{tm\_file} & str / null & Reference field SCADA CSV paths (stripped in synthetic archive). \\
+\texttt{ss\_matching\_data}, \texttt{ss\_results} & list, dict & Steady-state calibration input rows and $\varepsilon^*$ summary. \\
+\texttt{tm\_full\_data}, \texttt{tm\_settings}, \texttt{tm\_models} & dict / null & Transient calibration settings, $(k_c, b)$ parameters, and predictions. \\
+\texttt{bc\_mode}, \texttt{*\_times\_hr}, \texttt{*\_abs\_values}, \texttt{*\_transition} & str, list, float & Interactive schedule table keys (stripped by \texttt{cli.py generate}). \\
+\bottomrule
+\end{longtable}
+
+\section{Parquet Dataset Schemas}
+
+\subsection{Phase 1 Trajectory Schema (\texttt{trajectories/S*.parquet})}
+Written by \texttt{save\_trajectory} (\src{data_generation/simulation/serialization.py:19-65}):
+\begin{itemize}[nosep]
+\item \textbf{Core telemetry (8 float64 columns):} \texttt{time\_s},
+      \texttt{inlet\_pressure\_Pa}, \texttt{inlet\_flow\_kg\_s},
+      \texttt{inlet\_temperature\_K}, \texttt{outlet\_pressure\_Pa},
+      \texttt{outlet\_flow\_kg\_s}, \texttt{outlet\_temperature\_K},
+      \texttt{linepack\_kg}.
+\item \textbf{Broadcast conditioning parameters (3 float64 columns):}
+      \texttt{roughness\_multiplier}, \texttt{kc\_multiplier}, \texttt{inlet\_drift\_kg\_s}.
+\item \textbf{Optional full spatial state (\texttt{save\_full\_state: true}):}
+      \texttt{P\_node\_0} $\dots$ \texttt{P\_node\_\{N-1\}} ($N$ columns, Pa) and
+      \texttt{F\_seg\_0} $\dots$ \texttt{F\_seg\_\{N-2\}} ($N-1$ columns, kg/s).
+\item \textbf{Schema metadata:} Key \texttt{b"scenario"} containing UTF-8 JSON of
+      \texttt{Scenario.to\_dict()}.
+\end{itemize}
+
+\subsection{Phase 2 Window Schema (\texttt{\{split\}/windows/S*\_windows.parquet})}
+Written by \texttt{save\_windows} (\src{data_generation/ml_prep/windows.py:295-370}) as a
+long-format table partitioned by string column \texttt{partition} $\in$
+\{\texttt{"history"}, \texttt{"future\_prescribed\_inputs"}, \texttt{"future\_responses"}\}:
+\begin{itemize}[nosep]
+\item \textbf{Window identifiers \& class:} \texttt{window\_id} (int),
+      \texttt{scenario\_id} (str), \texttt{window\_t\_start} (float, s), \texttt{mode}
+      (str), \texttt{window\_class} $\in$ \{\texttt{steady\_state},
+      \texttt{mild\_transient}, \texttt{heavy\_transient}\}, \texttt{time\_s} ($\tau \in [-H_s, F_s]$).
+\item \textbf{Conditioning \& $p_0$ anchors:} \texttt{cond\_roughness\_multiplier},
+      \texttt{cond\_kc\_multiplier}, \texttt{cond\_inlet\_drift\_kg\_s},
+      \texttt{p0\_inlet\_pressure\_Pa}, \texttt{p0\_outlet\_pressure\_Pa}, and (when
+      full-state) \texttt{p0\_P\_node\_0..39}.
+\item \textbf{Partition-specific columns:}
+  \begin{itemize}[nosep]
+  \item \texttt{history} ($\tau \in [-3600, 0]\text{ s}$, $61$ rows/window): boundary
+        pressures, drift-shifted flows, temperatures, \texttt{linepack\_kg},
+        \texttt{net\_boundary\_flow\_kg\_s} (\texttt{NaN} in delta columns).
+  \item \texttt{future\_prescribed\_inputs} ($\tau \in [60, 86\,400]\text{ s}$, $1440$
+        rows/window): \texttt{inlet\_flow\_kg\_s}, \texttt{outlet\_flow\_kg\_s},
+        \texttt{inlet\_temperature\_K}, \texttt{outlet\_temperature\_K}.
+  \item \texttt{future\_responses} ($\tau \in [60, 86\,400]\text{ s}$, $1440$ rows/window):
+        \texttt{delta\_inlet\_pressure\_Pa}, \texttt{delta\_outlet\_pressure\_Pa},
+        \texttt{delta\_P\_node\_0..39}, \texttt{linepack\_kg},
+        \texttt{net\_boundary\_flow\_kg\_s}.
+  \end{itemize}
+\end{itemize}
+
+\subsection{Manifest Ledgers (\texttt{manifest.parquet} and \texttt{ml\_manifest.parquet})}
+\texttt{manifest.parquet} (\src{data_generation/simulation/manifest.py:48-74}) records
+24 columns per simulated scenario (\texttt{scenario\_id}, \texttt{seed},
+\texttt{scenario\_family}, \texttt{history\_pattern}, \texttt{generator\_version},
+\texttt{simulator\_version}, \texttt{config\_hash}, \texttt{event\_time},
+\texttt{simulation\_end}, \texttt{history\_duration}, \texttt{forecast\_horizon},
+\texttt{status}, \texttt{validation\_status}, \texttt{reason}, \texttt{output\_path},
+\texttt{generation\_time\_s}, \texttt{timestamp}, \texttt{hostname}, \texttt{worker\_pid},
+and five JSON schedule/IC/metadata columns). Phase~2's \texttt{save\_ml\_manifest}
+(\src{data_generation/ml_prep/ml_prep.py:417-431}) filters to \texttt{ACCEPTED} rows and
+left-joins \texttt{split}, \texttt{critical\_pressure\_time\_s}, and
+\texttt{linepack\_recovery\_time\_s} into the 27-column \texttt{ml\_manifest.parquet}.
+(Note: older pre-refactor sample runs archived under \src{data/full_dataset_run_*} use
+legacy \texttt{inlet\_*}/\texttt{outlet\_*} station prefixes and 15/18-column manifests,
+whereas all current code in \src{data_generation/} emits the \texttt{inlet\_*}/\texttt{outlet\_*}
+schemas documented above.)

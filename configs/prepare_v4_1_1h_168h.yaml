@@ -1,0 +1,35 @@
+# PipeTwin-450 SPEC-DG-V4.1 Phase-2 Projection Configuration (1h cadence, L_H=13, L_F=168, 38-mode DST-I, Virtual SCADA)
+# Matches SPEC-DG-V4.1 §§7, 9.2, 10.1.
+
+pool:
+  physics_pool_dir: "data/physics_pool"
+  projections_dir: "data/projections"
+
+phase2_projection:
+  cadence_s: 3600
+  base_cadence_s: 900
+  lookback_knots_lh: 13             # [-12, ..., 0] h
+  forecast_knots_lf: 168            # [1, ..., 168] h
+  stride_train_h: 6
+  stride_eval_h: 12
+  modal_basis: "dst_i_orthonormal"  # 38 full-rank interior modes: mode_psi_00..37
+  n_interior_modes: 38
+  n_nodes: 40
+  n_segments: 39
+  shard_target_mb: 96
+  row_group_size: 512
+  zstd_compression_level: 1
+  steady_state_a_tau_threshold: 1.0e-12
+  heavy_transient_a_tau_threshold: 5.0e-9
+  virtual_scada:
+    trajectory_first_order: true
+    apply_inlet_drift: true
+    u_fut_meter_frame: true         # Smooth scheduled U_fut; zero future noise/deadband
+    sigma_p_bar: 0.03
+    sigma_m_kg_s: 0.25
+    sigma_T_K: 0.08
+    enable_outlet_T_deadband: true
+    outlet_T_deadband_K: 0.43
+
+qa_gates:
+  min_normalized_feature_std: 1.0e-6

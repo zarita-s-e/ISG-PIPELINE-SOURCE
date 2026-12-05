@@ -1,0 +1,215 @@
+\chapter{Governing Equations of Pipeline Flow}\label{ch:governing}
+
+\section{From 1D Continuum Conservation Laws to the Reduced Model}
+Single-phase compressible gas flow through a rigid, constant-area pipe of internal
+diameter $D$, cross-sectional area $A = \pi D^2/4$, axial coordinate $x \in [0,L]$, and
+centreline elevation profile $z(x)$ is governed in continuum mechanics by the
+one-dimensional Euler equations with wall friction, gravity, and wall heat transfer
+\cite{osiadacz1984simulation,thorley1987unsteady}:
+\begin{align}
+  \frac{\partial \rho}{\partial t} + \frac{1}{A}\frac{\partial \mdot}{\partial x} &= 0,
+  \label{eq:cont_full}\\
+  \frac{1}{A}\frac{\partial \mdot}{\partial t}
+  + \frac{1}{A^2}\frac{\partial (\mdot^2/\rho)}{\partial x}
+  + \frac{\partial P}{\partial x}
+  + \frac{f\,\mdot|\mdot|}{2 D \rho A^2}
+  + \rho g \frac{\dd z}{\dd x} &= 0,
+  \label{eq:mom_full}\\
+  \frac{\partial (\rho e_{\text{tot}})}{\partial t}
+  + \frac{1}{A}\frac{\partial \big[\mdot(h_{\text{tot}})\big]}{\partial x}
+  &= -\frac{4 U_{\text{wall}}}{D}\big(T - T_{\text{soil}}\big),
+  \label{eq:energy_full}
+\end{align}
+where $\rho(x,t)$ is gas density $[\text{kg/m}^3]$, $\mdot(x,t) = \rho A v$ is axial
+mass flow rate $[\text{kg/s}]$, $v(x,t)$ is bulk axial velocity $[\text{m/s}]$,
+$P(x,t)$ is static absolute pressure $[\text{Pa}]$, $T(x,t)$ is gas temperature
+$[\text{K}]$, $f$ is the Darcy--Weisbach friction factor $[-]$, and $g$ is standard
+gravitational acceleration.
+
+To achieve faster-than-real-time execution over $90\text{ h}$ horizons while capturing
+real-gas linepack dynamics and spatial thermal gradients, the PipeTwin-450 physics engine
+introduces three well-defined physical reductions relative to
+\eqref{eq:cont_full}--\eqref{eq:energy_full}:
+\begin{enumerate}[nosep]
+\item \textbf{Prescribed Algebraic Energy Profile:} Rather than integrating the PDE
+      \eqref{eq:energy_full} with uncertain soil thermal conductivity and burial depth,
+      the spatial temperature field $T(x,t)$ is prescribed algebraically from boundary
+      measurements $(T_{\text{in}}(t), T_{\text{out}}(t))$ via an empirical monotone
+      shape function $f_{\text{shape}}(x/L)$ learned from pipeline data
+      (Section~\ref{sec:gov_energy} and Chapter~\ref{ch:thermal_geom}).
+\item \textbf{Isothermal-Dominated Local Mass Capacitance:} Expanding
+      $\rho = \rho(P,T)$ via the chain rule yields
+      $\frac{\partial\rho}{\partial t} = \left(\frac{\partial\rho}{\partial P}\right)_T \frac{\partial P}{\partial t} + \left(\frac{\partial\rho}{\partial T}\right)_P \frac{\partial T}{\partial t}$.
+      The solver retains the barotropic compressibility term
+      $\left(\frac{\partial\rho}{\partial P}\right)_T \frac{\partial P}{\partial t}$
+      scaled by an empirical calibration factor $k_c$, while neglecting the isobaric
+      thermal-expansion rate $\left(\frac{\partial\rho}{\partial T}\right)_P \frac{\partial T}{\partial t}$
+      in the pressure time derivative (temperature dependence of $\rho$ and
+      $(\partial\rho/\partial P)_T$ is still evaluated at the instantaneous local
+      $T(x,t)$ at every right-hand-side call).
+\item \textbf{Neglect of Convective Momentum Flux (Low-Mach Approximation):} At
+      reference Inlet--Outlet conditions ($\mdot \approx 113.3\text{ kg/s}$,
+      $\rho \approx 49.3\text{ kg/m}^3$, $A = 1.1675\text{ m}^2$), the bulk gas
+      velocity is $v = \mdot/(\rho A) \approx 1.97\text{ m/s}$, whereas the isothermal
+      real-gas sound speed is $c = (\partial\rho/\partial P)_T^{-1/2} \approx 355\text{ m/s}$.
+      The Mach number is therefore $Ma = v/c \approx 5.5\times 10^{-3} \ll 1$, so the
+      convective inertia term $\frac{1}{A^2}\frac{\partial(\mdot^2/\rho)}{\partial x} \sim O(Ma^2)\frac{\partial P}{\partial x} \approx 3\times 10^{-5}\frac{\partial P}{\partial x}$
+      is negligible and omitted from \eqref{eq:mom_full}. Note, however, that the local
+      acoustic inertia $\frac{1}{A}\frac{\partial\mdot}{\partial t}$ \emph{is} retained.
+\end{enumerate}
+
+\section{Implemented Governing Equations}
+
+\subsection{Conservation of Mass and Hydraulic Capacitance}
+Over a nodal control volume $V_i = A\,\Delta x$, conservation of mass equates the rate
+of mass storage to net mass inflow, $\dd M_i/\dd t = \mdot_{\text{in},i} - \mdot_{\text{out},i}$.
+Introducing the effective real-gas hydraulic capacitance $C_i$ $[\text{kg/Pa}]$ with
+dimensionless calibration multiplier $k_c$ (\texttt{kc\_multiplier}, default $1.0$),
+\begin{equation}\label{eq:capacitance_def}
+  C_i\big(P_i, T_i\big)
+  = k_c \, A \, \Delta x \, \max_{\text{valid}}\!\left[\left(\frac{\partial \rho}{\partial P}\right)_{\!T}(P_i, T_i)\right],
+\end{equation}
+\impl{engine/transient_kernels.py:395-445}
+where any non-finite or non-positive derivative returned by table lookup is clamped to
+ a floor of $10^{-10}\text{ kg/(m}^3\cdot\text{Pa)}$:
+\begin{equation}\label{eq:drhodp_guard}
+  \left(\frac{\partial \rho}{\partial P}\right)_{\!T}^{\text{safe}}
+  =
+  \begin{cases}
+    \left(\dfrac{\partial \rho}{\partial P}\right)_{\!T}, &
+      \text{if finite and } \left(\dfrac{\partial \rho}{\partial P}\right)_{\!T} > 0,\\[8pt]
+    10^{-10}, & \text{otherwise.}
+  \end{cases}
+\end{equation}
+\impl{engine/transient_kernels.py:435}
+
+The semi-discrete mass-conservation ODE at each pressure node $i \in \{0,\dots,N-1\}$ is
+then
+\begin{equation}\label{eq:mass_ode}
+  \frac{\dd P_i}{\dd t} = \frac{\mdot_{\text{in},i} - \mdot_{\text{out},i}}{C_i(P_i, T_i)},
+\end{equation}
+\impl{engine/transient_kernels.py:35-182}
+with staggered inflow/outflow fluxes given by boundary schedules at the endpoints and
+adjacent segment flows in the interior:
+\begin{equation}\label{eq:staggered_fluxes}
+  \mdot_{\text{in},i} =
+  \begin{cases}
+    \mdot_{\text{in}}(t), & i = 0,\\
+    \mdot_{i-1}, & 1 \le i \le N-1,
+  \end{cases}
+  \qquad
+  \mdot_{\text{out},i} =
+  \begin{cases}
+    \mdot_i, & 0 \le i \le N-2,\\
+    \mdot_{\text{out}}(t), & i = N-1.
+  \end{cases}
+\end{equation}
+\impl{engine/transient_kernels.py:118-150}
+
+In continuum form ($k_c = 1$, $\Delta x \to 0$), \eqref{eq:capacitance_def} and
+\eqref{eq:mass_ode} correspond to
+\begin{equation}\label{eq:mass_pde_reduced}
+  k_c \left(\frac{\partial \rho}{\partial P}\right)_{\!T}(P,T)\,\frac{\partial P}{\partial t}
+  + \frac{1}{A}\frac{\partial \mdot}{\partial x} = 0.
+\end{equation}
+\impl{engine/transient_kernels.py:178,438}
+
+\subsection{Conservation of Linear Momentum}
+On each staggered segment $i \in \{0,\dots,N-2\}$ spanning node $i$ ($x_i$) to node
+$i+1$ ($x_{i+1} = x_i + \Delta x$) with elevation change $\Delta z_i = z_{i+1} - z_i$,
+segment-centre thermodynamic state is defined by arithmetic nodal averaging:
+\begin{equation}\label{eq:seg_averages}
+  \bar{P}_i = \frac{P_i + P_{i+1}}{2}, \qquad
+  \bar{T}_i = \frac{T_i + T_{i+1}}{2}, \qquad
+  \bar{\rho}_i = \rho(\bar{P}_i, \bar{T}_i), \qquad
+  f_i = f(\mdot_i, \bar{P}_i, \bar{T}_i).
+\end{equation}
+\impl{engine/transient_kernels.py:560-564}
+
+The frictional pressure drop $\Delta P_{\text{fric},i}$ and hydrostatic head
+$\Delta P_{\text{grav},i}$ across segment $i$ are evaluated with signed flow
+directionality $\mdot_i|\mdot_i|$ (so reverse flow $\mdot_i < 0$ reverses friction) and
+standard gravity $g = 9.80665\text{ m/s}^2$:
+\begin{align}
+  \Delta P_{\text{fric},i}
+  &= \frac{f_i \, \Delta x}{2 D \, \bar{\rho}_i \, A^2}\,\mdot_i |\mdot_i|,
+  \label{eq:dp_fric_seg}\\
+  \Delta P_{\text{grav},i}
+  &= \bar{\rho}_i \, g \, \Delta z_i.
+  \label{eq:dp_grav_seg}
+\end{align}
+\impl{engine/transient_kernels.py:195,321,335}
+
+Balancing axial momentum over segment length $\Delta x$ yields the segment mass-flow
+ODE:
+\begin{equation}\label{eq:momentum_ode}
+  \frac{\dd \mdot_i}{\dd t} =
+  \begin{cases}
+    \dfrac{A}{\Delta x}\Big(P_i - P_{i+1} - \Delta P_{\text{fric},i} - \Delta P_{\text{grav},i}\Big),
+      & \text{if } \bar{\rho}_i \text{ is finite and } \bar{\rho}_i > 0,\\[8pt]
+    0, & \text{otherwise.}
+  \end{cases}
+\end{equation}
+\impl{engine/transient_kernels.py:185-363}
+
+In the continuum limit $\Delta x \to 0$, \eqref{eq:momentum_ode} corresponds to the
+reduced momentum PDE
+\begin{equation}\label{eq:momentum_pde_reduced}
+  \frac{1}{A}\frac{\partial \mdot}{\partial t}
+  + \frac{\partial P}{\partial x}
+  + \frac{f\,\mdot|\mdot|}{2 D \rho A^2}
+  + \rho g \frac{\dd z}{\dd x} = 0.
+\end{equation}
+\impl{engine/transient_kernels.py:359}
+
+\subsection{Algebraic Thermal Closure}\label{sec:gov_energy}
+At every instant $t$, the nodal temperature vector $\mathbf{T}(t) \in \mathbb{R}^N$ is
+closed algebraically from the inlet and outlet temperature boundary functions
+$T_{\text{in}}(t), T_{\text{out}}(t)$ and a pre-evaluated dimensionless shape vector
+$f_{\text{shape}}(s_i)$ on $s_i = i/(N-1) \in [0,1]$:
+\begin{equation}\label{eq:thermal_closure}
+  T_i(t) = T_{\text{in}}(t) + f_{\text{shape}}(s_i)\,\big[T_{\text{out}}(t) - T_{\text{in}}(t)\big],
+  \qquad s_i = \frac{x_i}{L} = \frac{i}{N-1}.
+\end{equation}
+\impl{engine/properties.py:106-113, engine/transient_kernels.py:509-540}
+The mathematical properties of the PCHIP interpolant $f_{\text{shape}}$ are detailed in
+Chapter~\ref{ch:thermal_geom}.
+
+\section{Linepack and Global Mass-Balance Diagnostics}
+Once the transient state trajectory $\big(P_i(t_k), \mdot_i(t_k)\big)_{k=0}^{n_t-1}$ has
+been computed, total gas inventory (\emph{linepack}) $M(t_k)$ $[\text{kg}]$ is obtained
+by summing nodal densities over the $N$ control volumes of volume $V_{\text{node}} = A\,\Delta x$
+and scaling by $k_c$:
+\begin{equation}\label{eq:linepack_sum}
+  M(t_k) = k_c \sum_{\substack{i=0 \\ \rho_{i,k}\text{ finite}}}^{N-1} \rho\big(P_i(t_k), T_i(t_k)\big)\,A\,\Delta x.
+\end{equation}
+\impl{engine/transient_kernels.py:366-393, engine/simulation.py:187-272}
+
+To verify global mass conservation post-integration, \texttt{compute\_mass\_conservation\_error}
+compares the numerical time derivative of linepack against the net boundary flow
+$\mdot_{\text{net}}(t_k) = \mdot_{\text{in}}(t_k) - \mdot_{\text{out}}(t_k)$:
+\begin{equation}\label{eq:mass_cons_err}
+  e_{\text{mass}}(t_k) = \dot{M}_{\text{num}}(t_k) - \big[\mdot_{\text{in}}(t_k) - \mdot_{\text{out}}(t_k)\big],
+\end{equation}
+\impl{engine/simulation.py:274-318}
+where $\dot{M}_{\text{num}}$ is evaluated via \texttt{np.gradient(pack, times)} (second-order
+non-uniform central differences in the interior, first-order one-sided differences at
+$k=0$ and $k=n_t-1$; an explicit manual central/one-sided fallback is provided at
+\src{engine/simulation.py:297-304}). From $e_{\text{mass}}(t_k)$, the engine computes
+pointwise relative error, mean absolute error, RMS error, and the normalised mean
+absolute error (NMAE) used by dataset validation:
+\begin{align}
+  \varepsilon_{\text{rel}}(t_k) &= \frac{|e_{\text{mass}}(t_k)|}{|\mdot_{\text{net}}(t_k)| + 10^{-12}} \times 100\%,
+  \label{eq:mass_rel_err}\\
+  \text{MAE}_{\text{mass}} &= \frac{1}{n_t}\sum_{k=0}^{n_t-1} |e_{\text{mass}}(t_k)|, \qquad
+  \text{RMSE}_{\text{mass}} = \sqrt{\frac{1}{n_t}\sum_{k=0}^{n_t-1} e_{\text{mass}}(t_k)^2},
+  \label{eq:mass_mae_rmse}\\
+  \text{NMAE}_{\text{mass}} &=
+  \begin{cases}
+    \dfrac{\text{MAE}_{\text{mass}}}{\frac{1}{n_t}\sum_{k=0}^{n_t-1}|\mdot_{\text{net}}(t_k)|} \times 100\%,
+      & \text{if } \dfrac{1}{n_t}\sum_{k=0}^{n_t-1}|\mdot_{\text{net}}(t_k)| \ge 10^{-6}\text{ kg/s},\\[10pt]
+    \text{MAE}_{\text{mass}}, & \text{otherwise.}
+  \end{cases}
+  \label{eq:mass_nmae}
+\end{align}
+\impl{engine/simulation.py:330-361}

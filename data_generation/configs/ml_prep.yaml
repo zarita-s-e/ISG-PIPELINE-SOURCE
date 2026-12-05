@@ -1,0 +1,11 @@
+# ==============================================================================
+# MAIN CONFIGURATION ENTRY POINT FOR ML DATASET PREPARATION
+# ------------------------------------------------------------------------------
+# This file serves as the primary hub for ML dataset configuration.
+# It aggregates all specialized data generation configs (windows, splitting) 
+# and validation (to get physical target bounds) into a single structure.
+# ==============================================================================
+
+includes:
+  - windows.yaml       # Defines machine learning window extraction settings
+  - validation.yaml    # Defines the physical targets required for labels

@@ -1,0 +1,16 @@
+windows:
+  history_length_minutes: 60.0
+  forecast_horizon_minutes: 1440.0
+  stride_minutes: 15.0
+  ml_sampling_dt_seconds: 60.0
+splitting:
+  train: 0.7
+  validation: 0.15
+  test: 0.15
+noise:
+  enabled: false
+units:
+  pressure: Pa
+  mass_flow: kg/s
+  temperature: K
+  time: s

@@ -1,0 +1,80 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pipetwin-450"
+version = "4.1.0"
+description = "PipeTwin-450: 1-D Compressible Natural Gas Transmission Pipeline Digital Twin, Physics Pool, Visual EDA Studio & MHE Benchmark Suite"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+authors = [
+    { name = "Phd. PE. S. E. ZARITA" },
+]
+keywords = [
+    "digital-twin",
+    "natural-gas-pipeline",
+    "compressible-flow",
+    "finite-volume-method",
+    "physics-informed-ml",
+    "moving-horizon-estimation",
+    "gerg-2008",
+    "algerian-sahara",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Physics",
+]
+dependencies = [
+    "CoolProp>=8.0.0",
+    "joblib>=1.3.0",
+    "matplotlib>=3.8.0",
+    "numba>=0.60.0",
+    "numpy>=1.26.4",
+    "pandas>=2.1.0",
+    "plotly>=5.22.0",
+    "pyarrow>=15.0.0",
+    "PyYAML>=6.0.0",
+    "scipy>=1.11.4",
+    "seaborn>=0.13.0",
+    "torch>=2.1.0",
+]
+
+[project.optional-dependencies]
+studio = [
+    "streamlit>=1.38.0",
+    "plotly>=5.22.0",
+    "pydantic>=2.7.0",
+    "psutil>=5.9.0",
+]
+colab = [
+    "optuna>=3.6.0",
+    "tqdm>=4.66.0",
+]
+dev = [
+    "pytest>=8.0.0",
+    "nbformat>=5.10.0",
+    "streamlit>=1.38.0",
+    "pydantic>=2.7.0",
+    "psutil>=5.9.0",
+]
+
+[project.scripts]
+pipepool-studio = "eda_studio.cli:main"
+pipetwin-dg = "data_generation.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = [
+    "engine*",
+    "data_generation*",
+    "eda_studio*",
+    "benchmarks*",
+]

@@ -1,0 +1,172 @@
+\chapter{Software Architecture and Repository Map}\label{ch:architecture}
+
+\section{High-Level System Topology}
+The codebase is organised around three Python packages---\src{engine/},
+\src{data_generation/}, and \src{eda_studio/}---connected through a shared JSON configuration
+state (\src{configs/simulation_config.json}), binary thermophysical lookup archives
+(\src{lookup_tables/*.npz}), and surveyed/field data files (\src{data/}).
+Figure~\ref{fig:system_architecture} illustrates the runtime and offline dependencies
+between subsystems.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  node distance=1.0cm and 1.2cm,
+  box/.style={draw, rounded corners=3pt, align=center, font=\footnotesize, minimum height=0.9cm, inner sep=5pt},
+  pkg/.style={box, fill=blue!7, draw=blue!50!black, thick},
+  data/.style={box, fill=orange!10, draw=orange!60!black},
+  outbox/.style={box, fill=green!8, draw=green!50!black},
+  arr/.style={-{Stealth[length=2.2mm]}, semithick}
+]
+  \node[data] (cfg) {\texttt{configs/simulation\_config.json}\\Shared simulator state};
+  \node[data, left=1.3cm of cfg] (raw) {\texttt{data/elevation\_profile.csv}\\\texttt{temperature\_shape\_model.pkl}\\\texttt{scada\_transient\_317h.csv}};
+  \node[data, right=1.3cm of cfg] (npz) {\texttt{lookup\_tables/*.npz}\\CoolProp HEOS grids};
+
+  \node[pkg, below=1.1cm of cfg, minimum width=6.8cm] (eng)
+    {\textbf{\texttt{engine/} --- Physics Core}\\
+     \texttt{properties} $\cdot$ \texttt{friction} $\cdot$ \texttt{steady\_state} $\cdot$
+     \texttt{transient\_kernels} ($\texttt{@njit}$) $\cdot$ \texttt{simulation}\\
+     \texttt{boundary\_conditions} $\cdot$ \texttt{thermal\_model} $\cdot$ \texttt{geo\_kc\_calibration} $\cdot$ \texttt{PVT\_lookup*}};
+
+  \node[pkg, below left=1.2cm and -0.8cm of eng, minimum width=5.4cm] (eda)
+    {\textbf{\texttt{eda\_studio/} --- Visual EDA Studio}\\
+     \texttt{app.py} $\cdot$ \texttt{io\_layer.py} $\cdot$ \texttt{diagnostics.py}\\
+     Streamlit + Plotly QA \& Baseline Arena};
+
+  \node[pkg, below right=1.2cm and -0.8cm of eng, minimum width=5.8cm] (dg)
+    {\textbf{\texttt{data\_generation/} --- Synthetic \& ML}\\
+     \texttt{cli.py} $\cdot$ \texttt{config.py} (\texttt{configs/*.yaml})\\
+     \texttt{simulation/*} $\to$ \texttt{ml\_prep/*} $\to$ \texttt{analysis/*}};
+
+  \node[outbox, below=1.0cm of dg] (mlout)
+    {\textbf{Parquet Artifacts}\\
+     \texttt{trajectories/*.parquet} $\cdot$ \texttt{manifest.parquet}\\
+     \texttt{\{train,val,test\}/windows/*.parquet} $\cdot$ \texttt{normalization.json}};
+
+  \node[outbox, below=1.0cm of eda] (edaout)
+    {\textbf{Engineering \& QA Outputs}\\
+     Matplotlib / Plotly diagnostic reports\\
+     QA sign-off cards $\cdot$ calibrated $\varepsilon, k_c$};
+
+  \draw[arr] (raw) -- (eng);
+  \draw[arr] (npz) -- (eng);
+  \draw[arr] (cfg) -- (eng);
+  \draw[arr] (cfg.east) to[out=-20,in=90] (dg.north);
+  \draw[arr] (eng) -- (dg);
+  \draw[arr] (eng.east) to[out=25,in=-90] node[right,font=\scriptsize]{offline gen.} (npz.south);
+  \draw[arr] (dg) -- (mlout);
+  \draw[arr] (mlout.west) to[out=165,in=-30] (eda.south east);
+  \draw[arr] (eng) -- (eda);
+  \draw[arr] (eda) -- (edaout);
+\end{tikzpicture}%
+}
+\caption{Subsystem dependency and data-flow graph of the PipeTwin-450 Digital Twin.}
+\label{fig:system_architecture}
+\end{figure}
+
+\section{Module-by-Module Inventory}
+
+\subsection{Physics Engine (\texttt{engine/})}
+The \src{engine/} package is self-contained and free of UI or ML framework
+dependencies. Its wildcard barrel file \src{engine/__init__.py:18-30}
+re-exports the public API consumed by \src{data_generation/},
+\src{benchmarks/}, and \src{scripts/run_engine_benchmarks.py}.
+
+\begin{longtable}{p{4.6cm}p{1.2cm}p{8.8cm}}
+\caption{Complete module inventory of \texttt{engine/}.}\label{tab:arch_engine}\\
+\toprule
+Module & Lines & Responsibility and Key Symbols \\
+\midrule
+\endfirsthead
+\toprule
+Module & Lines & Responsibility and Key Symbols \\
+\midrule
+\endhead
+\src{engine/data_structures.py} & 221 & Typed configuration dataclasses: \texttt{DataFilesConfig}, \texttt{PipelineConfig} (with \texttt{area}, \texttt{dx}, \texttt{dz} properties), \texttt{FluidConfig} (CoolProp \texttt{molar\_mass}, \texttt{specific\_gas\_constant}), \texttt{OperatingConditions}, \texttt{SimulationConfig}, \texttt{BoundaryConditions}. \\
+\src{engine/properties.py} & 225 & Module-load unpickling of \texttt{\_pchip\_model} (\texttt{:33}); Numba uniform-grid bilinear interpolator \texttt{bilinear\_interp\_2d\_uniform} (\texttt{:36}); \texttt{temperature\_profile} (\texttt{:106}); elevation CSV interpolator \texttt{load\_elevation\_profile} (\texttt{:115}); \texttt{create\_property\_functions\_from\_npz} (\texttt{:161}). \\
+\src{engine/friction.py} & 190 & Scalar \texttt{haaland\_friction\_factor} (\texttt{:28}), Numba loop \texttt{compute\_haaland\_vectorized} (\texttt{:84}), closure factory \texttt{create\_friction\_factor\_function} (\texttt{:103}) supporting roughness scaling $\alpha_\varepsilon$ and variable/constant $\mu$. \\
+\src{engine/steady_state.py} & 316 & Numba helper \texttt{compute\_pressure\_profile\_marching} (\texttt{:33}) and full steady-state boundary-value solver \texttt{solve\_steady\_state} (\texttt{:110}) with 4-step Picard segment iteration, 300-point grid bracketing, \texttt{brentq}, and \texttt{minimize\_scalar} fallback. \\
+\src{engine/transient_kernels.py} & 587 & Performance-critical Numba kernels: \texttt{compute\_mass\_conservation\_derivatives} (\texttt{:35}), \texttt{compute\_momentum\_derivatives} (\texttt{:185}), parallel \texttt{compute\_line\_pack\_kernel} (\texttt{:366}); factories \texttt{create\_capacitance\_function} (\texttt{:395}) and \texttt{create\_rhs\_function} (\texttt{:447}). \\
+\src{engine/boundary_conditions.py} & 308 & Piecewise-linear schedule builders: \texttt{create\_step\_boundary\_condition} (\texttt{:21}), \texttt{create\_temperature\_boundary\_condition} (\texttt{:100}), constant/shutoff helpers (\texttt{:168-192}), \texttt{create\_boundary\_conditions\_from\_schedule} (\texttt{:205}). \\
+\src{engine/simulation.py} & 668 & Sparsity builder \texttt{build\_staggered\_jacobian\_sparsity} (\texttt{:80}), \texttt{solve\_ivp} wrapper \texttt{run\_transient\_simulation} (\texttt{:112}), \texttt{compute\_line\_pack} (\texttt{:187}), \texttt{compute\_mass\_conservation\_error} (\texttt{:274}), top-level orchestrator \texttt{run\_pipeline\_simulation} (\texttt{:376}) with metering-drift wrappers (\texttt{:530-553}). \\
+\src{engine/PVT_lookup.py} & 687 & Pure-fluid CoolProp \texttt{PropsSI} table generator \texttt{GasPropertyTableGenerator} (\texttt{:73}), nearest-neighbour NaN infill (\texttt{:194}), 3D surface \& 2D contour Plotly exports. \\
+\src{engine/PVT_lookup_multicomponent.py} & 602 & Multicomponent CoolProp \texttt{AbstractState("HEOS", ...)} generator: \texttt{build\_heos\_mix\_string} (\texttt{:37}), \texttt{compute\_props\_heos} (\texttt{:56}), multiprocessing isobaric worker \texttt{\_compute\_pressure\_slice} (\texttt{:99}), \texttt{MultiComponentGasPropertyTableGenerator} (\texttt{:162}). \\
+\src{engine/pvt_helpers.py} & 86 & Convenience \texttt{RegularGridInterpolator} loader \texttt{load\_density\_interpolator} (\texttt{:18}) and bar/$^\circ$C wrapper \texttt{compute\_density} (\texttt{:54}) used by transient calibration. \\
+\src{engine/geo_kc_calibration.py} & 279 & Linepack-based OLS calibration \texttt{fit\_calibrated\_model} (\texttt{:41}) and driver \texttt{run\_geo\_calibration} (\texttt{:115}) generating interactive 3-panel Plotly HTML diagnostics. \\
+\src{engine/plotting.py} & 1623 & 18 Matplotlib/Seaborn visualisation routines (spatial profiles, interactive hover/slider time series, Hovm\"oller pressure/flow heatmaps, linepack, conservation, elevation) orchestrated by \texttt{generate\_all\_plots} (\texttt{:1597}). \\
+\src{engine/summary.py} & 102 & Console telemetry formatter \texttt{print\_summary\_statistics} (\texttt{:24}). \\
+\src{engine/utils.py} & 154 & Shared helpers: \texttt{encode\_logo\_to\_base64} (\texttt{:18}), \texttt{r\_squared} (\texttt{:45}), \texttt{rmse} (\texttt{:72}), \texttt{normalize\_composition} (\texttt{:97}), \texttt{NumpyEncoder} (\texttt{:135}). \\
+\bottomrule
+\end{longtable}
+
+\subsection{Synthetic Data Generation and ML Pipeline (\texttt{data\_generation/})}
+The \src{data_generation/} package ($7\,600$ lines across 25 non-test Python files plus 7
+pytest modules) separates physics simulation (Phase~1: \texttt{generate}) from
+machine-learning window extraction (Phase~2: \texttt{prepare-ml}), allowing multiple
+windowing horizons or split ratios to be derived from a single expensive physics run.
+
+\begin{longtable}{p{5.2cm}p{1.0cm}p{8.4cm}}
+\caption{Module inventory of \texttt{data\_generation/} and root utilities.}\label{tab:arch_datagen}\\
+\toprule
+Module & Lines & Responsibility and Key Symbols \\
+\midrule
+\endfirsthead
+\toprule
+Module & Lines & Responsibility and Key Symbols \\
+\midrule
+\endhead
+\src{data_generation/__main__.py}, \src{cli.py} & 486 & CLI entry point (\texttt{python -m data\_generation}) implementing \texttt{generate}, \texttt{prepare-ml}, \texttt{coverage}, and \texttt{validate}; deterministic scenario sampler \texttt{\_sample\_scenarios} (\texttt{cli.py:39}). \\
+\src{data_generation/config.py} & 532 & Recursive YAML \texttt{includes:} loader \texttt{\_load\_yaml\_with\_includes} (\texttt{:174}), typed config loaders \texttt{load\_simulation\_config} (\texttt{:193}) and \texttt{load\_ml\_prep\_config} (\texttt{:385}), sanity checker \texttt{validate\_simulation\_config} (\texttt{:488}). \\
+\src{data_generation/scenario_configurator.py} & 847 & Interactive Streamlit configuration studio reading/writing \src{configs/simulation_config.json} and \src{data_generation/configs/*.yaml} with live event preview. \\
+\src{simulation/scenario.py} & 118 & Serialisable \texttt{Scenario} dataclass (\texttt{:15}) capturing initial conditions, schedules, timestamps, class A/B tag, and sweep multipliers. \\
+\src{simulation/distributions.py} & 185 & Uniform, near-boundary, 7D Latin Hypercube (\texttt{generate\_lhs\_operating\_points}, \texttt{:104}), and Cartesian grid-sweep (\texttt{:147}) samplers. \\
+\src{simulation/history.py} & 218 & Pre-event boundary schedule synthesiser \texttt{generate\_history} (\texttt{:16}) supporting 7 temporal patterns anchored to steady hold and baseline flow. \\
+\src{simulation/events.py} & 687 & Logistic \texttt{s\_curve\_ramp} (\texttt{:57}), Gaussian process noise (\texttt{:68}), 4-state Markov/FSM flow synthesiser \texttt{\_generate\_fsm\_flows} (\texttt{:87}), 8-family \texttt{generate\_event} (\texttt{:310}), and \texttt{event\_to\_schedule} (\texttt{:604}). \\
+\src{simulation/runner.py} & 352 & Rescaled logistic interpolator \texttt{make\_absolute\_bc} (\texttt{:58}), \texttt{build\_boundary\_conditions} (\texttt{:147}), and single-scenario engine adapter \texttt{run\_single\_scenario} (\texttt{:206}). \\
+\src{simulation/validation.py} & 375 & Sixteen-check physics/numerics acceptance gate \texttt{validate\_result} (\texttt{:32}). \\
+\src{simulation/serialization.py} & 74 & PyArrow Parquet writer \texttt{save\_trajectory} (\texttt{:19}) with embedded JSON scenario schema metadata, plus \texttt{save\_metadata} (\texttt{:68}). \\
+\src{simulation/manifest.py} & 190 & Crash-resilient buffered Parquet ledger \texttt{ManifestManager} (\texttt{:21}) with 50-record sequential flushes and SHA-256 \texttt{compute\_config\_hash} (\texttt{:184}). \\
+\src{simulation/parallel.py} & 142 & Multiprocessing pool runner \texttt{run\_parallel} (\texttt{:78}) pinning \texttt{OMP/OPENBLAS/MKL\_NUM\_THREADS=1} per worker (\texttt{:27}). \\
+\src{ml_prep/ml_prep.py} & 488 & Stratified splitter \texttt{assign\_splits} (\texttt{:23}), symlink/copy organiser \texttt{organize\_by\_split} (\texttt{:184}), train-only \texttt{compute\_and\_save\_normalization} (\texttt{:217}), parallel window extractor \texttt{extract\_all\_windows} (\texttt{:364}), orchestrator \texttt{run\_prepare\_ml} (\texttt{:434}). \\
+\src{ml_prep/windows.py} & 370 & Causal backward resampler, $p_0$ delta-pressure transformer, transient classifier, steady-state downsampler \texttt{generate\_windows} (\texttt{:112}), and 3-partition Parquet writer \texttt{save\_windows} (\texttt{:295}). \\
+\src{ml_prep/derived_labels.py} & 56 & Sequence-level safety targets \texttt{compute\_critical\_pressure\_time} (\texttt{:15}) and \texttt{compute\_linepack\_recovery\_time} (\texttt{:30}). \\
+\src{ml_prep/coverage.py} & 56 & Dataset coverage summary \texttt{compute\_coverage\_report} (\texttt{:16}) and \texttt{save\_coverage\_report} (\texttt{:53}). \\
+\src{analysis/qa_analysis.py} & 754 & Standalone 19-check structural/physical/ML leakage auditor \texttt{run\_qa} (\texttt{:587}) writing \texttt{qa\_report.json}. \\
+\src{analysis/generate_report.py} & 568 & Publication-style Matplotlib multi-panel dataset report generator \texttt{generate\_report} (\texttt{:36}). \\
+\src{analysis/dashboard.py} & 992 & DuckDB-accelerated Streamlit dataset explorer for trajectories, manifests, and ML windows. \\
+\src{analysis/showcase.py} & 87 & Deterministic 1-per-family event showcase generator (\texttt{:27}). \\
+\src{extract_stats.py}, \src{export_to_gdrive.py} & 148 & Root helper scripts for quick manifest/window counting and ZIP archiving / Google Drive upload (PyDrive2 / Rclone). \\
+\bottomrule
+\end{longtable}
+
+\subsection{Visual EDA \& QA Studio (\texttt{eda\_studio/})}
+The browser-based Streamlit and Plotly Visual EDA Studio (\src{eda_studio/app.py},
+\src{cli.py}, \src{io_layer.py}, \src{diagnostics.py}, \src{plots.py},
+\src{config_schema.py}, \src{runner_bridge.py}, and \src{pages_impl/*.py}) provides
+lazy PyArrow Parquet inspection of Phase~1 Physics Pools and Phase~2 ML projections,
+interactive 12-gate ISO/IEC 5259-2:2024 QA sign-off views, and causal baseline arena
+comparisons without loading full multi-gigabyte trajectory archives into memory.
+
+\section{Shared State and Configuration Coupling}
+A central architectural invariant of the repository is that
+\src{configs/simulation_config.json} acts as shared persistent state across the engine,
+synthetic pipeline, and studio layers:
+\begin{enumerate}[nosep]
+\item Physics and verification workflows (\src{engine/}, \src{scripts/run_engine_benchmarks.py})
+      read nominal geometry, solver tolerances, PVT/elevation paths, and calibration
+      metadata from \src{configs/simulation_config.json}.
+\item Saving settings in the Streamlit configurator
+      (\src{data_generation/scenario_configurator.py:835-842}) updates the same JSON file
+      alongside \src{data_generation/configs/*.yaml}.
+\item Phase~1 synthetic generation (\src{data_generation/config.py:193}) loads
+      \src{data_generation/configs/simulation.yaml}, follows its
+      \texttt{simulation\_config\_path} pointer to \src{configs/simulation_config.json},
+      extracts geometry, tolerances, and the basenames of \texttt{pvt\_file} and
+      \texttt{elevation\_file} (\src{data_generation/config.py:209-212}), and strips
+      interactive schedule boundary keys before archiving
+      \texttt{metadata/generation\_config.json}
+      (\src{data_generation/cli.py:267-296}, \src{serialization.py:68-74}).
+\end{enumerate}
+Appendix~\ref{app:config} tabulates every configuration key across both JSON and YAML
+layers.

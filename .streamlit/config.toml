@@ -1,0 +1,69 @@
+# Academic publication theme for PipeTwin-450 Dataset Explorer
+# Clean light scholarly palette (Oxford navy accent on crisp white/cool-paper surfaces)
+
+[theme]
+base = "light"
+primaryColor = "#1B365D"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F7F8FA"
+textColor = "#1E293B"
+linkColor = "#1B365D"
+linkUnderline = false
+borderColor = "#E2E8F0"
+codeBackgroundColor = "#F7F8FA"
+codeTextColor = "#1E293B"
+
+# Restrained colorblind-safe academic semantic palette (matching Plotly figures)
+blueColor = "#1B365D"
+greenColor = "#0F766E"
+orangeColor = "#B45309"
+yellowColor = "#B45309"
+redColor = "#9F1239"
+violetColor = "#3730A3"
+grayColor = "#475569"
+
+chartCategoricalColors = [
+    "#1B365D",
+    "#0F766E",
+    "#B45309",
+    "#9F1239",
+    "#3730A3",
+    "#64748B",
+]
+chartSequentialColors = [
+    "#F1F5F9",
+    "#DBEAFE",
+    "#BFDBFE",
+    "#93C5FD",
+    "#60A5FA",
+    "#3B82F6",
+    "#2563EB",
+    "#1D4ED8",
+    "#1E40AF",
+    "#1B365D",
+]
+
+dataframeBorderColor = "#E2E8F0"
+dataframeHeaderBackgroundColor = "#F1F5F9"
+dataframeHeaderTextColor = "#1E293B"
+
+# Scholarly typography: Source Serif 4 headings, Source Sans 3 body, IBM Plex Mono figures
+headingFont = "'Source Serif 4':https://fonts.googleapis.com/css2?family=Source+Serif+4:wght@500;600;700&display=swap"
+font = "'Source Sans 3':https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;500;600;700&display=swap"
+codeFont = "'IBM Plex Mono':https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap"
+baseFontSize = 14
+baseFontWeight = 400
+codeFontSize = "13px"
+codeFontWeight = 400
+headingFontSizes = ["28px", "21px", "17px", "15px", "14px", "12px"]
+headingFontWeights = [600, 600, 600, 600, 500, 500]
+metricValueFontSize = "1.6rem"
+metricValueFontWeight = 600
+
+# Refined borders, subtle radii, compact full-width spacing
+baseRadius = "6px"
+buttonRadius = "6px"
+showWidgetBorder = true
+showSidebarBorder = false
+paddingTop = "1rem"
+paddingBottom = "2.5rem"

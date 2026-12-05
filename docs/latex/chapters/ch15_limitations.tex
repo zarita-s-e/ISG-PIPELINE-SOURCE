@@ -1,0 +1,140 @@
+\chapter{Physical Limitations, Verified Code Discrepancies, and Future Work}\label{ch:limitations}
+
+A rigorous research audit must distinguish clearly between (a) deliberate physical
+approximations in the mathematical model, (b) subtle discrepancies between comments,
+configurations, and actual code execution discovered during line-by-line verification,
+and (c) concrete avenues for extending the digital twin.
+
+\section{Physical Modelling Approximations}
+\begin{enumerate}[nosep]
+\item \textbf{Quasi-Static Spatial Temperature Shape:} Prescribing $T(x,t)$ algebraically
+      via \eqref{eq:thermal_closure} assumes instantaneous thermal equilibration to the
+      steady PCHIP shape $f_{\text{shape}}(x/L)$. In reality, thermal waves advect at the
+      bulk gas speed $v \approx 2\text{ m/s}$ ($\sim 62\text{ h}$ transit across
+      $450\text{ km}$!) and rapid depressurisation induces Joule--Thomson cooling
+      ($\mu_{\text{JT}} \approx 0.4\text{--}0.5\text{ K/bar}$). Because density varies
+      by $\sim 0.35\%/\text{K}$ at $65\text{ bar}$, large rapid pressure drops carry a
+      secondary thermal compressibility effect not captured by fixed $f_{\text{shape}}$
+      (partially absorbed empirically into $k_c$).
+\item \textbf{Isothermal-Only Local Capacitance Derivative:} Equation~\eqref{eq:mass_ode}
+      omits $(\partial\rho/\partial T)_P (\partial T/\partial t)$ from $\partial\rho/\partial t$.
+      When boundary temperatures $T_{\text{in}}(t), T_{\text{out}}(t)$ are held constant
+      (as in all synthetic scenarios, \src{runner.py:191-194}), $\partial T/\partial t \equiv 0$
+      identically, so \eqref{eq:mass_ode} is exact; under rapid boundary temperature
+      ramps in transient schedules, a small thermal mass-rate residual appears in
+      \texttt{compute\_mass\_conservation\_error}.
+\item \textbf{Omission of Convective Momentum Flux:} Dropping
+      $\frac{1}{A^2}\frac{\partial(\mdot^2/\rho)}{\partial x}$ in \eqref{eq:momentum_pde_reduced}
+      introduces an $O(Ma^2) < 10^{-4}$ error at normal pipeline velocities ($v \sim 2\text{ m/s}$),
+      and would only become significant near sonic blowdown / full-bore rupture conditions.
+\item \textbf{Full-Cell Endpoint Control Volumes:} Assigning $V_i = A\,\Delta x$ to all
+      $N$ nodes including $i = 0$ and $i = N-1$ (\src{engine/transient_kernels.py:438},
+      \src{engine/simulation.py:233}) yields a total discrete volume
+      $V_{\text{disc}} = N A \Delta x = \frac{N}{N-1} A L$. At $N = 40$, $V_{\text{disc}}$
+      exceeds geometric volume $AL$ by $1/39 \approx +2.564\%$ ($\sim 700\text{ t}$ of
+      baseline linepack). Assigning $\tfrac{1}{2}A\Delta x$ to boundary nodes $0$ and
+      $N-1$ would recover $\sum_i V_i \equiv AL$ exactly while preserving discrete
+      conservation.
+\end{enumerate}
+
+\section{Verified Code-Level Discrepancies and Gotchas}
+Every item below was verified directly against the \texttt{v4.1} source tree:
+\begin{enumerate}[nosep]
+\item \textbf{Single-Channel Event Routing Bug for \texttt{maintenance\_intervention}
+      (\src{data_generation/simulation/runner.py:164-179}):} For non-dual events
+      (\texttt{not event.get("is\_dual")}), \texttt{build\_boundary\_conditions} routes
+      \texttt{event} to the inlet only if \texttt{"inlet" in scenario.scenario\_family}
+      or \texttt{"combined" in scenario.scenario\_family}, else falling back to the
+      pre-event schedule \texttt{pre}. Because the string \texttt{"maintenance\_intervention"}
+      contains neither \texttt{"inlet"} nor \texttt{"outlet"} and does not set
+      \texttt{fsm\_times\_hr}, \emph{both} \texttt{inlet\_sched} and \texttt{outlet\_sched}
+      receive \texttt{pre}, silently turning \texttt{maintenance\_intervention} ($15.35\%$
+      weight) into a post-event flat hold at baseline flow! Checking
+      \texttt{event\_type == "inlet\_flow"} or including \texttt{"maintenance"} in the
+      inlet condition would restore the intended ramp-hold-recovery waveform.
+\item \textbf{Hard $1.0\text{ h}$ Ramp Cap Overriding Multi-Hour YAML Ramp Bounds
+      (\src{data_generation/simulation/events.py:339}):} Line~339 sets
+      \texttt{abs\_max\_ramp = min(1.0, (t\_end\_hr - event\_time\_hr) * 0.5)}, clamping
+      \texttt{max\_r = min(abs\_max\_ramp, max\_ramp\_hr)} to $\le 1.0\text{ h}$ even
+      though \src{events.yaml:20-44} configures \texttt{max\_ramp\_hr} values of $6\text{--}24\text{ h}$
+      (and \texttt{min\_ramp\_hr: 4.0} on \texttt{inlet\_shutdown} and \texttt{3.0} on
+      \texttt{combined\_disturbance}, collapsing both to deterministic $1.0\text{ h}$ ramps).
+\item \textbf{Gauge vs.\ Absolute Bar Input in \texttt{geo\_kc\_calibration.py}
+      (\src{engine/geo_kc_calibration.py:153-154,192}, \src{engine/pvt_helpers.py:79}):}
+      \src{data/scada_transient_317h.csv} stores pressures in $\text{barg}$ (matching
+      $70.05\text{ barg}$ in \src{simulation_config.json}), whereas \texttt{compute\_density}
+      converts \texttt{P\_bar} via \texttt{P\_pa = P\_bar * 1e5} without adding
+      $1.01325\text{ bar}$ atmospheric offset. At $65\text{--}70\text{ bar}$ this shifts
+      $\rho$ uniformly by $\sim 1.5\%$ and shifts $k_c$ by only $0.0017$ ($1.0240$ vs.\
+      $1.0257$). In addition, while the function docstring of
+      \texttt{fit\_calibrated\_model} (\src{engine/geo_kc_calibration.py:45-47}) matches
+      \eqref{eq:geo_ols}, the module-level header docstring
+      (\src{engine/geo_kc_calibration.py:12-14}) states the regression the opposite way
+      round ($\Delta M_{\text{model}}(t) = k_c\,\Delta M_{\text{th}}(t) + b\,t$).
+\item \textbf{Segment-Centre vs.\ Boundary Flow Recording in \texttt{runner.py}
+      (\src{data_generation/simulation/runner.py:304-316}):} \texttt{run\_single\_scenario}
+      stores \texttt{inlet\_flow = results["mass\_flows"][0, :]} (midpoint of segment~$0$,
+      $x = 5.77\text{ km}$) and \texttt{outlet\_flow = results["mass\_flows"][N-2, :]}
+      (midpoint of segment~$38$), rather than evaluating the exact boundary schedules
+      $\mdot_{\text{in}}(t), \mdot_{\text{out}}(t)$ at $x=0$ and $x=L$; similarly, because
+      \texttt{run\_pipeline\_simulation} does not include \texttt{"temperatures"} in its
+      returned dictionary (\src{engine/simulation.py:647-668}), \src{runner.py:311-316}
+      always takes the constant-temperature fallback branch.
+\item \textbf{Implicit Solver Selection \& Duplicate Stub in \texttt{engine/simulation.py}:}
+      \src{engine/simulation.py:40-46} defines an empty stub \texttt{run\_transient\_simulation}
+      immediately shadowed by the real definition at \src{engine/simulation.py:112}. Inside
+      the latter, \texttt{getattr(sim\_config, "method", "RK45")} (\texttt{:141}) always
+      evaluates to \texttt{"RK45"} unless \texttt{method} is monkey-patched onto the
+      \texttt{SimulationConfig} instance; consequently \texttt{build\_staggered\_jacobian\_sparsity}
+      (\texttt{:80}) is dormant in default runs. Likewise, \src{engine/simulation.py:455}
+      passes \texttt{sim\_config.use\_lru\_cache} positionally into parameter
+      \texttt{use\_cache} of \texttt{create\_friction\_factor\_function}, which ignores
+      \texttt{use\_cache} entirely (\src{engine/friction.py:107}).
+\item \textbf{Shipped Lookup Table \texttt{viscosity\_grid} NaNs \& Fluid-Name Warning:}
+      As detailed in Chapter~\ref{ch:pvt}, \texttt{state.viscosity()} in
+      \texttt{\_compute\_pressure\_slice} (\src{engine/PVT_lookup_multicomponent.py:128-138})
+      returns \texttt{NaN} inside the two-phase dome without raising an exception, leaving
+      \texttt{failed\_points == 0}; when legacy callers only invoked
+      \texttt{handle\_invalid\_points()} for \texttt{failed\_points > 0}, pre-v4
+      archives retained $418$ \texttt{NaN} entries in
+      \texttt{viscosity\_grid} at $T \le 288.78\text{ K}$ near $39.4\text{ bar}$, and
+      metadata \texttt{fluid\_name = "Multi-Component Mixture"} triggers a benign console
+      mismatch warning against \texttt{FluidConfig.name} (\src{engine/properties.py:188-189}).
+\item \textbf{Legacy Runtime Dependencies and Archived Script Notes:}
+      Pre-v4 Parquet readers in \src{data_generation/simulation/manifest.py:48},
+      \src{data_generation/ml_prep/ml_prep.py:103,235,349,449}, and
+      \src{data_generation/analysis/qa_analysis.py:73,83} hardcoded
+      \texttt{engine="fastparquet"} (replaced by pure PyArrow in v4.1; \texttt{streamlit}
+      and \texttt{duckdb} are optional studio extras). In archived pre-v4 utility scripts,
+      \src{extract_stats.py:25}
+      parsed \texttt{parts[3].replace('.parquet','')} on \texttt{S000000\_windows.parquet},
+      leaving \texttt{"S000000\_windows"} so every family lookup fell into
+      \texttt{"unknown"}, and counted Parquet rows ($3$ partitions $\times$ time steps)
+      instead of distinct \texttt{window\_id}s (\src{extract_stats.py:34}). Finally,
+      archived \src{run_generation_full.sh} referenced a non-existent \texttt{main.yaml} and
+      unsupported \texttt{--split} flag, \src{kaggle_notebook.ipynb} had an unescaped
+      newline in JSON cell~2, and
+      \texttt{titleside='right'} in legacy \src{engine/PVT_lookup*.py} raised \texttt{ValueError}
+      on Plotly~6+.
+\end{enumerate}
+
+\section{Future Research and Engineering Roadmap}
+\begin{enumerate}[nosep]
+\item \textbf{Coupled 1D Transient Energy \& Joule--Thomson PDE:} Augmenting the state
+      vector $\mathbf{y}(t)$ with $N$ nodal temperatures $T_i(t)$ governed by advection,
+      real-gas Joule--Thomson expansion $(\partial T/\partial P)_h$, and radial ground
+      heat transfer into multi-layer desert soil will eliminate the steady-shape
+      assumption during rapid blowdowns and cold restarts.
+\item \textbf{First-Class Stiff Implicit Integration (BDF / Radau):} Adding
+      \texttt{method: str = "BDF"} to \texttt{SimulationConfig} will activate the
+      already-implemented banded/sparse Jacobian pattern \eqref{eq:jac_sparsity},
+      removing the acoustic CFL step restriction \eqref{eq:sound_speed_cfl} on fine
+      spatial meshes ($N \ge 200$).
+\item \textbf{Physics-Informed and Autoregressive Surrogate Architectures:} Leveraging
+      the full-state \texttt{delta\_P\_node\_0..39} targets and static conditioning vector
+      $(\alpha_\varepsilon, k_c, \varepsilon_{\text{drift}})$ in \texttt{save\_windows}
+      enables training Fourier Neural Operators (FNOs) or physics-informed sequence
+      forecasters penalised directly by the discrete mass-conservation residual
+      \eqref{eq:mass_ode}, supporting real-time Bayesian state/drift estimation on live
+      Inlet--Outlet SCADA streams.
+\end{enumerate}

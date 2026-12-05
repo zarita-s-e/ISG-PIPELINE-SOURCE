@@ -1,0 +1,31 @@
+simulation_config_path: configs/simulation_config.json
+includes:
+- envelope.yaml
+- events.yaml
+- validation.yaml
+- windows.yaml
+save_full_state: true
+class_a_ratio: 0.0
+steady_hold:
+  duration_minutes: 30.0
+  tolerances:
+    INLET_P: 0.01
+    INLET_Q: 0.01
+    INLET_T: 0.01
+    OUTLET_P: 0.01
+    OUTLET_Q: 0.01
+    OUTLET_T: 0.01
+    linepack: 0.01
+parameter_sweep:
+  roughness_multiplier:
+    nominal: 1.0
+    min: 0.5
+    max: 0.9
+  kc_multiplier:
+    nominal: 1.0
+    min: 0.9
+    max: 1.05
+  inlet_drift_kg_s:
+    nominal: 0.0
+    min: 0.0
+    max: 2.5

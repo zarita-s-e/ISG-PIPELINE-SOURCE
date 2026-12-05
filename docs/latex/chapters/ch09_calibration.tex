@@ -1,0 +1,169 @@
+\chapter{Field Data Calibration: Roughness, Capacitance \texorpdfstring{$k_c$}{kc}, and Metering Drift}\label{ch:calibration}
+
+The physics model contains two effective empirical parameters plus an instrumentation
+offset that cannot be measured directly from mechanical drawings: (i) hydraulic wall
+roughness $\varepsilon$ [m], (ii) effective linepack capacitance multiplier $k_c$ [-],
+and (iii) cumulative Inlet--Outlet flowmeter zero-offset $b$ [kg/h] (equivalently
+$\varepsilon_{\text{inlet}}$ [kg/s]). The digital twin calibrates $\varepsilon$ from
+steady-state operating snapshots and $(k_c, b)$ from transient hourly SCADA/DCS archives.
+
+\section{Steady-State Hydraulic Roughness Calibration}
+Steady-state roughness calibration couples \texttt{solve\_steady\_state}
+(\src{engine/steady_state.py:110}) with bounded scalar optimisation
+(\texttt{scipy.optimize.minimize\_scalar}, exercised in
+\src{scripts/run_engine_benchmarks.py} and verified in
+\src{tests/test_steady_state_matching.py}).
+
+Given $M \ge 1$ steady-state DCS observation rows
+$\mathcal{D}_{\text{ss}} = \big\{(\mdot_r^{\text{meas}}, P_{\text{in},r}^{\text{barg}},
+P_{\text{out},r}^{\text{barg}}, T_{\text{in},r}^{^\circ\text{C}}, T_{\text{out},r}^{^\circ\text{C}})\big\}_{r=1}^M$,
+each row's pressures and temperatures are converted to absolute SI via
+\eqref{eq:unit_conversions}. For a candidate wall roughness $\varepsilon \in [\varepsilon_{\min}, \varepsilon_{\max}]$
+(defaults $[10^{-6},\, 10^{-2}]\text{ m}$, i.e.\ $[0.001,\, 10.0]\text{ mm}$),
+\texttt{solve\_steady\_state} solves the pressure-boundary
+shooting problem \eqref{eq:ss_residual} to predict the steady mass flow
+$\hat{\mdot}_r(\varepsilon)$. The calibration objective minimises the sum of squared
+\emph{mass-flow} residuals (penalising failed solves
+by $+10^{10}$ per failed row, or $10^{18}$ if all rows fail):
+\begin{equation}\label{eq:ss_calibration_obj}
+  \varepsilon^* = \operatorname*{arg\,min}_{\varepsilon \in [\varepsilon_{\min}, \varepsilon_{\max}]}
+  J_{\text{ss}}(\varepsilon), \qquad
+  J_{\text{ss}}(\varepsilon) = \sum_{r=1}^M
+  \begin{cases}
+    \big(\hat{\mdot}_r(\varepsilon) - \mdot_r^{\text{meas}}\big)^2, & \text{solve succeeded},\\[4pt]
+    10^{10}, & \text{solve raised exception}.
+  \end{cases}
+\end{equation}
+\impl{engine/steady_state.py:110-316, scripts/run_engine_benchmarks.py}
+Bounded Brent scalar optimisation (\texttt{scipy.optimize.minimize\_scalar(..., method='bounded')})
+terminates at tolerance \texttt{xatol} (default $10^{-6}\text{ m}$) and \texttt{maxiter}
+(default $50$). Post-convergence quality is reported via the mean absolute mass-flow error
+\begin{equation}\label{eq:ss_mae}
+  \text{MAE}_{\mdot} = \frac{1}{M_{\text{valid}}} \sum_{r \in \mathcal{V}}
+  \big|\hat{\mdot}_r(\varepsilon^*) - \mdot_r^{\text{meas}}\big|.
+\end{equation}
+\impl{engine/steady_state.py:110-316, tests/test_steady_state_matching.py}
+On the Inlet--Outlet reference steady snapshot in \src{configs/simulation_config.json:48-56,63-66}
+($\mdot^{\text{meas}} = 113.3\text{ kg/s}$, $P_{\text{in}} = 70.05\text{ barg}$,
+$P_{\text{out}} = 64.77\text{ barg}$, $T_{\text{in}} = 46.0\,^\circ\text{C}$,
+$T_{\text{out}} = 17.86\,^\circ\text{C}$), \eqref{eq:ss_calibration_obj} yields
+$\varepsilon^* = 0.074667\text{ mm}$ ($7.47\times 10^{-5}\text{ m}$) with
+$\text{MAE}_{\mdot} = 0.00522\text{ kg/s}$.
+
+\section{Transient Linepack Capacitance (\texorpdfstring{$k_c$}{kc}) and Drift Calibration}
+
+\subsection{Terminology Clarification: Why ``GEO Calibration'' Is Hydraulic, Not Geothermal}
+Despite the historical module filename \src{engine/geo_kc_calibration.py} and plot title
+\texttt{"GEO Calibration"}, the algorithm performs \emph{no} geothermal soil-conduction
+inversion. Instead, it reconciles two independent estimates of cumulative pipeline mass
+inventory change $\Delta M(t_k) = M(t_k) - M(t_0)$ across an $n$-hour DCS time series
+($n = 371$ hourly rows in \src{data/scada_transient_317h.csv}): (1) time-integrated flowmeter
+imbalance $\Delta M_{\text{DCS}}(t_k)$ and (2) spatially integrated EOS inventory
+$\Delta M_{\text{th}}(t_k)$.
+
+\subsection{Metered vs.\ Thermodynamic Linepack Trajectories}
+Let $(q_{\text{in},k}, q_{\text{out},k})$ [kg/s], $(p_{\text{in},k}, p_{\text{out},k})$
+[bar], and $(\vartheta_{\text{in},k}, \vartheta_{\text{out},k})$ [$^\circ$C] denote the
+hourly DCS records at $t_k = k\text{ hours}$ ($k = 0,\dots,n-1$;
+\src{engine/geo_kc_calibration.py:151-161}).
+\begin{enumerate}[nosep]
+\item \textbf{Cumulative Metered Inventory Change $\Delta M_{\text{DCS}}$:} Defining net
+      metered inflow $q_{\text{net},k} = q_{\text{in},k} - q_{\text{out},k}$, cumulative
+      mass change is integrated by the composite trapezoidal rule with step
+      $\Delta t = 3600\text{ s}$:
+      \begin{equation}\label{eq:dM_dcs}
+        \Delta M_{\text{DCS}}(t_0) = 0, \qquad
+        \Delta M_{\text{DCS}}(t_k) = \Delta M_{\text{DCS}}(t_{k-1})
+        + \frac{1}{2}\big(q_{\text{net},k-1} + q_{\text{net},k}\big) \times 3600
+        \quad (k = 1,\dots,n-1).
+      \end{equation}
+      \impl{engine/geo_kc_calibration.py:160,168-170}
+\item \textbf{Theoretical EOS Inventory Change $\Delta M_{\text{th}}$:} The pipeline of
+      length $L$ and area $A = \pi D^2/4$ is divided into $N_{\text{seg}} = 50$ uniform
+      cells (\texttt{pipeline\_config.get('n\_segments', 50)}) of width
+      $\Delta x_{\text{cal}} = L / N_{\text{seg}}$ and midpoints
+      $x_j = (j + \tfrac{1}{2})\Delta x_{\text{cal}}$, $s_j = x_j / L$
+      ($j = 0,\dots,N_{\text{seg}}-1$). At each hour $k$, spatial pressure is
+      approximated by the isothermal horizontal real-gas (Weymouth) square-root profile,
+      and spatial temperature by the PCHIP shape function \eqref{eq:temp_profile_fn}:
+      \begin{align}
+        P_{k,j}^{\text{bar}} &= \sqrt{p_{\text{in},k}^2 - s_j\,\big(p_{\text{in},k}^2 - p_{\text{out},k}^2\big)},
+        \label{eq:geo_p_grid}\\
+        \vartheta_{k,j} &= \vartheta_{\text{in},k} + f_{\text{shape}}(s_j)\,\big(\vartheta_{\text{out},k} - \vartheta_{\text{in},k}\big).
+        \label{eq:geo_t_grid}
+      \end{align}
+      \impl{engine/geo_kc_calibration.py:175-189}
+      Evaluating $\rho_{k,j} = \rho(P_{k,j}^{\text{bar}}\times 10^5,\, \vartheta_{k,j} + 273.15)$
+      via \texttt{compute\_density} (\src{engine/pvt_helpers.py:54-86}) gives total
+      theoretical mass and its change from $k = 0$:
+      \begin{equation}\label{eq:dM_th}
+        M_{\text{th}}(t_k) = \sum_{j=0}^{N_{\text{seg}}-1} \rho_{k,j}\,A\,\Delta x_{\text{cal}},
+        \qquad
+        \Delta M_{\text{th}}(t_k) = M_{\text{th}}(t_k) - M_{\text{th}}(t_0).
+      \end{equation}
+      \impl{engine/geo_kc_calibration.py:192-197}
+\end{enumerate}
+
+\subsection{Two-Parameter No-Intercept Ordinary Least Squares}
+If ultrasonic/orifice meters at Inlet and Outlet have a small constant zero-bias
+$\varepsilon_{\text{inlet}}$ [kg/s] (e.g.\ $+1.5\text{ kg/s}$ on $114\text{ kg/s}$, a
+$1.3\%$ bias), \eqref{eq:dM_dcs} accumulates a spurious linear ramp
+$+3600\,\varepsilon_{\text{inlet}}\,t_k$ ($\sim 130\text{ tonnes/day}$!) that swamps pure
+capacitance estimation. To separate compressibility scaling from meter drift,
+\texttt{fit\_calibrated\_model} regresses $\mathbf{y} = [\Delta M_{\text{th}}(t_k)]_{k=1}^{n-1}$
+onto the two-column design matrix $\mathbf{X} = [\Delta M_{\text{DCS}}(t_k),\ t_k]_{k=1}^{n-1}$
+(excluding $k=0$ where both series are identically zero) via ordinary least squares
+(\texttt{np.linalg.lstsq}):
+\begin{equation}\label{eq:geo_ols}
+  \begin{bmatrix} k_c \\ b \end{bmatrix}
+  = \operatorname*{arg\,min}_{(k_c,\, b) \in \mathbb{R}^2}
+    \sum_{k=1}^{n-1} \Big(\Delta M_{\text{th}}(t_k) - \big[k_c\,\Delta M_{\text{DCS}}(t_k) + b\,t_k\big]\Big)^2
+  = \big(\mathbf{X}^{\mathsf{T}}\mathbf{X}\big)^{-1}\mathbf{X}^{\mathsf{T}}\mathbf{y},
+\end{equation}
+\impl{engine/geo_kc_calibration.py:68-88}
+and converts the secular drift slope $b$ $[\text{kg/h}]$ into tonnes/day and an
+equivalent constant inlet over-reading $\varepsilon_{\text{inlet}}$ $[\text{kg/s}]$:
+\begin{equation}\label{eq:geo_drift_conv}
+  b_{\text{t/day}} = \frac{24\,b}{1000}, \qquad
+  \varepsilon_{\text{inlet}} = -\frac{b}{3600}.
+\end{equation}
+\impl{engine/geo_kc_calibration.py:89-92}
+Note the sign convention: when $q_{\text{in}}$ over-reads true inflow by
+$\varepsilon_{\text{inlet}} > 0$, $\Delta M_{\text{DCS}}(t_k)$ grows faster than
+$\Delta M_{\text{th}}(t_k)$, producing $b < 0$ in \eqref{eq:geo_ols} and hence
+$\varepsilon_{\text{inlet}} = -b/3600 > 0$; subtracting $\varepsilon_{\text{inlet}}$ in
+\eqref{eq:drift_policies} (\texttt{policy='inlet'}) removes the bias.
+
+Goodness of fit on $k = 1,\dots,n-1$ is reported using \texttt{r\_squared} and
+\texttt{rmse} (\src{engine/geo_kc_calibration.py:107-108}):
+\begin{equation}\label{eq:r2_rmse}
+  R^2 = 1 - \frac{\sum_{k=1}^{n-1}(y_k - \hat{y}_k)^2}{\sum_{k=1}^{n-1}(y_k - \bar{y})^2},
+  \qquad
+  \text{RMSE} = \sqrt{\frac{1}{n-1}\sum_{k=1}^{n-1}(y_k - \hat{y}_k)^2}.
+\end{equation}
+\impl{engine/utils.py:45-92}
+
+\subsection{Verified Field Calibration Numbers}
+Table~\ref{tab:kc_results} compares the calibration values archived in
+\src{configs/simulation_config.json:67-79} against direct execution of
+\texttt{run\_geo\_calibration} on \src{data/scada_transient_317h.csv} ($n = 371$ hours) with
+the currently shipped 10-component HEOS lookup table. Both confirm $k_c \approx 0.99\text{--}1.024$
+(within $2.4\%$ of theoretical HEOS capacitance $k_c = 1$) and an uncompensated metering
+imbalance of $\sim 1.45\text{--}1.55\text{ kg/s}$ ($R^2 \approx 0.986$).
+
+\begin{table}[htbp]
+\centering
+\caption{Transient calibration outputs on Inlet--Outlet field data (\texttt{data/scada\_transient\_317h.csv}).}
+\label{tab:kc_results}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lllll}
+\toprule
+Run / Source & $k_c$ [-] & Drift $b$ [kg/h] & $\varepsilon_{\text{inlet}}$ [kg/s] & $R^2$ [-] \\
+\midrule
+Archived in \src{configs/simulation_config.json:71-79} & $0.99095$ & $-5\,229.73$ ($-125.51\text{ t/d}$) & $+1.45270$ & --- \\
+\src{geo_kc_calibration.py:269} (\texttt{\_\_main\_\_}, $L = 450\,000\text{ m}$) & $1.02381$ & $-5\,568.98$ ($-133.66\text{ t/d}$) & $+1.54694$ & $0.98624$ \\
+Production path ($L = 450\,085\text{ m}$, current 10-comp.\ NPZ) & $1.02400$ & $-5\,570.03$ ($-133.68\text{ t/d}$) & $+1.54723$ & $0.98624$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}

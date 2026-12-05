@@ -1,0 +1,39 @@
+envelope:
+  inlet_flow_kg_s:
+    nominal: 114.0
+    min: 20.0
+    max: 140.0
+  inlet_pressure_Pa:
+    nominal: 6800000.0
+    min: 5000000.0
+    max: 7500000.0
+  inlet_temperature_K:
+    nominal: 319.15
+    min: 313.0
+    max: 325.0
+  outlet_flow_kg_s:
+    nominal: 114.0
+    min: 105.0
+    max: 119.0
+  outlet_pressure_Pa:
+    nominal: 6078325.0
+    min: 4000000.0
+    max: 6800000.0
+  outlet_temperature_K:
+    nominal: 291.01
+    min: 288.0
+    max: 295.0
+  outlet_trip_pressure_barg: 40.0
+
+# FIX-04 (SPEC-DG-V4.1 §4.1): Conditional 7D calibration hypercube Omega
+omega_sobol:
+  sampler: "scrambled_sobol_pow2"
+  alpha_eps: [0.60, 1.60]
+  k_c: [0.80, 1.15]
+  lhs_eps_drift_prior_kg_s: [-1.50, 3.00]
+  p_anchor_node: "inlet"
+  p_anchor_bar: [48.0, 72.0]
+  m_ss_bounds_kg_s: [45.0, 135.0]
+  p_out_steady_floor_bar: 38.0
+  dT_season_K: [-8.0, 8.0]
+  alpha_T_diurnal: [0.70, 1.30]

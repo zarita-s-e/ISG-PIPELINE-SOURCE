@@ -1,0 +1,159 @@
+\chapter{Introduction and Operational Context}\label{ch:intro}
+
+\section{The Inlet--Outlet Transmission Pipeline}
+The PipeTwin-450 trunkline is a long-distance, large-diameter high-pressure onshore
+natural-gas trunkline traversing the Algerian Sahara gathering and export
+network. Processed sales gas enters at the upstream \emph{Inlet} compressor/metering
+station ($x = 0$) and travels northward across desert terrain to the downstream
+\emph{Outlet} delivery facility ($x = L = 450\,085\text{ m}$). Because no intermediate
+booster stations or lateral take-offs are modelled along the trunkline, the pipe acts
+simultaneously as a transport conduit and as a massive distributed pressure vessel
+whose stored gas inventory (\emph{linepack}, roughly $27\,450\text{ tonnes}$ at
+nominal operating conditions) buffers imbalances between upstream production and
+downstream export demand.
+
+Table~\ref{tab:inlet_outlet_ref} summarises the reference physical, thermodynamic, and
+numerical parameters of the PipeTwin-450 Digital Twin as configured in the repository.
+
+\begin{table}[htbp]
+\centering
+\caption{Reference physical and numerical parameters of the PipeTwin-450 Digital Twin.}
+\label{tab:inlet_outlet_ref}
+\footnotesize
+\begin{tabularx}{\textwidth}{l l X l}
+\toprule
+Quantity & Symbol & Reference Value & Source (\texttt{file:line}) \\
+\midrule
+Pipeline length & $L$ & $450\,085.0\text{ m}$ ($450.085\text{ km}$) & \src{data_generation/config.py:47}, \src{data/elevation_profile.csv} \\
+Internal diameter & $D$ & $1.2192\text{ m}$ ($48\text{ in}$) & \src{configs/simulation_config.json:2} \\
+Cross-sectional area & $A = \pi D^2/4$ & $1.167454\text{ m}^2$ & \src{engine/data_structures.py:84} \\
+Geometric volume & $V_{\text{geom}} = AL$ & $525\,453.5\text{ m}^3$ & Derived from $A, L$ \\
+Calibrated roughness & $\varepsilon$ & $7.47 \times 10^{-5}\text{ m}$ ($0.0747\text{ mm}$) & \src{configs/simulation_config.json:3,64} \\
+Spatial grid nodes & $N$ & $40$ ($N-1 = 39$ segments) & \src{configs/simulation_config.json:4} \\
+Grid spacing & $\Delta x = L/(N-1)$ & $11\,540.64\text{ m}$ & \src{engine/data_structures.py:92} \\
+Elevation range & $z(0) \to z(L)$ & $462\text{ m} \to 751\text{ m}$ ($\Delta z_{\text{net}} = +289\text{ m}$) & \src{data/elevation_profile.csv} (13 survey points) \\
+Elevation extrema & $[z_{\min}, z_{\max}]$ & $[374\text{ m},\, 751\text{ m}]$ & \src{data/elevation_profile.csv} \\
+Reference gas & --- & 10-comp.\ lean gas ($96.39\%\text{ CH}_4$, $2.19\%\text{ N}_2$, $1.22\%\text{ C}_2\text{H}_6$) & \src{lookup_tables/*.npz} metadata \\
+Nominal inlet state & $(P_{\text{in}}, T_{\text{in}})$ & $7\,106\,325\text{ Pa}$ ($70.05\text{ barg}$), $319.15\text{ K}$ ($46.00\,^\circ\text{C}$) & \src{configs/simulation_config.json:9,11} \\
+Nominal outlet state & $(P_{\text{out}}, T_{\text{out}})$ & $6\,578\,325\text{ Pa}$ ($64.77\text{ barg}$), $291.01\text{ K}$ ($17.86\,^\circ\text{C}$) & \src{configs/simulation_config.json:10,12} \\
+Nominal steady flow & $\mdot_{\text{ss}}$ & $113.30\text{ kg/s}$ ($407.88\text{ t/h}$) & \src{engine/steady_state.py:110} \\
+Nominal linepack & $M(0)$ & $\approx 27\,447\text{ t}$ (at reference state) & \src{engine/simulation.py:187} \\
+Outlet trip threshold & $P_{\text{trip}}$ & $40.0\text{ barg}$ ($4\,101\,325\text{ Pa}$ abs) & \src{configs/simulation_config.json:13} \\
+Simulation horizon & $t_{\text{end}}$ & $324\,000\text{ s}$ ($90\text{ h}$) & \src{configs/simulation_config.json:14} \\
+ODE tolerances & $(\text{rtol}, \text{atol}, \Delta t_{\max})$ & $(10^{-5},\, 10^{-5},\, 14.0\text{ s})$ & \src{configs/simulation_config.json:16-18} \\
+Field DCS archive & --- & $371$ hourly records (\texttt{TIME\_H} $= 0.0\text{ h}$ to $370.0\text{ h}$) & \src{data/scada_transient_317h.csv} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Engineering Problem Statement}
+During normal steady-state operation, Inlet injection $\mdot_{\text{in}}(t)$ balances
+Outlet withdrawal $\mdot_{\text{out}}(t) \approx 113\text{--}115\text{ kg/s}$, and the
+spatial pressure profile drops smoothly from $\sim 70\text{ barg}$ at Inlet to
+$\sim 65\text{ barg}$ at Outlet under the combined action of turbulent wall friction and
+a $+289\text{ m}$ net elevation climb. In field operations, however, upstream upsets
+(compressor trips, dehydration train shutdowns, planned maintenance turndowns) or
+downstream demand swings create sustained mass-flow imbalances
+$\mdot_{\text{in}}(t) \neq \mdot_{\text{out}}(t)$.
+
+When $\mdot_{\text{in}}(t) < \mdot_{\text{out}}(t)$ (\emph{linepack drafting}), the
+downstream station continues exporting gas by depleting the compressed inventory inside
+the $450\text{ km}$ pipe. Because acoustic waves travel at
+$c = (\partial\rho/\partial P)_T^{-1/2} \approx 340\text{--}355\text{ m/s}$ (giving an
+end-to-end acoustic transit time $L/c \approx 21\text{ min}$), whereas diffusive
+pack/draft transients evolve over tens of hours due to hydraulic resistance and
+capacitance, operators require accurate answers to two coupled questions:
+\begin{enumerate}[nosep]
+\item \textbf{Survival / Survival-Time Forecasting:} Given the current hydraulic state
+      of the pipeline and a planned or unplanned trajectory of boundary flows
+      $(\mdot_{\text{in}}(t), \mdot_{\text{out}}(t))$, how will the Inlet and Outlet
+      pressures evolve over the next $24\text{ h}$ ($1\,440\text{ min}$), and at what
+      exact timestamp $t_{\text{crit}}$ will the Outlet delivery pressure breach the
+      contractual plant-trip floor $P_{\text{trip}} = 40.0\text{ barg}$?
+\item \textbf{Recovery Planning:} Following linepack depletion, how long
+      ($t_{\text{rec}}$) must Inlet over-inject relative to Outlet offtake to restore at
+      least $95\%$ of nominal linepack ($0.95 \times 28\,300.1\text{ t}$) without
+      exceeding the maximum allowable operating pressure?
+\end{enumerate}
+
+While the numerical solver in \src{engine/} integrates a $90\text{ h}$ scenario in a
+few seconds on a standard CPU using Numba-compiled right-hand-side kernels, real-time
+uncertainty quantification, Monte Carlo dispatch optimisation, and data-assimilated
+control benefit from deep-learning \emph{surrogate models} (sequence-to-sequence neural
+forecasters or neural operators) capable of millisecond inference. Training such a
+surrogate exclusively on historical SCADA records fails because severe upsets and plant
+trips are rare in field history. Consequently, this repository implements both a
+\textbf{field-calibrated physics engine} and a \textbf{procedural synthetic dataset
+factory} that spans the physical operating envelope and epistemic parameter
+uncertainties.
+
+\section{End-to-End Methodology Overview}
+The digital twin comprises seven tightly coupled methodological stages:
+\begin{enumerate}[nosep]
+\item \textbf{Thermophysical Property Tabulation (Chapter~\ref{ch:pvt}):} Offline
+      evaluation of real-gas density $\rho(P,T)$, analytical isothermal compressibility
+      derivative $(\partial\rho/\partial P)_T$, dynamic viscosity $\mu(P,T)$, and
+      compressibility factor $Z(P,T)$ via the CoolProp Helmholtz-energy equation of
+      state (HEOS) \cite{bell2014coolprop,kunz2012gerg2008}, stored as uniform 2D
+      NumPy archives (\src{lookup_tables/*.npz}) and queried at runtime in $O(1)$ per
+      node via Numba bilinear interpolation (\src{engine/properties.py:36}).
+\item \textbf{1D Non-Isothermal Compressible Pipe Physics
+      (Chapters~\ref{ch:governing}, \ref{ch:friction}, \ref{ch:thermal_geom}):}
+      Conservation of mass and momentum on a staggered spatial grid, coupled to the
+      explicit Haaland friction law \cite{haaland1983simple}, surveyed terrain
+      hydrostatics (\src{data/elevation_profile.csv}), and an empirical monotone piecewise-cubic
+      (PCHIP) dimensionless spatial temperature profile
+      (\src{data/temperature_shape_model.pkl}).
+\item \textbf{Steady-State \& Transient Numerical Solvers
+      (Chapters~\ref{ch:numerics}--\ref{ch:bc}):} Spatial marching with local fixed-point
+      property iteration and Brent root-finding for the boundary-value steady state
+      (\src{engine/steady_state.py:110}), followed by method-of-lines adaptive ODE
+      integration via \texttt{scipy.integrate.solve\_ivp}
+      (\src{engine/simulation.py:112}) under time-varying flow and temperature
+      schedules.
+\item \textbf{Field Calibration against SCADA/DCS Data (Chapter~\ref{ch:calibration}):}
+      Inverse steady-state estimation of hydraulic roughness $\varepsilon$
+      (\src{engine/steady_state.py:110}, \src{scripts/run_engine_benchmarks.py}) and
+      ordinary-least-squares linepack regression for
+      the effective capacitance multiplier $k_c$ and flowmeter zero-drift $b$
+      (\src{engine/geo_kc_calibration.py:41}).
+\item \textbf{Stochastic Scenario Synthesis (Chapter~\ref{ch:datagen}):}
+      Seven-dimensional Latin Hypercube Sampling (LHS) across boundary states and
+      calibration multipliers, paired with seven pre-incident history archetypes and
+      eight transient event families---including a continuous four-state Markov/FSM
+      operator model with Gaussian-smoothed process noise.
+\item \textbf{Automated Physics Validation \& QA (Chapter~\ref{ch:validation}):}
+      A 16-criterion trajectory acceptance filter (\src{data_generation/simulation/validation.py:32})
+      including a first-30-minute sign-flip and total-variation ringing detector, plus
+      post-hoc dataset QA (\src{data_generation/analysis/qa_analysis.py}).
+\item \textbf{Surrogate ML Dataset Engineering (Chapter~\ref{ch:ml}):}
+      Scenario-stratified train/validation/test partitioning, train-only feature
+      normalisation, causal $60\text{ s}$ resampling, sliding-window slicing with
+      $p_0$-anchored pressure deltas, conditioning metadata injection, and
+      steady-state window downsampling (\src{data_generation/ml_prep/}).
+\end{enumerate}
+
+\section{Unit Conventions and Code-Citation Protocol}
+A strict unit boundary separates the computational core from human-facing interfaces:
+\begin{itemize}[nosep]
+\item \textbf{Internal SI convention (\src{engine/}, \src{data_generation/}, Parquet
+      datasets):} Absolute pressure $P$ in Pascals ($\text{Pa}$), thermodynamic
+      temperature $T$ in Kelvin ($\text{K}$), mass flow rate $\mdot$ in $\text{kg/s}$,
+      distance $x, z, D, \varepsilon$ in metres ($\text{m}$), time $t$ in seconds
+      ($\text{s}$), and linepack $M$ in kilograms ($\text{kg}$).
+\item \textbf{Field SCADA/DCS CSV convention (\src{data/*.csv}):} Gauge
+      pressure $P_{\text{barg}}$ in $\text{barg}$, Celsius temperature $T_{^\circ\text{C}}$
+      in $^\circ\text{C}$, mass flow in $\text{kg/s}$ (or $\text{kg/h}$ in summary
+      printouts), roughness in $\text{mm}$, and elapsed timestamps in hours ($\text{h}$).
+      Conversions follow
+      \begin{equation}\label{eq:unit_conversions}
+        P = (P_{\text{barg}} + 1.01325) \times 10^5\text{ Pa}, \qquad
+        T = T_{^\circ\text{C}} + 273.15\text{ K}, \qquad
+        \varepsilon = 10^{-3}\,\varepsilon_{\text{mm}}\text{ m}.
+      \end{equation}
+      \impl{engine/pvt_helpers.py:54-86, engine/geo_kc_calibration.py}
+\end{itemize}
+Every numbered equation in this document is followed by an \texttt{Implemented in
+file:line} tag pointing to the exact function or statement in the repository. Where
+an equation describes continuum background theory prior to reduction, the text states
+explicitly which terms are retained or simplified in code.

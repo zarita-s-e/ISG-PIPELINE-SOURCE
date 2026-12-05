@@ -1,0 +1,234 @@
+\chapter{Spatial Discretisation and Numerical Solvers}\label{ch:numerics}
+
+\section{Staggered Finite-Volume Grid Topology}
+To eliminate odd--even (checkerboard) pressure modes that plague collocated central
+differences on low-Mach compressible flows, the engine discretises $[0, L]$ on a
+one-dimensional \emph{staggered grid} (\src{engine/transient_kernels.py:16-20}):
+\begin{itemize}[nosep]
+\item \textbf{Scalar (Node) Grid ($N$ points):} Pressures $P_i(t)$, temperatures
+      $T_i(t)$, and capacitances $C_i(t)$ live at vertices $x_i = i\,\Delta x$ for
+      $i = 0, 1, \dots, N-1$, where $\Delta x = L/(N-1)$.
+\item \textbf{Flux (Segment) Grid ($N-1$ points):} Axial mass flow rates $\mdot_i(t)$,
+      segment densities $\bar{\rho}_i(t)$, friction factors $f_i(t)$, and elevation
+      increments $\Delta z_i$ live at cell midpoints $x_{i+1/2} = (i + \tfrac{1}{2})\Delta x$
+      for $i = 0, 1, \dots, N-2$.
+\end{itemize}
+
+Figure~\ref{fig:staggered_grid} depicts the control-volume arrangement and boundary
+flux injection implemented in \src{engine/transient_kernels.py:35-363}.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[scale=1.0, every node/.style={font=\footnotesize}]
+  % Pipe axis
+  \draw[thick] (0,0) -- (12.0,0);
+  % Control volume boxes around nodes
+  \draw[dashed, blue!60] (-0.9,-0.75) rectangle (0.9,0.75);
+  \draw[dashed, blue!60] (2.1,-0.75) rectangle (3.9,0.75);
+  \draw[dashed, blue!60] (5.1,-0.75) rectangle (6.9,0.75);
+  \draw[dashed, blue!60] (11.1,-0.75) rectangle (12.9,0.75);
+
+  % Pressure nodes
+  \foreach \x/\lbl in {0/{0\text{ (Inlet)}}, 3/{1}, 6/{i}, 12/{N-1\text{ (Outlet)}}} {
+    \filldraw[blue!75!black] (\x,0) circle (3pt);
+    \node[above=7pt, blue!75!black] at (\x,0) {$P_{\lbl},\, T_{\lbl}$};
+    \node[below=22pt, blue!65!black, font=\scriptsize] at (\x,0) {$C = k_c A \Delta x (\partial\rho/\partial P)_T$};
+  }
+
+  % Segment flow arrows
+  \draw[-{Stealth[length=2.3mm]}, red!75!black, very thick] (-1.7,0) -- (-0.25,0)
+    node[midway, above=2pt] {$\mdot_{\text{in}}(t)$};
+  \draw[-{Stealth[length=2.3mm]}, red!75!black, very thick] (1.05,0) -- (1.95,0)
+    node[midway, above=2pt] {$\mdot_0$} node[midway, below=3pt, font=\scriptsize] {$\Delta z_0,\bar\rho_0,f_0$};
+  \draw[-{Stealth[length=2.3mm]}, red!75!black, very thick] (4.05,0) -- (4.95,0)
+    node[midway, above=2pt] {$\mdot_{i-1}$};
+  \draw[-{Stealth[length=2.3mm]}, red!75!black, very thick] (7.05,0) -- (7.95,0)
+    node[midway, above=2pt] {$\mdot_{i}$};
+  \node at (9.5, 0.25) {$\cdots$};
+  \draw[-{Stealth[length=2.3mm]}, red!75!black, very thick] (10.05,0) -- (10.95,0)
+    node[midway, above=2pt] {$\mdot_{N-2}$};
+  \draw[-{Stealth[length=2.3mm]}, red!75!black, very thick] (12.25,0) -- (13.7,0)
+    node[midway, above=2pt] {$\mdot_{\text{out}}(t)$};
+\end{tikzpicture}%
+}
+\caption{Staggered finite-volume grid with $N$ pressure/temperature nodes and $N-1$ mass-flow segments.}
+\label{fig:staggered_grid}
+\end{figure}
+
+\paragraph{Boundary Control-Volume Convention.}
+Both \texttt{create\_capacitance\_function} (\src{engine/transient_kernels.py:438}) and
+\texttt{compute\_line\_pack} (\src{engine/simulation.py:233-237}) assign a full nodal
+control volume $V_{\text{node}} = A\,\Delta x$ to \emph{all} $N$ nodes, including the
+endpoints $i = 0$ and $i = N-1$ (rather than $\tfrac{1}{2}A\Delta x$ half-cells). As a
+consequence, the discrete mass balance is \emph{exact} with respect to the discrete
+linepack definition ($\sum_{i=0}^{N-1} C_i \dot{P}_i = \mdot_{\text{in}} - \mdot_{\text{out}}$
+telescopes identically to zero in the interior), while total discrete volume equals
+$N A \Delta x = \frac{N}{N-1} A L$ ($+2.56\%$ above $AL$ at $N=40$; see
+Chapter~\ref{ch:limitations}).
+
+\section{Steady-State Boundary-Value Solver (\texttt{steady\_state.py})}
+Before launching any transient integration, \texttt{solve\_steady\_state} computes the
+equilibrium pressure profile $\mathbf{P}^{\text{ss}} \in \mathbb{R}^N$ satisfying
+$\dot{P}_i = 0$ and $\dot{\mdot}_i = 0$, so that $\mdot_0 = \dots = \mdot_{N-2} = \mdot_{\text{ss}}$
+is spatially uniform (\src{engine/steady_state.py:110-316}).
+
+\subsection{Spatial Marching with 4-Iteration Picard Corrector}
+Given inlet pressure $P_0 = P_{\text{in}}$, steady nodal temperatures
+$T_i^{\text{ss}} = T_{\text{profile}}(x_i; T_{\text{in}}, T_{\text{out}})$, and a trial
+mass flow $\mdot_{\text{try}} \ge 0$, the nested function
+\texttt{pressure\_profile\_for\_mass(m\_try)} marches sequentially from $i = 1$ to
+$N-1$. Because gas density $\rho(\bar{P},\bar{T})$ and friction factor
+$f(\mdot_{\text{try}}, \bar{P}, \bar{T})$ depend on the unknown downstream pressure
+$P_i$ via segment midpoint pressure $\bar{P}_{i-1} = \tfrac{1}{2}(P_{i-1} + P_i)$, each
+spatial step performs $4$ fixed-point (Picard) iterations initialised at
+$\bar{P}^{(0)} = P_{i-1}$:
+\begin{equation}\label{eq:ss_picard}
+  \text{For } k = 0,1,2,3: \quad
+  \begin{cases}
+    \bar{\rho}^{(k)} = \rho\big(\bar{P}^{(k)}, \bar{T}_{i-1}\big), \qquad
+    f^{(k)} = f\big(\mdot_{\text{try}}, \bar{P}^{(k)}, \bar{T}_{i-1}\big),\\[4pt]
+    v^{(k)} = \dfrac{\mdot_{\text{try}}}{\bar{\rho}^{(k)} A},\\[8pt]
+    P_i^{(k+1)} = P_{i-1}
+      - \dfrac{f^{(k)}}{2 D}\,\bar{\rho}^{(k)} \big(v^{(k)}\big)^2 \Delta x
+      - \bar{\rho}^{(k)} g \,\Delta z_{i-1},\\[8pt]
+    \bar{P}^{(k+1)} = \dfrac{1}{2}\big(P_{i-1} + P_i^{(k+1)}\big),
+  \end{cases}
+\end{equation}
+\impl{engine/steady_state.py:186-226}
+setting $P_i = P_i^{(4)}$ (or aborting with \texttt{NaN} if $\bar{\rho}^{(k)} \le 0$ or
+non-finite). Note that a standalone `@njit` explicit helper
+\texttt{compute\_pressure\_profile\_marching} also exists at
+\src{engine/steady_state.py:33-108} for pre-computed $\rho, f$ vectors, whereas
+\texttt{solve\_steady\_state} uses the implicit 4-step midpoint corrector
+\eqref{eq:ss_picard}.
+
+\subsection{Shooting Residual, Grid Bracketing, and Brent Root-Finding}
+Two boundary modes are supported:
+\begin{enumerate}[nosep]
+\item \textbf{Fixed Mass Flow (\texttt{fixed\_mass\_flow=True}):} Marches once at
+      $\mdot_{\text{ss}} = \mdot_{\text{guess}}$, overwrites
+      \texttt{operating\_cond.p\_outlet} $= P_{N-1}$, and returns $\mathbf{P}^{\text{ss}}$
+      (\src{engine/steady_state.py:235-242}).
+\item \textbf{Fixed Pressure Boundaries (\texttt{fixed\_mass\_flow=False}, default):}
+      Solves the nonlinear scalar shooting equation for $\mdot_{\text{ss}}$ given
+      $(P_{\text{in}}, P_{\text{out}}^{\text{target}})$:
+      \begin{equation}\label{eq:ss_residual}
+        R(\mdot_{\text{try}}) =
+        \begin{cases}
+          P_{N-1}(\mdot_{\text{try}}) - P_{\text{out}}^{\text{target}}, &
+            \text{if } \mathbf{P}(\mdot_{\text{try}}) \text{ is all finite},\\[4pt]
+          +10^8, & \text{if non-finite and } \mdot_{\text{try}} > 0,\\
+          -10^8, & \text{if non-finite and } \mdot_{\text{try}} \le 0,
+        \end{cases}
+        \qquad R(\mdot_{\text{ss}}) = 0.
+      \end{equation}
+      \impl{engine/steady_state.py:228-233}
+\end{enumerate}
+
+To locate $\mdot_{\text{ss}}$ robustly even from a dummy placeholder guess
+($\mdot_{\text{guess}} = 1.0\text{ kg/s}$ during LHS scenario sampling in
+\src{data_generation/cli.py:148}), the solver defines a wide candidate search interval:
+\begin{equation}\label{eq:ss_bounds}
+  \mdot_{\min} = \max\!\big(10^{-6},\, 10^{-3}\max(1, |\mdot_{\text{guess}}|)\big), \qquad
+  \mdot_{\max} = \max\!\big(10^3,\, \max(10, 100\,|\mdot_{\text{guess}}|)\big),
+\end{equation}
+\impl{engine/steady_state.py:244-245}
+evaluates $R(\mdot)$ on a $300$-point uniform grid over $[\mdot_{\min}, \mdot_{\max}]$,
+and searches for the first adjacent sign-change bracket $R(\mdot_k)\,R(\mdot_{k+1}) < 0$
+with $|R(\mdot_k)|, |R(\mdot_{k+1})| < 10^8$ (\src{engine/steady_state.py:248-269}).
+\begin{itemize}[nosep]
+\item \textbf{Primary solver:} If a sign change is bracketed on $[\mdot_k, \mdot_{k+1}]$,
+      Brent's root-finding algorithm \cite{brent1973algorithms}
+      (\texttt{scipy.optimize.brentq}) solves $R(\mdot)=0$ with \texttt{xtol=1e-6} and
+      \texttt{maxiter=200} (\src{engine/steady_state.py:274}).
+\item \textbf{Fallback solver:} If no sign change is found (e.g.\ near zero flow where
+      hydrostatic head exceeds $P_{\text{in}} - P_{\text{out}}^{\text{target}}$), bounded
+      Brent minimisation (\texttt{scipy.optimize.minimize\_scalar(..., method='bounded', maxiter=200)})
+      minimises $|R(\mdot)|$ on $[\mdot_{\min}, \mdot_{\max}]$ and accepts the minimiser
+      only if
+      \begin{equation}\label{eq:ss_fallback_tol}
+        |R(\mdot_{\text{sol}})| \le \max\!\big(100\text{ Pa},\, 10^{-4}\,|P_{\text{out}}^{\text{target}}|\big),
+      \end{equation}
+      \impl{engine/steady_state.py:285-301}
+      raising a \texttt{RuntimeError} otherwise (which triggers LHS rejection in
+      \src{data_generation/cli.py:158-160}). On success, \texttt{operating\_cond.mass\_flow}
+      is updated in-place to $\mdot_{\text{sol}}$ (\src{engine/steady_state.py:313}).
+\end{itemize}
+
+\section{Transient Method-of-Lines ODE System}
+
+\subsection{State Vector and Initialisation}
+Assembling the $N$ nodal pressures and $N-1$ segment mass flows into a single state
+vector $\mathbf{y}(t) \in \mathbb{R}^{2N-1}$ ($2N-1 = 79$ for $N=40$),
+\begin{equation}\label{eq:state_vec}
+  \mathbf{y}(t) = \big[P_0(t), \dots, P_{N-1}(t),\, \mdot_0(t), \dots, \mdot_{N-2}(t)\big]^{\mathsf{T}},
+  \qquad
+  \frac{\dd \mathbf{y}}{\dd t} = \mathbf{F}(t, \mathbf{y}) =
+  \begin{bmatrix}
+    \dot{\mathbf{P}}(t, \mathbf{y}) \\
+    \dot{\bm{\mdot}}(t, \mathbf{y})
+  \end{bmatrix},
+\end{equation}
+\impl{engine/transient_kernels.py:519-586}
+the orchestrator \texttt{run\_pipeline\_simulation} initialises $\mathbf{y}(0)$ from the
+steady-state pressure profile and the mean of the $t=0$ boundary mass flows (falling
+back to $\mdot_{\text{ss}}$ if boundary evaluation is non-finite):
+\begin{equation}\label{eq:y0_init}
+  P_i(0) = P_i^{\text{ss}} \quad (0 \le i < N), \qquad
+  \mdot_j(0) = \frac{1}{2}\big[\mdot_{\text{in}}(0) + \mdot_{\text{out}}(0)\big] \quad (0 \le j < N-1).
+\end{equation}
+\impl{engine/simulation.py:565-581}
+
+\subsection{Time Integration, Acoustic Stiffness, and Step-Size Control}
+In \texttt{run\_transient\_simulation} (\src{engine/simulation.py:112-185}), the IVP
+\eqref{eq:state_vec} is integrated on $[0, t_{\text{end}}]$ via
+\texttt{scipy.integrate.solve\_ivp} \cite{virtanen2020scipy} with parameters
+\texttt{rtol}, \texttt{atol}, \texttt{max\_step}, and
+\texttt{method = getattr(sim\_config, "method", "RK45")} (\src{engine/simulation.py:141}).
+When \texttt{SimulationConfig.method} defaults to \texttt{"RK45"}, standard baseline
+runs execute the explicit Dormand--Prince 5(4) Runge--Kutta pair (\texttt{RK45})
+\cite{dormand1980family}, whereas v4.1 production campaigns enable sparse-Jacobian
+implicit integration (\texttt{"BDF"} / \texttt{"Radau"}) directly via
+\texttt{SimulationConfig.method}.
+
+Linearising \eqref{eq:mass_ode} and \eqref{eq:momentum_ode} around a uniform state gives
+the damped acoustic wave system with isothermal real-gas wave speed
+\begin{equation}\label{eq:sound_speed_cfl}
+  c_{\text{eff}} = \frac{1}{\sqrt{k_c (\partial\rho/\partial P)_T}}, \qquad
+  \nu_{\text{CFL}} = \frac{c_{\text{eff}}\,\Delta t}{\Delta x}.
+\end{equation}
+At reference Inlet--Outlet conditions ($c_{\text{eff}} \approx 355\text{ m/s}$, $N = 40$,
+$\Delta x = 11\,540.6\text{ m}$), the configured step cap $\Delta t_{\max} = 14.0\text{ s}$
+(\src{configs/simulation_config.json:18}) corresponds to an acoustic Courant number
+$\nu_{\text{CFL}} \approx 355 \times 14.0 / 11\,540.6 \approx 0.431 < 1$, safely inside
+the imaginary-axis stability limit ($|\lambda \Delta t| \lesssim 3.3$) of explicit RK45!
+Increasing $N$ substantially without reducing \texttt{max\_step} (or dynamically setting
+\texttt{sim\_config.method = "BDF"} / \texttt{"Radau"}) causes explicit RK45 to shrink
+its adaptive step proportionally to $\Delta x / c_{\text{eff}}$.
+
+\subsection{Sparse Jacobian Structure and Terminal Pressure-Floor Event}
+When an implicit solver (\texttt{BDF} or \texttt{Radau}) \emph{is} enabled via dynamic
+attribute assignment alongside \texttt{sim\_config.n\_nodes},
+\texttt{build\_staggered\_jacobian\_sparsity(N)} supplies the exact $(2N-1)\times(2N-1)$
+compressed-sparse-column pattern $S \in \{0,1\}^{(2N-1)\times(2N-1)}$ containing at most
+$3$ non-zeros per row ($6N - 5$ total non-zeros vs.\ $(2N-1)^2$ dense):
+\begin{equation}\label{eq:jac_sparsity}
+  S_{r,c} = 1 \iff
+  \begin{cases}
+    0 \le r < N \ \text{ and }\ c \in \{r\} \cup \{N+r-1 \mid r>0\} \cup \{N+r \mid r<N-1\},\\
+    r = N+j\ (0 \le j < N-1) \ \text{ and }\ c \in \{N+j,\, j,\, j+1\}.
+  \end{cases}
+\end{equation}
+\impl{engine/simulation.py:80-109,148-149}
+
+Furthermore, when \texttt{sim\_config.min\_pressure\_Pa} $= P_{\min} > 0$ is attached
+(as done by \src{data_generation/simulation/runner.py:252} with $P_{\min} = 10^6\text{ Pa}$),
+\texttt{run\_transient\_simulation} attaches a terminal root-finding event function
+(\texttt{terminal=True}, \texttt{direction=-1}) to halt integration cleanly as soon as
+any node depressurises to the floor:
+\begin{equation}\label{eq:pressure_event}
+  g_{\text{env}}(t, \mathbf{y}) = \min_{0 \le i < N} P_i(t) - P_{\min} = 0
+  \quad \text{with } \frac{\dd g_{\text{env}}}{\dd t} < 0.
+\end{equation}
+\impl{engine/simulation.py:152-161}

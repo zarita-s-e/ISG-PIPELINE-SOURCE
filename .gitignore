@@ -1,0 +1,89 @@
+# Environments & Build Artifacts
+venv/
+.venv/
+env/
+.env
+build/
+dist/
+*.egg-info/
+
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Pytest, Linters & Coverage
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# User-specific, scratch, or generated directories
+data_out/
+scratch/
+data_generation/event_showcase/
+logs_*.txt
+
+# IDEs, Local Agent Tooling & OS / Editor junk
+.agents/
+.claude/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# LaTeX build artifacts
+*.aux
+*.log
+*.out
+*.toc
+*.bbl
+*.blg
+*.lof
+*.lot
+*.nav
+*.snm
+*.vrb
+*.synctex.gz
+*.fdb_latexmk
+*.fls
+
+# Generated Lookup HTML Exports (regenerated locally; kept out of git)
+lookup_tables/*.html
+
+# Private / Raw SCADA CSVs (only anonymized benchmark & elevation CSVs are tracked)
+data/*.csv
+!data/elevation_profile.csv
+!data/scada_transient_317h.csv
+data/TRANSIENT.csv
+archive/private_scada/
+
+# Legacy & Generated Datasets, Physics Pools, Projections & Archives
+data/physics_pool*/
+data/projections*/
+data/*_run*/
+data/*_dataset*/
+data/fsm_test/
+data/validation_run_cfg/
+data/test_generation/
+dist_colab/
+dataset_output/
+dataset_output_ml/
+benchmark_results/
+colab_benchmark_results.zip
+kaggle_zips/
+*.zip
+*.tar
+*.tar.gz
+configs/17-9-26.json
+test_*/
+test_out/
+test_eval_output/
+test_fsm/
+test_fsm2/
+test_fsm_ml/
+test_output/
