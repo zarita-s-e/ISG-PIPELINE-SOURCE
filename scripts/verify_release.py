@@ -1047,7 +1047,7 @@ def check_notebooks(repo_root: Path, tracked_files: Sequence[str]) -> List[str]:
 def _select_markdown_doc_files(tracked_files: Sequence[str]) -> List[str]:
     selected: List[str] = []
     for rel in tracked_files:
-        if rel in ("README.md", "AGENTS.md", "archive/README.md"):
+        if rel in ("README.md", "AGENTS.md", "archive/README.md", "kaggle/README.md"):
             selected.append(rel)
         elif rel.endswith(".md") and (rel.startswith("docs/") or rel.startswith("specs/")):
             selected.append(rel)

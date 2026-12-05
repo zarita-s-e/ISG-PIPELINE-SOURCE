@@ -16,7 +16,7 @@ configs/simulation_config.json ──► engine/  (1-D transient + steady-state 
                         │                 Phase 2: disposable 38-mode DST-I projections (modal_scada & modal_clean, 0 PDE reruns)
                         ▼                 Audit:   12-gate ISO/IEC 5259-2:2024 + Gate D PyTorch autograd/DataLoader
                   eda_studio/ (Streamlit + Plotly Visual EDA, QA Sign-Off & Baseline Arena)
-                        └──► notebooks/colab_gpu_train_{hpo,benchmark}_v4_1.ipynb
+                        └──► kaggle/ (pipetwin-train-lib + 8 queueable GPU T4 x2 HPO & DDP/MHE kernels)
 ```
 
 | Area | Source Paths | Verified Documentation & Specs |
@@ -24,8 +24,8 @@ configs/simulation_config.json ──► engine/  (1-D transient + steady-state 
 | **Physics Engine** | `engine/` (`simulation.py`, `transient_kernels.py`, `steady_state.py`, `properties.py`, `friction.py`, `boundary_conditions.py`, `thermal_model.py`, `data_structures.py`, `PVT_lookup*.py`, `pvt_helpers.py`, `geo_kc_calibration.py`, `plotting.py`, `summary.py`, `utils.py`) | [`docs/architecture.md`](docs/architecture.md), [`docs/engine/README.md`](docs/engine/README.md) |
 | **Physics Pool & ML Factory (v4.1)** | `data_generation/` (`cli.py`, `runner.py`, `sampling.py`, `events.py`, `ood_generators.py`, `quadrature.py`, `pool_io.py`, `lineage.py`, `modal.py`, `observation.py`, `prepare_ml.py`, `baselines.py`, `qa_audit.py`, `config.py`, `simulation/`, `ml_prep/`, `analysis/`, `tests/`) | [`docs/data_generation_guide.md`](docs/data_generation_guide.md), [`specs/spec_data_generation_v4_1.md`](specs/spec_data_generation_v4_1.md), [`docs/data_generation/README.md`](docs/data_generation/README.md) |
 | **Visual EDA & QA Studio** | `eda_studio/` (`app.py`, `cli.py`, `io_layer.py`, `diagnostics.py`, `plots.py`, `config_schema.py`, `runner_bridge.py`, `pages_impl/*.py`) | [`docs/eda_studio_guide.md`](docs/eda_studio_guide.md), [`specs/spec_eda_qa_studio_v1.md`](specs/spec_eda_qa_studio_v1.md) |
-| **Production 8k Ops & Colab Training** | `scripts/run_prod_8k_local.sh`, `scripts/prod8k_ops.py`, `notebooks/colab_gpu_train_hpo_v4_1.ipynb`, `notebooks/colab_gpu_train_benchmark_v4_1.ipynb` | [`docs/colab_training_guide.md`](docs/colab_training_guide.md), [`specs/spec_prod_8k_pipeline_colab_eda_v1.md`](specs/spec_prod_8k_pipeline_colab_eda_v1.md), [`specs/spec_colab_training_hpo_v1.md`](specs/spec_colab_training_hpo_v1.md) |
-| **Automated Test Suite** | `tests/`, `data_generation/tests/`, `pytest.ini` | [`docs/testing/README.md`](docs/testing/README.md) |
+| **Production 8k Ops & Kaggle Training** | `scripts/run_prod_8k_local.sh`, `scripts/prod8k_ops.py`, `scripts/push_kaggle_assets.sh`, `scripts/pull_kaggle_results.sh`, `kaggle/lib/pipetwin_train/`, `kaggle/kernels/`, `kaggle/datasets/` | [`docs/kaggle_training_guide.md`](docs/kaggle_training_guide.md), [`kaggle/README.md`](kaggle/README.md), [`specs/spec_kaggle_training_v1.md`](specs/spec_kaggle_training_v1.md), [`specs/spec_prod_8k_pipeline_colab_eda_v1.md`](specs/spec_prod_8k_pipeline_colab_eda_v1.md) |
+| **Automated Test Suite** | `tests/`, `tests/kaggle/`, `data_generation/tests/`, `pytest.ini` | [`docs/testing/README.md`](docs/testing/README.md) |
 | **Solver V&V & Benchmarks** | `benchmarks/` (`common.py`, `cpu_profiling.py`, `cpu_solvers.py`, `gpu_solvers.py`, `run_benchmarks.py`, `run_sim_config_perf.py`, `scada_accuracy.py`, `scada_plots.py`, `engine_vv_report.json`), `scripts/run_engine_benchmarks.py` | [`docs/benchmarks_and_assurance.md`](docs/benchmarks_and_assurance.md), [`docs/benchmarks/README.md`](docs/benchmarks/README.md) |
 | **Configs, Field Data & Release Gates** | `configs/`, `data/`, `lookup_tables/`, `validate_repo.py`, `scripts/verify_release.py`, `archive/`, `pyproject.toml`, `requirements.txt` | [`docs/repository/README.md`](docs/repository/README.md), [`specs/spec_release_cleanup_anonymization_v1.md`](specs/spec_release_cleanup_anonymization_v1.md) |
 | **Mathematical Monograph** | `docs/latex/` (`main.tex`, `main.pdf`, `chapters/*.tex`, `appendices/*.tex`, `dg_v4_1_benchmarks_report/`, `v4_vv_audit_report/`) | [`docs/latex/main.pdf`](docs/latex/main.pdf) |
@@ -34,8 +34,8 @@ configs/simulation_config.json ──► engine/  (1-D transient + steady-state 
 
 ## 2. Where Documentation Lives
 
-- **[`docs/INDEX.md`](docs/INDEX.md):** Authoritative entry point indexing the 5 publishable guides, verified benchmark reports, module-level reference docs, and LaTeX monograph.
-- **[`specs/README.md`](specs/README.md):** Index of the 5 active v4.1 engineering specifications (`DG`, `EDA`, `OPS-8K`, `Colab HPO`, `Release`).
+- **[`docs/INDEX.md`](docs/INDEX.md):** Authoritative entry point indexing the publishable guides (including [`docs/kaggle_training_guide.md`](docs/kaggle_training_guide.md)), verified benchmark reports, module-level reference docs, and LaTeX monograph.
+- **[`specs/README.md`](specs/README.md):** Index of the active v4.1 engineering specifications (`DG`, `EDA`, `OPS-8K`, `Kaggle Train`, `Release`, plus superseded `Colab HPO`).
 - **[`README.md`](README.md):** Public landing page, quantitative scorecard, installation, and copy-pasteable quickstarts.
 
 ---
@@ -81,4 +81,4 @@ configs/simulation_config.json ──► engine/  (1-D transient + steady-state 
   - `MPLBACKEND=Agg ./venv/bin/python -m pytest` (discovers `tests/` and `data_generation/tests/` via `pytest.ini`).
   - `./venv/bin/python validate_repo.py [--skip-pytest] [--skip-e2e]`.
   - `./venv/bin/python scripts/verify_release.py --strict` (enforces Gate R-1 zero-leak anonymization, Gate R-2 regression & linepack invariance, Gate R-3 `< 5 MiB` tracked artifact cap, notebook `nbformat`/`ast` validation, and 100% Markdown relative link resolution).
-- **Archived & gitignored directories:** Legacy pre-v4 scripts and notebooks live under `archive/legacy_scripts/` (do not run destructive refactor scripts there). Generated Physics Pools (`data/physics_pool*/`), Projections (`data/projections*/`), Colab bundles (`dist_colab/`), and `lookup_tables/*.html` are gitignored; always write test outputs to `pytest`'s `tmp_path` or `tempfile.TemporaryDirectory()`.
+- **Archived & gitignored directories:** Legacy scripts and notebooks live under `archive/legacy_scripts/` and `archive/legacy_notebooks/` (do not run destructive refactor scripts there). Generated Physics Pools (`data/physics_pool*/`), Projections (`data/projections*/`), Kaggle/Colab export bundles (`dist_kaggle/`, `dist_colab/`), and `lookup_tables/*.html` are gitignored; always write test outputs to `pytest`'s `tmp_path` or `tempfile.TemporaryDirectory()`.

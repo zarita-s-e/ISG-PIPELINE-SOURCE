@@ -168,9 +168,12 @@ def check_markdown_links() -> str:
         sub_dir = REPO_ROOT / sub_dir_name
         if sub_dir.is_dir():
             md_files.extend(sorted(sub_dir.rglob("*.md")))
-    archive_readme = REPO_ROOT / "archive" / "README.md"
-    if archive_readme.is_file():
-        md_files.append(archive_readme)
+    for extra_md in (
+        REPO_ROOT / "archive" / "README.md",
+        REPO_ROOT / "kaggle" / "README.md",
+    ):
+        if extra_md.is_file():
+            md_files.append(extra_md)
 
     fence_re = re.compile(r"(`{3,}).*?\1", re.DOTALL)
     inline_re = re.compile(r"`[^`\n]+`")

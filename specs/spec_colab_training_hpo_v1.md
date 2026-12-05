@@ -1,21 +1,25 @@
-# `SPEC-COLAB-TRAIN-HPO-V1.0`: Self-Contained Colab GPU Surrogate Training, Optuna HPO & Online MHE
+# `SPEC-COLAB-TRAIN-HPO-V1.0`: Self-Contained Colab GPU Surrogate Training, Optuna HPO & Online MHE *(Superseded)*
 
-**Document ID:** `SPEC-COLAB-TRAIN-HPO-V1.0`  
-**Status:** Active / Verified  
+> [!NOTE]
+> **Superseded by [`SPEC-KAGGLE-TRAIN-V1.0`](spec_kaggle_training_v1.md):** Production GPU training, parallel Optuna HPO, FP16 Dual-T4 DDP, dual-layer persistence, and webhook telemetry have migrated to the modular Kaggle package (`kaggle/lib/pipetwin_train/`) and 8 queueable kernels (`kaggle/kernels/`). The legacy 12-cell Colab HPO notebook is archived at [`archive/legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb`](../archive/legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb).
+
+**Document ID:** `SPEC-COLAB-TRAIN-HPO-V1.0` *(amended by `SPEC-COLAB-BUDGET-V1.0`; superseded by `SPEC-KAGGLE-TRAIN-V1.0`)*  
+**Status:** Superseded / Archived  
 **Author:** Phd. PE. S. E. ZARITA  
-**Primary Notebook:** [`notebooks/colab_gpu_train_hpo_v4_1.ipynb`](../notebooks/colab_gpu_train_hpo_v4_1.ipynb)  
-**Companion Notebook:** [`notebooks/colab_gpu_train_benchmark_v4_1.ipynb`](../notebooks/colab_gpu_train_benchmark_v4_1.ipynb)
+**Archived Primary Notebook:** [`archive/legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb`](../archive/legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb)  
+**Companion Benchmark Notebook:** [`notebooks/colab_gpu_train_benchmark_v4_1.ipynb`](../notebooks/colab_gpu_train_benchmark_v4_1.ipynb)  
+**Replacement Specification:** [`specs/spec_kaggle_training_v1.md`](spec_kaggle_training_v1.md)
 
 ---
 
 ## 1. Objective & Self-Contained Mandate
 
-`SPEC-COLAB-TRAIN-HPO-V1.0` specifies a self-contained Google Colab GPU training, hyperparameter optimization (HPO), and frozen-surrogate Moving Horizon Estimation (MHE) benchmark suite operating on verified **PipeTwin-450** Phase-2 handoff bundles (`pool-v4.1-prod-8k__proj_1h_lh13_lf168_modal_scada` and `modal_clean`):
+`SPEC-COLAB-TRAIN-HPO-V1.0` (as amended by `SPEC-COLAB-BUDGET-V1.0`) specifies a self-contained, compute-budget-optimized Google Colab GPU training, hyperparameter optimization (HPO), and frozen-surrogate Moving Horizon Estimation (MHE) benchmark suite operating on verified **PipeTwin-450** Phase-2 handoff bundles (`pool-v4.1-prod-8k__proj_1h_lh13_lf168_modal_scada` and `modal_clean`):
 
-- **Zero External Code Imports:** Every PyTorch dataset/sampler, normalizer, differentiable `TorchPVTTable`, frozen `DSTIReconstructor`, 5-term `PhysicsInformedLoss`, 4-architecture `MODEL_REGISTRY`, resumable Optuna SQLite runner, L-BFGS `OnlineMHEEvaluator`, and `TwoLayerCUSUM` detector lives directly inside the 12-cell notebook.
-- **Local NVMe Staging:** Extracts Drive-backed `.tar` bundles to `/content/pipetwin_data/` after cryptographic `sha256sum -c` verification — zero Drive FUSE I/O during training.
-- **Disconnect Resilience:** Atomic checkpoints, Optuna SQLite study databases (`pipetwin_v4_1_{arch}_{proj_tag}`), metrics histories, and `predictions_eval.parquet` flush to `/content/drive/MyDrive/pipetwin_v4_1/runs/`.
-- **Environment Overrides:** Supports `PIPETWIN_*` environment variables (`PIPETWIN_ACTIVE_ARCH`, `PIPETWIN_PROJECTION_TAG`, `PIPETWIN_N_TRIALS`, etc.) for automated testing and multi-architecture sweeps.
+- **Zero External Code Imports:** Every PyTorch dataset/sampler (`InMemoryTensorDataset` & `ParquetShardDataset`), normalizer, differentiable `TorchPVTTable`, frozen `DSTIReconstructor`, 5-term `PhysicsInformedLoss`, 4-architecture `MODEL_REGISTRY`, resumable Optuna SQLite runner, wall-clock `BUDGET_CONFIG` watchdog, L-BFGS `OnlineMHEEvaluator`, and `TwoLayerCUSUM` detector lives directly inside the 12-cell notebook.
+- **Auto-Hardware Profile & Local NVMe / In-RAM Preloading:** Extracts Drive-backed `.tar` bundles to `/content/pipetwin_data/` after cryptographic `sha256sum -c` verification (zero Drive FUSE I/O during training). `auto_hardware_profile()` locks optimal hardware settings: `L4`/`A100` High-RAM (`> 16 GiB` avail RAM) use `batch_size=512`, `bfloat16`, TF32 matmuls, `torch.compile(mode="reduce-overhead")`, and `InMemoryTensorDataset` (`num_workers=0`); `T4` uses `batch_size=256`, `float16 + GradScaler`, and streaming `ParquetShardDataset` (`num_workers=2`, `prefetch_factor=4`, `persistent_workers=True`).
+- **Disconnect Resilience & Budget Watchdog:** Atomic every-epoch `checkpoint_last.pt` / `checkpoint_best.pt`, Optuna SQLite study databases (`optuna_<arch>.db` with `v1_budget` study suffix when `HPO_TRAIN_FRACTION < 1.0`), metrics histories, and `predictions_eval.parquet` flush to `/content/drive/MyDrive/pipetwin_v4_1/runs/`. `BUDGET_CONFIG` enforces `MAX_SESSION_HOURS=4.0`, `SAFETY_MARGIN_HOURS=0.5`, and `MAX_EPOCH_SECONDS_WARN=150.0` with graceful halt-and-resume banners.
+- **Environment Overrides:** Supports `PIPETWIN_*` environment variables (`PIPETWIN_ACTIVE_ARCH`, `PIPETWIN_PROJECTION_TAG`, `PIPETWIN_N_TRIALS`, `PIPETWIN_HPO_TRAIN_FRACTION`, `PIPETWIN_MAX_SESSION_HOURS`, etc.) for automated testing and multi-architecture sweeps.
 
 ---
 
@@ -42,18 +46,17 @@ Outputs:
 
 ## 3. Differentiable Physics Loss & Double-Backward Safety
 
-`PhysicsInformedLoss` combines supervised endpoint/modal/flow errors ($L_1$) with four warmup-weighted physics terms (`w2..w5`):
-- **$L_2$ (Global Linepack Conservation):** Half-cell linepack evaluated through differentiable `TorchPVTTable` vs. integrated net boundary mass flow.
-- **$L_3$ (Origin Continuity):** $t_0 \to t_1$ pressure jump consistency anchored on `P_0_ends`.
-- **$L_4$ (Steady-State Branch Decoupling):** Penalizes $\|\partial P_{\text{steady}}/\partial k_c\|$ on steady windows ($a(\tau) \le 10^{-12}\text{ bar}^2/\text{s}^2$) inside `_double_backward_safe_context` (disabling AMP, cuDNN RNN kernels, and Flash/MemEff SDPA so `create_graph=True` succeeds reliably on both CPU and CUDA).
-- **$L_5$ (Spatial Smoothness):** Regularizes axial spatial ringing across the 40 reconstructed pressure nodes.
+`PhysicsInformedLoss` combines supervised endpoint/flow/linepack errors ($L_{\text{data}}$, weight `w1 = 1.0`) and physical-unit `bar^2` 38-mode DST-I Parseval energy ($L_{\text{modal}}$, weight `w4 = 1.0`) with three warmup-weighted physics terms (`w2, w3, w5`):
+- **$L_{\text{mass}}$ (`w2`, Barotropic Continuity):** Drift-corrected finite-volume linepack rate vs. net boundary mass flow.
+- **$L_{\text{eos}}$ (`w3`, GERG-2008 EOS Linepack):** Differentiable `TorchPVTTable` half-cell linepack relative MSE vs. ground-truth `linepack_kg`.
+- **$L_{\text{grad}}$ (`w5`, Steady-State Branch Decoupling):** Penalizes $\|\partial P_{\text{ends,steady}}/\partial k_c\|_2^2$ on steady windows ($a(\tau) \le 10^{-12}\text{ bar}^2/\text{s}^2$) via Hutchinson Rademacher probes inside `_double_backward_safe_context` (disabling AMP, cuDNN RNN kernels, and Flash/MemEff SDPA, and unwrapping `torch.compile` `_orig_mod` so `create_graph=True` succeeds reliably on CPU and CUDA). Per `SPEC-COLAB-BUDGET-V1.0 §2.3`, `L_grad` is evaluated every `GRAD_EVERY_N_STEPS = 4` optimizer steps (`step_idx % 4 == 0`) on at most `MAX_GRAD_SAMPLES = 32` steady windows per batch, scaled by `4.0` to preserve unbiased expected gradient magnitude while cutting autograd overhead by `~75%`.
 
 ---
 
-## 4. Two-Stage Optuna HPO & Online MHE / CUSUM Benchmark (§5–§6)
+## 4. Two-Stage Multi-Fidelity Optuna HPO & Online MHE / CUSUM Benchmark (§5–§6 & `SPEC-COLAB-BUDGET-V1.0`)
 
-- **Stage A (Resumable Optuna SQLite HPO):** Tunes architecture width/depth/dropout, learning rate, weight decay, batch size, and physics weights (`w2 ∈ [0.05, 1.0]`, `w3 ∈ [0.05, 1.0]`, `w4 ∈ [0.20, 2.0]`, `w5 ∈ [0.00, 0.5]`) across `N_TRIALS` (default `24`).
-- **Stage B (Full Training & 5-Split Evaluation):** Retrains winning hyperparameters and evaluates across `val`, `test`, `ood_v4_0_amplitude`, `ood_v4_0_corner_mhe`, and `ood_v4_0_functional_zeroshot`, stratified by `window_class`, exporting `predictions_eval.parquet`.
+- **Stage A (Multi-Fidelity Resumable Optuna SQLite HPO):** Trains on a deterministic class-stratified `50%` training subset (`31.5k` windows; `val` remains `100%`) across `N_TRIALS = 12` (`2` seeded default configurations + `10` multivariate TPE trials) with `HyperbandPruner(min_resource=4, max_resource=18, reduction_factor=3)` and accelerated HPO physics warmup (`e_start=3, e_ramp=5`). Locks `batch_size` to the hardware profile (`256` on `T4`, `512` on `L4`/`A100`) and fixes `weight_decay = 1e-4`, `w4 = 1.0`, `w5 = 0.10`, focusing all `12` trials on high-signal parameters (`hidden_dim ∈ {128, 192, 256}`, `num_layers ∈ {2, 3}` for recurrent models; `dropout ∈ [0.0, 0.15]`, `learning_rate ∈ [5e-4, 3e-3]`, `w2 ∈ [0.05, 0.50]`, `w3 ∈ [0.05, 0.50]`). Preserves `optuna_<arch>.db` using a `v1_budget` study suffix when `HPO_TRAIN_FRACTION < 1.0` and enforces the `MAX_SESSION_HOURS` watchdog callback before each new trial.
+- **Stage B (Full `100%` Data Training & 5-Split Evaluation):** Retrains winning hyperparameters on `100%` (`63.1k`) windows for `80` epochs (`patience = 12`, standard `e_start = 5, e_ramp = 10` warmup) with every-epoch atomic `checkpoint_last.pt` auto-resume and between-epoch watchdog checks, then evaluates across `val`, `test`, `ood_v4_0_amplitude`, `ood_v4_0_corner_mhe`, and `ood_v4_0_functional_zeroshot`, stratified by `window_class`, exporting `predictions_eval.parquet`.
 - **Excitation-Gated Online MHE (`OnlineMHEEvaluator`):** Optimizes $\theta$ online via L-BFGS on the frozen surrogate using rational excitation gating $\lambda_{k_c}(a(\tau)) = \lambda_{k_c,\text{base}} + (\lambda_{k_c,\text{steady}} - \lambda_{k_c,\text{base}}) / (1 + a(\tau)/a_{\text{ref}})$ to preserve steady-state identifiability.
 - **Two-Layer CUSUM (`TwoLayerCUSUM`):** Monitors common-mode ($r_{\text{cm}}$) and differential ($r_{\text{diff}}$) pressure innovations to trigger MHE freeze-and-shadow sensor fault isolation.
 

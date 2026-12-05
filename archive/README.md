@@ -2,13 +2,21 @@
 
 **Author:** Phd. PE. S. E. ZARITA
 
-This directory preserves sanitized, non-production legacy runner scripts and exploratory notebooks retained for historical reproducibility while keeping the repository root focused on the active **PipeTwin-450** v4.1 codebase (`engine/`, `benchmarks/`, `data_generation/`, `eda_studio/`, `scripts/`, `configs/`, `docs/`, `specs/`).
+This directory preserves sanitized, non-production legacy runner scripts and notebooks retained for historical reproducibility while keeping the repository root focused on the active **PipeTwin-450** v4.1 codebase (`engine/`, `benchmarks/`, `data_generation/`, `eda_studio/`, `kaggle/`, `scripts/`, `configs/`, `docs/`, `specs/`).
 
 For active v4.1 usage, see the root [README.md](../README.md).
 
 ---
 
-## 1. Archived Legacy Scripts & Notebooks (`archive/legacy_scripts/`)
+## 1. Archived Legacy v4.1 Notebooks (`archive/legacy_notebooks/`)
+
+| File | Category | Purpose & Status |
+|---|---|---|
+| [colab_gpu_train_hpo_v4_1.ipynb](legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb) | Legacy Colab HPO Notebook | Self-contained 12-cell Google Colab GPU training, Optuna HPO, Online MHE & Two-Layer CUSUM notebook (`SPEC-COLAB-TRAIN-HPO-V1.0`). Superseded by the modular Kaggle `GPU T4 x2` package (`kaggle/lib/pipetwin_train/`) and 8 queueable kernels (`kaggle/kernels/`, [`SPEC-KAGGLE-TRAIN-V1.0`](../specs/spec_kaggle_training_v1.md)). Regression-tested by `tests/notebooks/test_colab_train_hpo_notebook.py`. |
+
+---
+
+## 2. Archived Legacy v3.x Scripts & Notebooks (`archive/legacy_scripts/`)
 
 All tracked files below have been anonymized for public release (all outputs stripped from notebooks; embedded base64 payloads removed; zero station/enterprise identifiers or workstation paths).
 
@@ -28,7 +36,7 @@ All tracked files below have been anonymized for public release (all outputs str
 
 ---
 
-## 2. Purged Non-Publishable Artifacts (Removed from Version Control)
+## 3. Purged Non-Publishable Artifacts (Removed from Version Control)
 
 To keep the repository lean (every tracked file strictly below 5 MiB) and free of proprietary or auto-generated artifacts, the following categories were removed from git tracking and added to [`.gitignore`](../.gitignore):
 

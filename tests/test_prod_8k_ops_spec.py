@@ -106,9 +106,11 @@ from eda_studio.plots import (
 )
 from scripts.prod8k_ops import (
     HANDOFF_MANIFEST_SCHEMA_VERSION,
+    KAGGLE_SPEC_ID,
     OPS_SPEC_ID,
     emit_handoff_manifest,
     emit_scaling_views,
+    export_kaggle_dataset,
     locate_locked_pvt_asset,
     write_sha256sums,
 )
@@ -382,7 +384,8 @@ def test_runner_script_syntax_permissions_and_required_guards() -> None:
         "--verify-steady-branch-grad",
         "--production",
         "chmod -R a-w",
-        "tar -cf",
+        "PIPETWIN_DIST_KAGGLE_DIR",
+        "export-kaggle-dataset",
         "sha256sums.txt",
         "prod8k_handoff_manifest.json",
         "sha256sum -c",
@@ -392,7 +395,7 @@ def test_runner_script_syntax_permissions_and_required_guards() -> None:
 
 
 def test_gitignore_keeps_clean_git_tree_across_prod8k_output_dirs(tmp_path: Path) -> None:
-    """D2: Production output dirs (physics_pool_prod, projections_prod, dist_colab) must not dirty git.
+    """D2: Production output dirs (physics_pool_prod, projections_prod, dist_kaggle, dist_colab) must not dirty git.
 
     In a real clean git checkout, Block 0 writes `data/physics_pool_prod/` before Block 1 and
     Stage 4 `audit --production` run `git status --porcelain`. If those generated directories
@@ -411,12 +414,14 @@ def test_gitignore_keeps_clean_git_tree_across_prod8k_output_dirs(tmp_path: Path
     ).write_text("{}", encoding="utf-8")
     (repo_dir / "dist_colab").mkdir(parents=True)
     (repo_dir / "dist_colab" / "sha256sums.txt").write_text("", encoding="utf-8")
+    (repo_dir / "dist_kaggle" / "prod8k_scada").mkdir(parents=True)
+    (repo_dir / "dist_kaggle" / "prod8k_scada" / "sha256sums.txt").write_text("", encoding="utf-8")
 
     porcelain = subprocess.check_output(["git", "status", "--porcelain"], cwd=repo_dir, text=True).strip()
     assert porcelain == "", (
         "Production artifact directories dirty git status under repo .gitignore! "
         f"git status --porcelain returned:\n{porcelain}\n"
-        "Add data/physics_pool_prod/, data/projections_prod/, and dist_colab/ to .gitignore "
+        "Add data/physics_pool_prod/, data/projections_prod/, dist_kaggle/, and dist_colab/ to .gitignore "
         "so Block 1..3, resume runs, and audit --production do not fail QM-A0-LINEAGE."
     )
 
@@ -475,11 +480,11 @@ def test_runner_preflight_dirty_git_disk_floor_and_clean_pass(tmp_path: Path) ->
 
 def test_runner_full_lifecycle_audit_hardfail_views_sealing_and_handoff(tmp_path: Path) -> None:
     """D2: Integration test of run_prod_8k_local.sh covering b0..b3 resumability, scaling views,
-    audit hard-stop, chmod -R a-w sealing, idempotent re-run, uncompressed tarballs, manifest & sha256sum -c."""
+    audit hard-stop, chmod -R a-w sealing, idempotent re-run, Kaggle dataset staging, manifest & sha256sum -c."""
     repo_dir = tmp_path / "e2e_runner_repo"
     repo_dir.mkdir(parents=True)
     (repo_dir / ".gitignore").write_text(
-        "data/physics_pool_prod/\ndata/projections_prod/\ndist_colab/\n.stub_calls.log\n",
+        "data/physics_pool_prod/\ndata/projections_prod/\ndist_colab/\ndist_kaggle/\n.stub_calls.log\n",
         encoding="utf-8",
     )
     (repo_dir / "validate_repo.py").write_text("print('STUB_VALIDATE_OK')\n", encoding="utf-8")
@@ -630,7 +635,7 @@ fi
     call_log = repo_dir / ".stub_calls.log"
     pool_dir = repo_dir / "data" / "physics_pool_prod"
     proj_dir = repo_dir / "data" / "projections_prod"
-    dist_dir = repo_dir / "dist_colab"
+    dist_dir = repo_dir / "dist_kaggle"
 
     common_env = {
         **os.environ,
@@ -643,7 +648,7 @@ fi
     }
 
     try:
-        # Phase A: Audit hard-fail MUST abort BEFORE sealing and BEFORE creating dist_colab/
+        # Phase A: Audit hard-fail MUST abort BEFORE sealing and BEFORE creating dist_kaggle/
         fail_proc = subprocess.run(
             [str(RUNNER_SH)],
             env={**common_env, "STUB_FAIL_AUDIT": "1"},
@@ -653,7 +658,7 @@ fi
         )
         assert fail_proc.returncode == 2, f"Audit hard-fail should exit 2, got {fail_proc.returncode}"
         assert not is_sealed(pool_dir / "campaigns"), "Pool MUST NOT be sealed when audit fails!"
-        assert not dist_dir.exists(), "dist_colab/ MUST NOT be created when audit fails!"
+        assert not dist_dir.exists(), "dist_kaggle/ MUST NOT be created when audit fails!"
 
         # Check all 4 blocks ran with exact sobol_start offsets 0, 2048, 4096, 6144 & --workers 4
         calls_a = [json.loads(ln) for ln in call_log.read_text(encoding="utf-8").splitlines() if ln.strip()]
@@ -710,48 +715,60 @@ fi
         for sub in ("campaigns", "ood_packs", "views"):
             assert is_sealed(pool_dir / sub), f"{pool_dir / sub} must be sealed read-only (chmod -R a-w)"
 
-        # Verify uncompressed tarballs & exact top-level directory names
-        for tar_name, expected_top in (
-            ("pipetwin_v4_1_prod8k_modal_scada.tar", "pool-v4.1-prod-8k__proj_1h_lh13_lf168_modal_scada"),
-            ("pipetwin_v4_1_prod8k_modal_clean.tar", "pool-v4.1-prod-8k__proj_1h_lh13_lf168_modal_clean"),
+        # Verify private Kaggle dataset staging under dist_kaggle/{prod8k_scada,prod8k_clean}/
+        for bundle_name, pkey, expected_top, expected_slug in (
+            (
+                "prod8k_scada",
+                "modal_scada",
+                "pool-v4.1-prod-8k__proj_1h_lh13_lf168_modal_scada",
+                "pipetwin-v4-1-prod8k-scada",
+            ),
+            (
+                "prod8k_clean",
+                "modal_clean",
+                "pool-v4.1-prod-8k__proj_1h_lh13_lf168_modal_clean",
+                "pipetwin-v4-1-prod8k-clean",
+            ),
         ):
-            tpath = dist_dir / tar_name
-            assert tpath.is_file()
-            magic = tpath.read_bytes()[:4]
-            assert magic[:2] != b"\x1f\x8b", f"{tar_name} must be uncompressed tar (got gzip)"
-            assert magic != b"\x28\xb5\x2f\xfd", f"{tar_name} must be uncompressed tar (got zstd)"
-            with tarfile.open(tpath, "r:") as tf:
-                names = tf.getnames()
-                assert any(n == f"{expected_top}/normalization.json" for n in names), names[:10]
-                assert all(n == expected_top or n.startswith(f"{expected_top}/") for n in names)
+            bdir = dist_dir / bundle_name
+            assert bdir.is_dir(), f"Missing staged Kaggle dataset directory: {bdir}"
+            proj_staged = bdir / expected_top
+            for req in ("normalization.json", "modal_basis.npz", "prepare_card.json", "qa_report.json"):
+                assert (proj_staged / req).is_file(), f"Missing {req} in {proj_staged}"
+            assert (proj_staged / "shards" / "train" / "shard_0000.parquet").is_file()
 
-        # Verify prod8k_handoff_manifest.json schema (#7 contract)
-        manifest = json.loads((dist_dir / "prod8k_handoff_manifest.json").read_text(encoding="utf-8"))
-        assert manifest["schema_version"] == HANDOFF_MANIFEST_SCHEMA_VERSION
-        assert manifest["spec_id"] == OPS_SPEC_ID
-        assert manifest["git_sha"] == head_sha
-        assert manifest["git_dirty"] is False
-        assert manifest["view_id"] == "pool-v4.1-prod-8k"
-        assert manifest["overall_qa_passed"] is True
-        assert manifest["pvt_filename"].startswith("gerg2008_pvt_50x50_")
-        assert (dist_dir / manifest["pvt_filename"]).is_file()
-        assert compute_sha256(dist_dir / manifest["pvt_filename"]) == manifest["pvt_sha256"]
-        for pkey in ("modal_scada", "modal_clean"):
+            meta = json.loads((bdir / "dataset-metadata.json").read_text(encoding="utf-8"))
+            assert str(meta.get("id", "")).endswith(f"/{expected_slug}"), meta
+
+            manifest = json.loads((bdir / "prod8k_handoff_manifest.json").read_text(encoding="utf-8"))
+            assert manifest["schema_version"] == HANDOFF_MANIFEST_SCHEMA_VERSION
+            assert manifest["spec_id"] == OPS_SPEC_ID
+            assert manifest["distribution_target"] == "kaggle_dataset"
+            assert manifest["kaggle_spec_id"] == KAGGLE_SPEC_ID
+            assert manifest["kaggle_dataset_slug"] == expected_slug
+            assert manifest["git_sha"] == head_sha
+            assert manifest["git_dirty"] is False
+            assert manifest["view_id"] == "pool-v4.1-prod-8k"
+            assert manifest["overall_qa_passed"] is True
+            assert manifest["pvt_filename"].startswith("gerg2008_pvt_50x50_")
+            assert (bdir / manifest["pvt_filename"]).is_file()
+            assert compute_sha256(bdir / manifest["pvt_filename"]) == manifest["pvt_sha256"]
+
             pm = manifest["projections"][pkey]
             assert pm["qa_passed"] is True
             assert pm["qa_exit_code"] == 0
             assert len(pm["normalization_sha256"]) == 64
             assert "gate_c4_baseline_rmse" in pm and len(pm["gate_c4_baseline_rmse"]) >= 5
 
-        # Verify sha256sum -c passes cleanly
-        chk = subprocess.run(
-            ["sha256sum", "-c", "sha256sums.txt"],
-            cwd=dist_dir,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert chk.returncode == 0, f"sha256sum -c failed:\n{chk.stdout}\n{chk.stderr}"
+            # Verify sha256sum -c passes cleanly inside each Kaggle bundle directory
+            chk = subprocess.run(
+                ["sha256sum", "-c", "sha256sums.txt"],
+                cwd=bdir,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            assert chk.returncode == 0, f"sha256sum -c failed in {bundle_name}:\n{chk.stdout}\n{chk.stderr}"
 
         # Phase C: Idempotent re-run AFTER sealing MUST succeed cleanly
         rerun_proc = subprocess.run(
@@ -1236,8 +1253,8 @@ def test_eda_studio_apptest_section_4_2_and_4_3_signoff_and_arena(
         projections_dir=tmp_projs,
     )
 
-    # Synthesize a valid multi-model predictions_eval.parquet matching #8 contract under eval_runs/
-    eval_path = tmp_projs / "eval_runs" / "run_colab_test" / "predictions_eval.parquet"
+    # Synthesize a valid Kaggle-slug predictions_eval.parquet + eval_scorecard.json under eval_runs/
+    eval_path = tmp_projs / "eval_runs" / "pipetwin-v4-1-train-pi-gru" / "predictions_eval.parquet"
     eval_path.parent.mkdir(parents=True)
     rows_sid: List[str] = []
     rows_t0: List[int] = []
@@ -1312,6 +1329,28 @@ def test_eda_studio_apptest_section_4_2_and_4_3_signoff_and_arena(
         eval_path,
         compression="zstd",
     )
+    (eval_path.parent / "eval_scorecard.json").write_text(
+        json.dumps(
+            {
+                "splits": {
+                    "val": {"baselines": {"GRU": {"overall": {"rmse_bar": 0.12}}}},
+                    "test": {"baselines": {"GRU": {"overall": {"rmse_bar": 0.14}}}},
+                    "ood_v4_0_corner_mhe": {"baselines": {"GRU": {"overall": {"rmse_bar": 0.21}}}},
+                },
+                "gate_c4_reference": {
+                    "test": {"causal_steady_weymouth": {"overall": {"rmse_bar": 1.35}}}
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # Verify discover_eval_runs detects slug, scorecard_path, and ignores unrelated parquets
+    pq.write_table(pa.table({"foo": [1, 2]}), eval_path.parent / "aux_non_eval.parquet")
+    discovered_runs = discover_eval_runs(tmp_projs)
+    assert len(discovered_runs) == 1
+    assert discovered_runs[0].run_id == "pipetwin-v4-1-train-pi-gru"
+    assert discovered_runs[0].scorecard_path == (eval_path.parent / "eval_scorecard.json").resolve()
 
     monkeypatch.setenv(ENV_PIPETWIN_POOL_DIR, str(PILOT_POOL_DIR))
     monkeypatch.setenv(ENV_PIPETWIN_PROJ_DIR, str(tmp_projs))

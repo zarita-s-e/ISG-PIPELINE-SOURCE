@@ -1,0 +1,19 @@
+{
+  "title": "PipeTwin-450 v4.1 Prod-8k Modal SCADA",
+  "id": "<KAGGLE_USERNAME>/pipetwin-v4-1-prod8k-scada",
+  "subtitle": "450 km Saharan gas trunkline 8k Phase-2 Virtual SCADA projection (1h, 168h)",
+  "description": "PipeTwin-450 v4.1 production 8k Phase-2 Virtual SCADA dataset bundle containing pool-v4.1-prod-8k__proj_1h_lh13_lf168_modal_scada (Parquet shards, train-only normalization.json, 38-mode DST-I modal_basis.npz, prepare_card.json, 12/12 PASS qa_report.json), locked GERG-2008 PVT lookup table (gerg2008_pvt_50x50_*.npz), prod8k_handoff_manifest.json, and sha256sums.txt.",
+  "isPrivate": true,
+  "licenses": [
+    {
+      "name": "other"
+    }
+  ],
+  "keywords": [
+    "physics-informed-ml",
+    "natural-gas",
+    "pipeline",
+    "surrogate-modeling",
+    "pytorch"
+  ]
+}

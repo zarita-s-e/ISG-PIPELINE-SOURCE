@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Operational helpers for SPEC-OPS-8K-V1.0 local 8k production pipeline.
+"""Operational helpers for SPEC-OPS-8K-V1.0 & SPEC-KAGGLE-TRAIN-V1.0 local 8k pipeline.
 
 Provides modular, unit-testable routines invoked by ``scripts/run_prod_8k_local.sh``:
 1. ``emit_scaling_views`` (``emit-views``): Emit declarative zero-duplication union
@@ -7,12 +7,13 @@ Provides modular, unit-testable routines invoked by ``scripts/run_prod_8k_local.
    handling idempotent re-runs when ``views/`` is already sealed read-only.
 2. ``locate_locked_pvt_asset`` (``locate-pvt``): Locate and cryptographically verify
    ``assets_lock/gerg2008_pvt_50x50_<sha8>.npz``.
-3. ``emit_handoff_manifest`` (``emit-handoff-manifest``): Verify QA pass verdicts and
-   bundle digests, then write ``dist_colab/prod8k_handoff_manifest.json`` recording
-   ``git_sha``, ``view_id``, ``qa_report.json`` pass verdicts, ``normalization.json``
-   SHA-256 digests, and ``Gate C.4`` causal baseline RMSE tables for both projections.
-4. ``write_sha256sums`` (``write-sha256sums``): Write GNU ``sha256sum``-compatible
-   ``dist_colab/sha256sums.txt`` with relative basenames.
+3. ``export_kaggle_dataset`` (``export-kaggle-dataset``): Assemble private Kaggle
+   Dataset staging directories ``dist_kaggle/prod8k_scada/`` and
+   ``dist_kaggle/prod8k_clean/`` containing the Phase-2 projection directory,
+   locked PVT ``.npz``, ``prod8k_handoff_manifest.json``, ``sha256sums.txt``,
+   and ``dataset-metadata.json``.
+4. ``emit_handoff_manifest`` (``emit-handoff-manifest``) & ``write_sha256sums``:
+   Backwards-compatible helpers for legacy uncompressed ``.tar`` handoff manifests.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import stat
 import sys
 from datetime import datetime, timezone
@@ -40,6 +42,14 @@ from data_generation.pool_io import load_pool_registry, write_view
 
 HANDOFF_MANIFEST_SCHEMA_VERSION: str = "sml-prod8k-handoff-v1.0"
 OPS_SPEC_ID: str = "SPEC-OPS-8K-V1.0"
+KAGGLE_SPEC_ID: str = "SPEC-KAGGLE-TRAIN-V1.0"
+
+KAGGLE_PROJECTION_REQUIRED_FILES: Tuple[str, ...] = (
+    "normalization.json",
+    "modal_basis.npz",
+    "prepare_card.json",
+    "qa_report.json",
+)
 
 DEFAULT_CAMPAIGN_PREFIX: str = "cmp_202612_prod8k"
 DEFAULT_OOD_PACKS: Tuple[str, ...] = (
@@ -446,9 +456,339 @@ def write_sha256sums(
     return out_path
 
 
+def write_tree_sha256sums(
+    bundle_dir: Union[str, Path],
+    rel_paths: Sequence[Union[str, Path]],
+    output_name: str = "sha256sums.txt",
+) -> Path:
+    """Write GNU ``sha256sum``-compatible checksum manifest for relative POSIX paths under *bundle_dir*."""
+    root = Path(bundle_dir)
+    lines: List[str] = []
+    seen: set[str] = set()
+    for rel in sorted(Path(p).as_posix() for p in rel_paths):
+        if rel in seen:
+            continue
+        seen.add(rel)
+        target = root / rel
+        if not target.is_file():
+            raise FileNotFoundError(f"Cannot hash missing file in Kaggle bundle: {target}")
+        digest = compute_sha256(target)
+        lines.append(f"{digest}  {rel}\n")
+
+    out_path = root / output_name
+    tmp_path = root / f".{output_name}.tmp"
+    tmp_path.write_text("".join(lines), encoding="utf-8")
+    os.replace(tmp_path, out_path)
+    return out_path
+
+
+def _resolve_kaggle_metadata_template(
+    explicit_path: Optional[Union[str, Path]],
+    default_rel_path: str,
+    repo_root: Union[str, Path],
+) -> Path:
+    """Locate a Kaggle ``dataset-metadata.json`` template from explicit arg, *repo_root*, or ``REPO_ROOT``."""
+    if explicit_path is not None:
+        cand = Path(explicit_path)
+        if not cand.is_file():
+            raise FileNotFoundError(f"Kaggle dataset metadata template not found: {cand}")
+        return cand
+
+    for base in (Path(repo_root), REPO_ROOT):
+        cand = base / default_rel_path
+        if cand.is_file():
+            return cand
+
+    raise FileNotFoundError(
+        f"Kaggle dataset metadata template '{default_rel_path}' not found under "
+        f"repo_root={repo_root} or {REPO_ROOT}"
+    )
+
+
+def _validate_and_summarize_kaggle_projection(
+    *,
+    projections_dir: Path,
+    view_id: str,
+    projection_tag: str,
+    require_qa_pass: bool = True,
+) -> Tuple[Path, Dict[str, Any]]:
+    """Validate required Phase-2 artifacts & QA verdict before staging a Kaggle dataset."""
+    proj_dir_name = f"{view_id}__{projection_tag}"
+    proj_dir = projections_dir / proj_dir_name
+    shards_dir = proj_dir / "shards"
+
+    if not proj_dir.is_dir():
+        raise FileNotFoundError(f"Projection directory not found: {proj_dir}")
+    if not shards_dir.is_dir():
+        raise FileNotFoundError(f"Projection '{projection_tag}' missing shards/: {shards_dir}")
+
+    shard_files = sorted(p for p in shards_dir.rglob("*.parquet") if p.is_file())
+    if not shard_files:
+        raise FileNotFoundError(f"Projection '{projection_tag}' contains no .parquet shards under {shards_dir}")
+
+    for req_name in KAGGLE_PROJECTION_REQUIRED_FILES:
+        req_path = proj_dir / req_name
+        if not req_path.is_file():
+            raise FileNotFoundError(f"Projection '{projection_tag}' missing {req_name}: {req_path}")
+
+    prepare_card = json.loads((proj_dir / "prepare_card.json").read_text(encoding="utf-8"))
+    qa_report = json.loads((proj_dir / "qa_report.json").read_text(encoding="utf-8"))
+
+    qa_passed = bool(qa_report.get("overall_passed", False))
+    qa_exit_code = int(qa_report.get("exit_code", 2))
+    failed_gates = [str(g) for g in (qa_report.get("failed_gates") or [])]
+    iso_metrics = qa_report.get("iso_5259_2_metrics") or []
+    qa_gates_total = int(len(iso_metrics))
+    qa_gates_passed = int(sum(1 for m in iso_metrics if bool(m.get("passed", False))))
+
+    if require_qa_pass and (not qa_passed or qa_exit_code != 0):
+        raise RuntimeError(
+            f"Refusing to export Kaggle dataset: QA audit failed for '{projection_tag}' "
+            f"(overall_passed={qa_passed}, exit_code={qa_exit_code}, failed_gates={failed_gates})."
+        )
+
+    counts = prepare_card.get("counts", {}) or {}
+    summary = {
+        "projection_tag": str(projection_tag),
+        "projection_dir_name": proj_dir_name,
+        "normalization_sha256": compute_sha256(proj_dir / "normalization.json"),
+        "modal_basis_sha256": compute_sha256(proj_dir / "modal_basis.npz"),
+        "prepare_card_sha256": compute_sha256(proj_dir / "prepare_card.json"),
+        "qa_report_sha256": compute_sha256(proj_dir / "qa_report.json"),
+        "qa_passed": qa_passed,
+        "qa_exit_code": qa_exit_code,
+        "qa_gates_passed": qa_gates_passed,
+        "qa_gates_total": qa_gates_total,
+        "failed_gates": failed_gates,
+        "splits": list(prepare_card.get("splits") or []),
+        "n_windows_by_split": dict(counts.get("n_windows_by_split") or {}),
+        "n_shard_files": int(len(shard_files)),
+        "total_shard_bytes": int(sum(p.stat().st_size for p in shard_files)),
+        "gate_c4_baseline_rmse": extract_gate_c4_rmse_table(qa_report),
+    }
+    return proj_dir, summary
+
+
+def _stage_single_kaggle_bundle(
+    *,
+    bundle_dir: Path,
+    bundle_variant: str,
+    src_proj_dir: Path,
+    proj_summary: Mapping[str, Any],
+    pvt_locked: Mapping[str, Any],
+    metadata_template: Path,
+    base_manifest_fields: Mapping[str, Any],
+) -> Dict[str, Any]:
+    """Assemble one self-contained Kaggle dataset directory (e.g. ``dist_kaggle/prod8k_scada/``)."""
+    meta_text = metadata_template.read_text(encoding="utf-8")
+    meta_doc = json.loads(meta_text)
+    meta_id = str(meta_doc.get("id") or "")
+    dataset_slug = meta_id.split("/", 1)[-1] if "/" in meta_id else meta_id
+
+    bundle_dir.mkdir(parents=True, exist_ok=True)
+    proj_dir_name = str(proj_summary["projection_dir_name"])
+    dst_proj_dir = bundle_dir / proj_dir_name
+    tmp_proj_dir = bundle_dir / f".{proj_dir_name}.staging"
+
+    if tmp_proj_dir.exists():
+        shutil.rmtree(tmp_proj_dir)
+    tmp_proj_dir.mkdir(parents=True, exist_ok=True)
+
+    # Copy only canonical Phase-2 dataset artifacts (shards/ + 4 required files)
+    shutil.copytree(src_proj_dir / "shards", tmp_proj_dir / "shards", copy_function=shutil.copy2)
+    for req_name in KAGGLE_PROJECTION_REQUIRED_FILES:
+        shutil.copy2(src_proj_dir / req_name, tmp_proj_dir / req_name)
+
+    if dst_proj_dir.exists():
+        shutil.rmtree(dst_proj_dir)
+    os.replace(tmp_proj_dir, dst_proj_dir)
+
+    # Stage locked PVT table cleanly (remove any stale PVT filename first)
+    for old_pvt in bundle_dir.glob("gerg2008_pvt_50x50_*.npz"):
+        old_pvt.unlink()
+    dst_pvt = bundle_dir / str(pvt_locked["filename"])
+    shutil.copy2(Path(str(pvt_locked["path"])), dst_pvt)
+    os.chmod(dst_pvt, 0o644)
+    if compute_sha256(dst_pvt) != str(pvt_locked["sha256"]):
+        raise RuntimeError(f"Staged PVT SHA-256 mismatch in {bundle_dir}: {dst_pvt}")
+
+    # Copy dataset-metadata.json (excluded from sha256sums.txt because Kaggle strips it on ingest
+    # and push_kaggle_assets.sh substitutes <KAGGLE_USERNAME> in a temp staging copy)
+    dst_meta = bundle_dir / "dataset-metadata.json"
+    tmp_meta = bundle_dir / ".dataset-metadata.json.tmp"
+    tmp_meta.write_text(json.dumps(meta_doc, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp_meta, dst_meta)
+
+    manifest: Dict[str, Any] = {
+        **base_manifest_fields,
+        "distribution_target": "kaggle_dataset",
+        "kaggle_spec_id": KAGGLE_SPEC_ID,
+        "kaggle_dataset_slug": dataset_slug,
+        "bundle_variant": bundle_variant,
+        "overall_qa_passed": bool(proj_summary["qa_passed"]),
+        "projections": {
+            bundle_variant: dict(proj_summary),
+        },
+    }
+    manifest_path = bundle_dir / "prod8k_handoff_manifest.json"
+    tmp_manifest = bundle_dir / ".prod8k_handoff_manifest.json.tmp"
+    tmp_manifest.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp_manifest, manifest_path)
+
+    # Hash every file that lands under /kaggle/input/<slug>/ (excludes dataset-metadata.json & sha256sums.txt)
+    rel_files: List[Path] = [
+        Path(str(pvt_locked["filename"])),
+        Path("prod8k_handoff_manifest.json"),
+    ]
+    for req_name in KAGGLE_PROJECTION_REQUIRED_FILES:
+        rel_files.append(Path(proj_dir_name) / req_name)
+    for shard_file in sorted((dst_proj_dir / "shards").rglob("*.parquet")):
+        if shard_file.is_file():
+            rel_files.append(shard_file.relative_to(bundle_dir))
+
+    sha_path = write_tree_sha256sums(bundle_dir, rel_files, output_name="sha256sums.txt")
+
+    return {
+        "bundle_dir": str(bundle_dir.resolve()),
+        "kaggle_dataset_slug": dataset_slug,
+        "projection_dir": str(dst_proj_dir.resolve()),
+        "pvt_filename": str(pvt_locked["filename"]),
+        "manifest_path": str(manifest_path.resolve()),
+        "sha256sums_path": str(sha_path.resolve()),
+        "metadata_path": str(dst_meta.resolve()),
+        "n_hashed_files": len(rel_files),
+        "manifest": manifest,
+    }
+
+
+def export_kaggle_dataset(
+    *,
+    physics_pool_dir: Union[str, Path],
+    projections_dir: Union[str, Path],
+    dist_kaggle_dir: Union[str, Path] = "dist_kaggle",
+    view_id: str = "pool-v4.1-prod-8k",
+    tag_scada: str = "proj_1h_lh13_lf168_modal_scada",
+    tag_clean: str = "proj_1h_lh13_lf168_modal_clean",
+    metadata_scada: Optional[Union[str, Path]] = None,
+    metadata_clean: Optional[Union[str, Path]] = None,
+    include_clean: bool = True,
+    repo_root: Union[str, Path] = REPO_ROOT,
+    require_qa_pass: bool = True,
+) -> Dict[str, Any]:
+    """Assemble ``dist_kaggle/prod8k_scada/`` (and optionally ``dist_kaggle/prod8k_clean/``)."""
+    pool_dir = Path(physics_pool_dir)
+    proj_root = Path(projections_dir)
+    dist_root = Path(dist_kaggle_dir)
+
+    view_path = pool_dir / "views" / f"{view_id}.json"
+    if not view_path.is_file():
+        raise FileNotFoundError(f"View JSON not found: {view_path}")
+    view_doc = json.loads(view_path.read_text(encoding="utf-8"))
+    campaigns = [str(c) for c in (view_doc.get("campaigns") or [])]
+    ood_packs = [str(p) for p in (view_doc.get("ood_packs") or [])]
+
+    pvt_locked = locate_locked_pvt_asset(pool_dir)
+    meta_scada_path = _resolve_kaggle_metadata_template(
+        metadata_scada,
+        "kaggle/datasets/prod8k_scada_metadata.json",
+        repo_root,
+    )
+    meta_clean_path: Optional[Path] = None
+    if include_clean:
+        meta_clean_path = _resolve_kaggle_metadata_template(
+            metadata_clean,
+            "kaggle/datasets/prod8k_clean_metadata.json",
+            repo_root,
+        )
+
+    # Validate both projections BEFORE creating dist_kaggle_dir so QA failures leave no partial export
+    src_scada_dir, scada_summary = _validate_and_summarize_kaggle_projection(
+        projections_dir=proj_root,
+        view_id=view_id,
+        projection_tag=tag_scada,
+        require_qa_pass=require_qa_pass,
+    )
+    src_clean_dir: Optional[Path] = None
+    clean_summary: Optional[Dict[str, Any]] = None
+    if include_clean:
+        src_clean_dir, clean_summary = _validate_and_summarize_kaggle_projection(
+            projections_dir=proj_root,
+            view_id=view_id,
+            projection_tag=tag_clean,
+            require_qa_pass=require_qa_pass,
+        )
+
+    git_info = get_git_lineage(repo_root=repo_root, require_clean=False)
+    git_sha = str(git_info.get("git_sha", "unknown"))
+    if git_sha == "unknown":
+        git_sha = str((view_doc.get("metadata") or {}).get("engine_git_sha", "unknown"))
+
+    scaling_views_present = [
+        vid
+        for vid, _, _ in SCALING_VIEW_SPECS
+        if (pool_dir / "views" / f"{vid}.json").is_file()
+    ]
+    if view_id not in scaling_views_present:
+        scaling_views_present.append(view_id)
+
+    pvt_asset_entry = {
+        "filename": pvt_locked["filename"],
+        "sha256": pvt_locked["sha256"],
+        "sha256_8": pvt_locked["sha256_8"],
+        "size_bytes": pvt_locked["size_bytes"],
+    }
+    base_manifest_fields: Dict[str, Any] = {
+        "schema_version": HANDOFF_MANIFEST_SCHEMA_VERSION,
+        "spec_id": OPS_SPEC_ID,
+        "created_utc": datetime.now(timezone.utc).isoformat(),
+        "git_sha": git_sha,
+        "git_branch": str(git_info.get("git_branch", "unknown")),
+        "git_dirty": bool(git_info.get("git_dirty", True)),
+        "view_id": str(view_id),
+        "scaling_views": scaling_views_present,
+        "campaigns": campaigns,
+        "ood_packs": ood_packs,
+        "pvt_filename": pvt_locked["filename"],
+        "pvt_sha256": pvt_locked["sha256"],
+        "pvt_asset": pvt_asset_entry,
+    }
+
+    dist_root.mkdir(parents=True, exist_ok=True)
+    bundles: Dict[str, Any] = {}
+    bundles["prod8k_scada"] = _stage_single_kaggle_bundle(
+        bundle_dir=dist_root / "prod8k_scada",
+        bundle_variant="modal_scada",
+        src_proj_dir=src_scada_dir,
+        proj_summary=scada_summary,
+        pvt_locked=pvt_locked,
+        metadata_template=meta_scada_path,
+        base_manifest_fields=base_manifest_fields,
+    )
+
+    if include_clean and src_clean_dir is not None and clean_summary is not None and meta_clean_path is not None:
+        bundles["prod8k_clean"] = _stage_single_kaggle_bundle(
+            bundle_dir=dist_root / "prod8k_clean",
+            bundle_variant="modal_clean",
+            src_proj_dir=src_clean_dir,
+            proj_summary=clean_summary,
+            pvt_locked=pvt_locked,
+            metadata_template=meta_clean_path,
+            base_manifest_fields=base_manifest_fields,
+        )
+
+    return {
+        "dist_kaggle_dir": str(dist_root.resolve()),
+        "view_id": str(view_id),
+        "git_sha": git_sha,
+        "pvt_filename": pvt_locked["filename"],
+        "pvt_sha256": pvt_locked["sha256"],
+        "bundles": bundles,
+    }
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="SPEC-OPS-8K-V1.0 view, PVT-asset, and Colab handoff manifest helper."
+        description="SPEC-OPS-8K-V1.0 view, PVT-asset, and Kaggle/Colab handoff helper."
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -467,9 +807,24 @@ def build_parser() -> argparse.ArgumentParser:
         default="json",
     )
 
+    p_kag = sub.add_parser(
+        "export-kaggle-dataset",
+        help="Assemble dist_kaggle/prod8k_scada/ (and prod8k_clean/) Kaggle Dataset staging directories",
+    )
+    p_kag.add_argument("--physics-pool-dir", type=str, default="data/physics_pool_prod")
+    p_kag.add_argument("--projections-dir", type=str, default="data/projections_prod")
+    p_kag.add_argument("--dist-kaggle-dir", type=str, default="dist_kaggle")
+    p_kag.add_argument("--view-id", type=str, default="pool-v4.1-prod-8k")
+    p_kag.add_argument("--tag-scada", type=str, default="proj_1h_lh13_lf168_modal_scada")
+    p_kag.add_argument("--tag-clean", type=str, default="proj_1h_lh13_lf168_modal_clean")
+    p_kag.add_argument("--metadata-scada", type=str, default=None)
+    p_kag.add_argument("--metadata-clean", type=str, default=None)
+    p_kag.add_argument("--skip-clean", action="store_true", help="Export only prod8k_scada/ (omit prod8k_clean/)")
+    p_kag.add_argument("--repo-root", type=str, default=str(REPO_ROOT))
+
     p_man = sub.add_parser(
         "emit-handoff-manifest",
-        help="Emit dist_colab/prod8k_handoff_manifest.json",
+        help="Legacy helper: emit dist_colab/prod8k_handoff_manifest.json for uncompressed tarballs",
     )
     p_man.add_argument("--physics-pool-dir", type=str, default="data/physics_pool_prod")
     p_man.add_argument("--projections-dir", type=str, default="data/projections_prod")
@@ -504,6 +859,27 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(json.dumps(info, indent=2))
         else:
             print(info[args.field])
+        return 0
+
+    if args.command == "export-kaggle-dataset":
+        res = export_kaggle_dataset(
+            physics_pool_dir=args.physics_pool_dir,
+            projections_dir=args.projections_dir,
+            dist_kaggle_dir=args.dist_kaggle_dir,
+            view_id=args.view_id,
+            tag_scada=args.tag_scada,
+            tag_clean=args.tag_clean,
+            metadata_scada=args.metadata_scada,
+            metadata_clean=args.metadata_clean,
+            include_clean=not bool(args.skip_clean),
+            repo_root=args.repo_root,
+            require_qa_pass=True,
+        )
+        exported_names = ", ".join(sorted(res["bundles"].keys()))
+        print(
+            f"[SPEC-KAGGLE-TRAIN-V1.0] Exported Kaggle dataset bundle(s) [{exported_names}] under "
+            f"{args.dist_kaggle_dir}/ (git_sha={res['git_sha'][:12]}, view_id={res['view_id']})"
+        )
         return 0
 
     if args.command == "emit-handoff-manifest":

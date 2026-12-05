@@ -6,6 +6,17 @@ Author & Maintainer: **Phd. PE. S. E. ZARITA**
 
 ---
 
+## [v4.1.1] — 2026-12 — Kaggle `GPU T4 x2` Modular Training, Parallel Optuna HPO & Remote Orchestration (`SPEC-KAGGLE-TRAIN-V1.0`)
+
+### Added & Changed
+- **Shared Kaggle Training Package (`kaggle/lib/pipetwin_train/`):** Extracted and modularized `data_loader.py`, `physics.py`, `models.py`, `persistence.py`, `telemetry.py`, `engine.py`, `hpo_runner.py`, and `mhe_eval.py` for private dataset deployment (`pipetwin-train-lib`), supporting FP16 Dual-T4 `DistributedDataParallel`, 2-worker SQLite-WAL parallel Optuna HPO, strict-`float32` `TorchPVTTable`/`DSTIReconstructor`/5-term `PhysicsInformedLoss`, L-BFGS Online MHE, Two-Layer CUSUM, dual-layer persistence (self-chaining `kernel_sources` + `ArtifactMirror`), `10.5 h` clean-exit watchdog, and zero-SDK `ntfy.sh` / Telegram webhook telemetry.
+- **8 Thin Queueable Kaggle Kernels & Dataset Manifests (`kaggle/kernels/`, `kaggle/datasets/`):** Added 4 Stage-A HPO kernels (`pipetwin-v4-1-hpo-{pi-gru,pi-lstm,fno-film,transformer}`), 4 Stage-B training + MHE kernels (`pipetwin-v4-1-train-*`), and private dataset manifests (`pipetwin-v4-1-prod8k-scada`, `pipetwin-v4-1-prod8k-clean`).
+- **Local-to-Kaggle CLI Automation (`scripts/`):** Updated `scripts/run_prod_8k_local.sh` and `scripts/prod8k_ops.py` (`export-kaggle-dataset`) to stage SHA-256 verified datasets into gitignored `dist_kaggle/`; added `scripts/push_kaggle_assets.sh` and `scripts/pull_kaggle_results.sh` for automated push/pull and 10-column `predictions_eval.parquet` schema validation.
+- **Local EDA Studio Tab 5 Integration (`eda_studio/`):** Enhanced `discover_eval_runs()` and `baseline_arena.py` to auto-discover Kaggle `<slug>/predictions_eval.parquet` (including nested `<slug>/runs/` layouts) and sibling `eval_scorecard.json` summaries without manual renaming.
+- **Archival & Docs:** Archived legacy 12-cell Colab HPO notebook to `archive/legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb`, added `specs/spec_kaggle_training_v1.md` and `docs/kaggle_training_guide.md`, and marked `SPEC-COLAB-TRAIN-HPO-V1.0` superseded.
+
+---
+
 ## [v4.1.0] — 2026-12 — Public Open-Source Release, Physics Pool & Production 8k Pipeline
 
 ### Added

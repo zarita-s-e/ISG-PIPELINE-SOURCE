@@ -1,6 +1,8 @@
-"""Automated pre-flight verification tests for ``notebooks/colab_gpu_train_hpo_v4_1.ipynb``.
+"""Automated regression verification tests for archived ``archive/legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb``.
 
-Implements Section 8 of ``SPEC-COLAB-TRAIN-HPO-V1.0``:
+Superseded for active GPU training/HPO by ``SPEC-KAGGLE-TRAIN-V1.0`` (``kaggle/`` and
+``tests/kaggle/``), retained here to preserve regression coverage of the archived
+``SPEC-COLAB-TRAIN-HPO-V1.0`` 12-cell notebook:
 1. Valid ``nbformat`` v4.5 JSON structure, exact 12 ``(cell-k-md, cell-k-code)`` pairs,
    self-contained mandate (zero ``git clone`` or local repo imports), and clean AST parse.
 2. Isolated execution of all 12 cells on CPU without ``optuna``/``nbformat`` installed,
@@ -44,10 +46,11 @@ from eda_studio.io_layer import discover_eval_runs, load_eval_predictions_table
 # ==============================================================================
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-NOTEBOOK_PATH = REPO_ROOT / "notebooks" / "colab_gpu_train_hpo_v4_1.ipynb"
+NOTEBOOK_PATH = REPO_ROOT / "archive" / "legacy_notebooks" / "colab_gpu_train_hpo_v4_1.ipynb"
 PILOT_PROJ_DIR = (
     REPO_ROOT / "data" / "projections" / "pool-v4.1-pilot__proj_1h_lh13_lf168_modal_scada"
 )
+DIST_KAGGLE_PVT_PATH = REPO_ROOT / "dist_kaggle" / "prod8k_scada" / "gerg2008_pvt_50x50_33ec2b8c.npz"
 DIST_PVT_PATH = REPO_ROOT / "dist_colab" / "gerg2008_pvt_50x50_33ec2b8c.npz"
 FALLBACK_PVT_PATH = (
     REPO_ROOT
@@ -97,14 +100,29 @@ REQUIRED_MODEL_OUTPUT_SHAPES: Dict[str, Tuple[int, ...]] = {
 }
 
 EXPECTED_CELL_LANDMARKS: Dict[int, Tuple[str, ...]] = {
-    1: ("CONFIG", "seed_everything", "detect_device_and_amp"),
+    1: ("CONFIG", "BUDGET_CONFIG", "seed_everything", "detect_device_and_amp", "auto_hardware_profile"),
     2: ("ensure_colab_dependencies",),
     3: ("stage_dataset_and_assets",),
-    4: ("PipelineNormalizer", "ParquetShardDataset", "TorchPVTTable", "run_pvt_parity_gate"),
+    4: (
+        "PipelineNormalizer",
+        "ParquetShardDataset",
+        "InMemoryTensorDataset",
+        "TorchPVTTable",
+        "run_pvt_parity_gate",
+    ),
     5: ("DSTIReconstructor", "warmup_alpha", "PhysicsInformedLoss"),
-    6: ("BasePipelineSurrogate", "PIGRU", "PILSTM", "FNOFiLM", "PipelineTransformer", "build_model"),
+    6: (
+        "BasePipelineSurrogate",
+        "PIGRU",
+        "PILSTM",
+        "FNOFiLM",
+        "PipelineTransformer",
+        "build_model",
+        "maybe_compile_model",
+        "unwrap_model",
+    ),
     7: ("train_one_epoch", "evaluate_split", "compute_hpo_objective", "fit_model"),
-    8: ("suggest_hparams", "run_optuna_hpo"),
+    8: ("suggest_hparams", "run_optuna_hpo", "resolve_optuna_study_name"),
     9: ("run_stage_b_training",),
     10: ("load_gate_c4_baselines", "evaluate_all_five_splits"),
     11: (
@@ -128,10 +146,12 @@ EXPECTED_CELL_LANDMARKS: Dict[int, Tuple[str, ...]] = {
 
 
 def _resolve_pvt_path() -> Path:
+    if DIST_KAGGLE_PVT_PATH.is_file():
+        return DIST_KAGGLE_PVT_PATH
     if DIST_PVT_PATH.is_file():
         return DIST_PVT_PATH
     assert FALLBACK_PVT_PATH.is_file(), (
-        f"Neither {DIST_PVT_PATH} nor fallback {FALLBACK_PVT_PATH} exists on disk."
+        f"Neither {DIST_KAGGLE_PVT_PATH}, {DIST_PVT_PATH}, nor fallback {FALLBACK_PVT_PATH} exists on disk."
     )
     return FALLBACK_PVT_PATH
 
@@ -972,70 +992,71 @@ def test_export_schema_and_eda_studio_roundtrip(
     pvt_table = pilot_components["pvt_table"]
     dsti = pilot_components["dsti"]
 
-    # 1. Optuna suggest_hparams §5.2 exact bounds & choices across all 4 architectures
+    # 1. Optuna suggest_hparams SPEC-COLAB-BUDGET-V1.0 §3 tightened search spaces across all 4 architectures
     expected_specs: Dict[str, Dict[str, Any]] = {
         "pi_gru": {
             "cat": {
-                "hidden_dim": {128, 192, 256, 384},
-                "num_layers": {2, 3, 4},
-                "batch_size": {64, 128, 256},
+                "hidden_dim": {128, 192, 256},
+                "num_layers": {2, 3},
             },
             "flt": {
-                "dropout": (0.0, 0.20, False),
-                "learning_rate": (3.0e-4, 3.0e-3, True),
-                "weight_decay": (1.0e-6, 1.0e-3, True),
+                "dropout": (0.0, 0.15, False),
+                "learning_rate": (5.0e-4, 3.0e-3, True),
             },
         },
         "pi_lstm": {
             "cat": {
-                "hidden_dim": {128, 192, 256, 384},
-                "num_layers": {2, 3, 4},
-                "batch_size": {64, 128, 256},
+                "hidden_dim": {128, 192, 256},
+                "num_layers": {2, 3},
             },
             "flt": {
-                "dropout": (0.0, 0.20, False),
-                "learning_rate": (3.0e-4, 3.0e-3, True),
-                "weight_decay": (1.0e-6, 1.0e-3, True),
+                "dropout": (0.0, 0.15, False),
+                "learning_rate": (5.0e-4, 3.0e-3, True),
             },
         },
         "fno_film": {
             "cat": {
                 "width": {64, 96, 128, 192},
-                "num_layers": {3, 4, 6},
-                "fourier_modes": {16, 24, 32, 48},
-                "batch_size": {64, 128},
+                "num_layers": {3, 4},
+                "fourier_modes": {16, 24, 32},
             },
             "flt": {
                 "dropout": (0.0, 0.15, False),
-                "learning_rate": (5.0e-4, 4.0e-3, True),
-                "weight_decay": (1.0e-6, 1.0e-3, True),
+                "learning_rate": (5.0e-4, 3.0e-3, True),
             },
         },
         "transformer": {
             "cat": {
                 "d_model": {128, 192, 256},
-                "num_layers": {3, 4, 6},
+                "num_layers": {3, 4},
                 "n_heads": {4, 8},
-                "batch_size": {64, 128},
             },
             "flt": {
-                "dropout": (0.05, 0.25, False),
-                "learning_rate": (1.0e-4, 1.5e-3, True),
-                "weight_decay": (1.0e-5, 1.0e-2, True),
+                "dropout": (0.0, 0.15, False),
+                "learning_rate": (5.0e-4, 3.0e-3, True),
             },
         },
     }
     physics_weight_bounds: Dict[str, Tuple[float, float]] = {
-        "w2": (0.05, 1.0),
-        "w3": (0.05, 1.0),
-        "w4": (0.2, 2.0),
-        "w5": (0.0, 0.5),
+        "w2": (0.05, 0.50),
+        "w3": (0.05, 0.50),
     }
 
     for arch, spec in expected_specs.items():
         trial = _MockOptunaTrial()
-        hp = nb_ns["suggest_hparams"](trial, arch)
+        hp = nb_ns["suggest_hparams"](trial, arch, batch_size=512)
         assert isinstance(hp, dict)
+
+        # batch_size, weight_decay, w4, w5 must be fixed (NOT suggested to Optuna)
+        assert "batch_size" not in trial.categoricals
+        assert "weight_decay" not in trial.floats
+        assert "w4" not in trial.floats
+        assert "w5" not in trial.floats
+        assert hp["batch_size"] == 512
+        assert hp["weight_decay"] == pytest.approx(1.0e-4)
+        assert hp["w1"] == pytest.approx(1.0)
+        assert hp["w4"] == pytest.approx(1.0)
+        assert hp["w5"] == pytest.approx(0.10)
 
         for cname, expected_set in spec["cat"].items():
             assert cname in trial.categoricals, f"{arch}: missing categorical hparam {cname!r}"
@@ -1051,6 +1072,17 @@ def test_export_schema_and_eda_studio_roundtrip(
             assert wname in trial.floats, f"{arch}: missing physics weight {wname!r}"
             got_lo, got_hi, _ = trial.floats[wname]
             assert got_lo == pytest.approx(wlo) and got_hi == pytest.approx(whi)
+
+        # Verify both seeded default trials lie strictly inside the tightened search space
+        seeded = nb_ns["SEEDED_DEFAULT_TRIALS"][arch]
+        assert len(seeded) == 2
+        for s_hp in seeded:
+            for cname, expected_set in spec["cat"].items():
+                assert s_hp[cname] in expected_set, f"{arch} seeded {cname}={s_hp[cname]} not in {expected_set}"
+            for fname, (lo, hi, _is_log) in spec["flt"].items():
+                assert lo <= float(s_hp[fname]) <= hi, f"{arch} seeded {fname}={s_hp[fname]} not in [{lo}, {hi}]"
+            for wname, (wlo, whi) in physics_weight_bounds.items():
+                assert wlo <= float(s_hp[wname]) <= whi, f"{arch} seeded {wname}={s_hp[wname]} not in [{wlo}, {whi}]"
 
         # Ensure build_model cleanly accepts every suggested hyperparameter dict
         built = nb_ns["build_model"](arch, hp, normalizer, dsti, pvt_table=pvt_table)
@@ -1275,3 +1307,586 @@ def test_export_schema_and_eda_studio_roundtrip(
                 assert math.isfinite(float(metrics[mk])), (
                     f"Non-finite {mk}={metrics[mk]} for ({sp}, pi_gru, {wcls})"
                 )
+
+
+# ==============================================================================
+# Test 6 — SPEC-COLAB-BUDGET-V1.0 Auto-Hardware Profile & Budget Defaults
+# ==============================================================================
+
+
+def test_auto_hardware_profile_and_budget_defaults(nb_ns: Dict[str, Any]) -> None:
+    """Verify SPEC-COLAB-BUDGET-V1.0 §2.1 hardware tiers, CONFIG defaults, and study naming."""
+    auto_hw = nb_ns["auto_hardware_profile"]
+
+    t4 = auto_hw(
+        allow_cpu_fallback=True,
+        gpu_name_override="Tesla T4",
+        vram_gb_override=15.0,
+        sm_major_override=7,
+        bf16_supported_override=False,
+        avail_ram_gib_override=12.5,
+        enable_cuda_tuning=False,
+    )
+    assert t4["tier"] == "t4"
+    assert t4["batch_size"] == 256
+    assert t4["amp_dtype"] == torch.float16
+    assert t4["use_scaler"] is True
+    assert t4["use_torch_compile"] is False
+    assert t4["preload_ram"] is False
+    assert t4["num_workers"] == 2
+
+    l4_hi = auto_hw(
+        allow_cpu_fallback=True,
+        gpu_name_override="NVIDIA L4",
+        vram_gb_override=22.5,
+        sm_major_override=8,
+        bf16_supported_override=True,
+        avail_ram_gib_override=50.0,
+        enable_cuda_tuning=False,
+    )
+    assert l4_hi["tier"] == "l4"
+    assert l4_hi["batch_size"] == 512
+    assert l4_hi["amp_dtype"] == torch.bfloat16
+    assert l4_hi["use_scaler"] is False
+    assert l4_hi["use_torch_compile"] is True
+    assert l4_hi["compile_mode"] == "reduce-overhead"
+    assert l4_hi["preload_ram"] is True
+    assert l4_hi["num_workers"] == 0
+
+    l4_low_ram = auto_hw(
+        allow_cpu_fallback=True,
+        gpu_name_override="NVIDIA L4",
+        vram_gb_override=22.5,
+        sm_major_override=8,
+        bf16_supported_override=True,
+        avail_ram_gib_override=14.0,
+        enable_cuda_tuning=False,
+    )
+    assert l4_low_ram["tier"] == "l4"
+    assert l4_low_ram["preload_ram"] is False
+    assert l4_low_ram["num_workers"] == 2
+
+    a100 = auto_hw(
+        allow_cpu_fallback=True,
+        gpu_name_override="NVIDIA A100-SXM4-40GB",
+        vram_gb_override=40.0,
+        sm_major_override=8,
+        bf16_supported_override=True,
+        avail_ram_gib_override=80.0,
+        enable_cuda_tuning=False,
+    )
+    assert a100["tier"] == "a100"
+    assert a100["batch_size"] == 512
+    assert a100["amp_dtype"] == torch.bfloat16
+    assert a100["use_scaler"] is False
+    assert a100["use_torch_compile"] is True
+    assert a100["compile_mode"] == "reduce-overhead"
+    assert a100["preload_ram"] is True
+    assert a100["num_workers"] == 0
+
+    # Verify SPEC-COLAB-BUDGET-V1.0 defaults in CONFIG & BUDGET_CONFIG
+    cfg = nb_ns["CONFIG"]
+    bcfg = nb_ns["BUDGET_CONFIG"]
+    assert cfg["N_TRIALS"] == 12
+    assert cfg["HPO_MIN_EPOCHS"] == 4
+    assert cfg["HPO_MAX_EPOCHS"] == 18
+    assert cfg["HPO_REDUCTION_FACTOR"] == 3
+    assert cfg["HPO_TRAIN_FRACTION"] == pytest.approx(0.50)
+    assert cfg["HPO_E_START"] == 3
+    assert cfg["HPO_E_RAMP"] == 5
+    assert cfg["STAGE_B_EPOCHS"] == 80
+    assert cfg["EARLY_STOP_PATIENCE"] == 12
+    assert cfg["GRAD_EVERY_N_STEPS"] == 4
+    assert cfg["MAX_GRAD_SAMPLES"] == 32
+    assert cfg["OPTUNA_STUDY_SUFFIX"] == "v1_budget"
+    assert bcfg["MAX_SESSION_HOURS"] == pytest.approx(4.0)
+    assert bcfg["SAFETY_MARGIN_HOURS"] == pytest.approx(0.5)
+    assert bcfg["MAX_EPOCH_SECONDS_WARN"] == pytest.approx(150.0)
+    json.dumps(cfg)  # CONFIG must remain strictly JSON-serializable
+
+    # Study naming preserves legacy name when suffix is empty and appends _v1_budget otherwise
+    assert nb_ns["resolve_optuna_study_name"](cfg).endswith("_v1_budget")
+    legacy_cfg = {**cfg, "OPTUNA_STUDY_SUFFIX": ""}
+    assert not nb_ns["resolve_optuna_study_name"](legacy_cfg).endswith("_v1_budget")
+
+
+# ==============================================================================
+# Test 7 — InMemoryTensorDataset & Deterministic 50% Stratified Subsetting Parity
+# ==============================================================================
+
+
+def test_in_memory_tensor_dataset_and_stratified_subsetting(nb_ns: Dict[str, Any]) -> None:
+    """Verify InMemoryTensorDataset fast path & exact 50% stratified parity vs ParquetShardDataset."""
+    nb_ns["clear_in_memory_dataset_cache"]()
+    try:
+        # 1. Full val split parity between streaming ParquetShardDataset and InMemoryTensorDataset
+        stream_full = nb_ns["make_dataloader"](
+            PILOT_PROJ_DIR,
+            split="val",
+            batch_size=64,
+            shuffle=False,
+            num_workers=0,
+            preload_ram=False,
+            subset_fraction=1.0,
+        )
+        ram_full = nb_ns["make_dataloader"](
+            PILOT_PROJ_DIR,
+            split="val",
+            batch_size=64,
+            shuffle=False,
+            num_workers=2,  # Must be forced to 0 when preload_ram=True
+            preload_ram=True,
+            subset_fraction=1.0,
+        )
+        assert isinstance(ram_full.dataset, nb_ns["InMemoryTensorDataset"])
+        assert ram_full.num_workers == 0
+        assert len(ram_full.dataset) == len(stream_full.dataset)
+
+        s_batches = list(stream_full)
+        r_batches = list(ram_full)
+        assert len(s_batches) == len(r_batches)
+        for sb, rb in zip(s_batches, r_batches):
+            assert sb["scenario_id"] == rb["scenario_id"]
+            assert sb["window_class"] == rb["window_class"]
+            for key in REQUIRED_BATCH_TENSOR_SHAPES:
+                assert torch.equal(sb[key], rb[key]), f"Mismatch in {key!r} between stream and RAM loader"
+
+        # 2. 50% deterministic class-stratified subset parity between BOTH loaders
+        stream_half = nb_ns["make_dataloader"](
+            PILOT_PROJ_DIR,
+            split="val",
+            batch_size=64,
+            shuffle=False,
+            num_workers=0,
+            seed=20261205,
+            preload_ram=False,
+            subset_fraction=0.50,
+        )
+        ram_half = nb_ns["make_dataloader"](
+            PILOT_PROJ_DIR,
+            split="val",
+            batch_size=64,
+            shuffle=False,
+            num_workers=0,
+            seed=20261205,
+            preload_ram=True,
+            subset_fraction=0.50,
+        )
+        n_full = len(ram_full.dataset)
+        n_half = len(ram_half.dataset)
+        assert abs(n_half - n_full / 2.0) <= len(WINDOW_CLASSES)
+        assert len(stream_half.dataset) == n_half
+
+        sh_sids = [sid for b in stream_half for sid in b["scenario_id"]]
+        rh_sids = [sid for b in ram_half for sid in b["scenario_id"]]
+        sh_t0s = [int(t) for b in stream_half for t in b["t0_s"].tolist()]
+        rh_t0s = [int(t) for b in ram_half for t in b["t0_s"].tolist()]
+        assert sh_sids == rh_sids and sh_t0s == rh_t0s
+
+        # Verify class stratification preserves every populated class at ~50%
+        full_counts = {
+            c: sum(1 for w in ram_full.dataset.window_class if w == c) for c in WINDOW_CLASSES
+        }
+        half_wcs = [w for b in ram_half for w in b["window_class"]]
+        for cls_name, cnt in full_counts.items():
+            if cnt > 0:
+                got = sum(1 for w in half_wcs if w == cls_name)
+                assert abs(got - round(0.5 * cnt)) <= 1
+
+        # 3. Shuffled epoch order changes deterministically via set_epoch()
+        ram_shuf = nb_ns["make_dataloader"](
+            PILOT_PROJ_DIR,
+            split="val",
+            batch_size=32,
+            shuffle=True,
+            seed=20261205,
+            epoch=1,
+            preload_ram=True,
+            subset_fraction=0.50,
+        )
+        ram_shuf.dataset.set_epoch(1)
+        ep1_a = [int(t) for b in ram_shuf for t in b["t0_s"].tolist()]
+        ram_shuf.dataset.set_epoch(1)
+        ep1_b = [int(t) for b in ram_shuf for t in b["t0_s"].tolist()]
+        ram_shuf.dataset.set_epoch(2)
+        ep2 = [int(t) for b in ram_shuf for t in b["t0_s"].tolist()]
+        assert ep1_a == ep1_b
+        assert ep1_a != ep2
+    finally:
+        nb_ns["clear_in_memory_dataset_cache"]()
+
+
+# ==============================================================================
+# Test 8 — Subsampled L_grad Gating, Warmup No-Grad & Fused RNN Verification
+# ==============================================================================
+
+
+def test_subsampled_l_grad_and_warmup_no_grad(
+    nb_ns: Dict[str, Any],
+    pilot_components: Dict[str, Any],
+) -> None:
+    """Verify step_idx % 4 == 0 gating, max_grad_samples cap, 4x scaling, and alpha_warm==0 fast path."""
+    nb_ns["seed_everything"](20261205)
+    device = pilot_components["device"]
+    normalizer = pilot_components["normalizer"]
+    pvt_table = pilot_components["pvt_table"]
+    dsti = pilot_components["dsti"]
+
+    batch = _collect_mixed_steady_transient_batch(nb_ns, n_steady=4, n_transient=4)
+    hp = _compact_hparams(nb_ns, "pi_gru")
+    model = nb_ns["build_model"]("pi_gru", hp, normalizer, dsti, pvt_table=pvt_table).to(device)
+    model.train()
+
+    # Confirm PIGRU & PILSTM use fused nn.GRU / nn.LSTM without any Python time-step loop
+    assert isinstance(model.encoder, torch.nn.GRU) and isinstance(model.decoder, torch.nn.GRU)
+    lstm_m = nb_ns["build_model"]("pi_lstm", _compact_hparams(nb_ns, "pi_lstm"), normalizer, dsti, pvt_table)
+    assert isinstance(lstm_m.encoder, torch.nn.LSTM) and isinstance(lstm_m.decoder, torch.nn.LSTM)
+    assert nb_ns["maybe_compile_model"](model, enabled=True, device=device) is model
+    assert nb_ns["unwrap_model"](model) is model
+
+    criterion = nb_ns["PhysicsInformedLoss"](
+        pvt_table,
+        normalizer,
+        w1=1.0,
+        w2=0.25,
+        w3=0.50,
+        w4=1.0,
+        w5=0.10,
+        e_start=3,
+        e_ramp=5,
+        grad_every_n_steps=4,
+        max_grad_samples=2,
+        grad_subsample_frac=1.0,
+    )
+
+    x_n = normalizer.norm_x_hist(batch["X_hist"])
+    u_n = normalizer.norm_u_fut(batch["U_fut"])
+    th_n = normalizer.norm_theta(batch["theta"])
+    preds = model(x_n, batch["P_0_ends"], u_n, th_n)
+
+    # 1. Warmup epoch <= 3 => alpha_warm == 0.0: L_eos/L_mass diagnostic-only (no grad), L_grad == 0
+    out_ep1 = criterion(preds, batch, epoch=1, model=model, compute_grad_penalty=True, step_idx=0)
+    assert float(out_ep1["alpha_warm"]) == pytest.approx(0.0)
+    assert out_ep1["L_eos"].requires_grad is False
+    assert out_ep1["L_mass"].requires_grad is False
+    assert float(out_ep1["L_grad"].item()) == pytest.approx(0.0)
+    assert torch.isfinite(out_ep1["L_eos"]) and torch.isfinite(out_ep1["L_mass"])
+
+    # 2. Epoch 4 (e_start=3, e_ramp=5) => alpha_warm == 0.20; L_grad active only on step_idx % 4 == 0
+    for s_idx in (1, 2, 3):
+        out_skip = criterion(preds, batch, epoch=4, model=model, compute_grad_penalty=True, step_idx=s_idx)
+        assert float(out_skip["alpha_warm"]) == pytest.approx(0.20)
+        assert out_skip["L_eos"].requires_grad is True
+        assert out_skip["L_mass"].requires_grad is True
+        assert float(out_skip["L_grad"].item()) == pytest.approx(0.0)
+        assert out_skip["L_grad"].requires_grad is False
+
+    # Spy on raw model batch size during L_grad double-backward to verify max_grad_samples=2 cap
+    seen_sub_bsz: List[int] = []
+    orig_forward = model.forward
+
+    def _spy_forward(xh: torch.Tensor, p0: torch.Tensor, uf: torch.Tensor, th: torch.Tensor) -> Any:
+        seen_sub_bsz.append(int(xh.shape[0]))
+        return orig_forward(xh, p0, uf, th)
+
+    model.forward = _spy_forward  # type: ignore[method-assign]
+    try:
+        out_act = criterion(preds, batch, epoch=4, model=model, compute_grad_penalty=True, step_idx=4)
+    finally:
+        model.forward = orig_forward  # type: ignore[method-assign]
+
+    assert seen_sub_bsz == [2], f"Expected max_grad_samples=2 cap, observed steady slice sizes {seen_sub_bsz}"
+    assert out_act["L_grad"].requires_grad is True
+    assert torch.isfinite(out_act["L_grad"]) and float(out_act["L_grad"].item()) >= 0.0
+    out_act["total"].backward()
+
+
+# ==============================================================================
+# Test 9 — Watchdog Gate (Stage-B Resume, Epoch Warning & Optuna Budget Callback)
+# ==============================================================================
+
+
+def test_watchdog_gate_hpo_and_stage_b_resume(
+    tmp_path: Path,
+    nb_ns: Dict[str, Any],
+    pilot_components: Dict[str, Any],
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify BUDGET_CONFIG watchdog math, ep_wall_s warning, Stage-B pause/resume, and HPO halt."""
+    import sys
+    import types
+
+    get_bstat = nb_ns["get_session_budget_status"]
+
+    # 1. Budget status math: default 4.0h/0.5h cutoff=3.5h, short 0.05h test clamps margin cleanly
+    st_ok = get_bstat({"MAX_SESSION_HOURS": 4.0, "SAFETY_MARGIN_HOURS": 0.5}, session_start=1000.0, now=1000.0 + 3.4 * 3600.0)
+    assert st_ok["cutoff_h"] == pytest.approx(3.5) and st_ok["exceeded"] is False
+    st_over = get_bstat({"MAX_SESSION_HOURS": 4.0, "SAFETY_MARGIN_HOURS": 0.5}, session_start=1000.0, now=1000.0 + 3.6 * 3600.0)
+    assert st_over["exceeded"] is True
+
+    st_short_start = get_bstat({"MAX_SESSION_HOURS": 0.05, "SAFETY_MARGIN_HOURS": 0.5}, session_start=1000.0, now=1001.0)
+    assert st_short_start["cutoff_h"] == pytest.approx(0.05) and st_short_start["exceeded"] is False
+    st_short_done = get_bstat({"MAX_SESSION_HOURS": 0.05, "SAFETY_MARGIN_HOURS": 0.5}, session_start=1000.0, now=1000.0 + 200.0)
+    assert st_short_done["exceeded"] is True
+
+    # 2. Stage-B 1-epoch watchdog pause -> checkpoint_last.pt saved -> clean resume on re-run
+    device = pilot_components["device"]
+    normalizer = pilot_components["normalizer"]
+    pvt_table = pilot_components["pvt_table"]
+    dsti = pilot_components["dsti"]
+    run_dir = tmp_path / "runs" / "stage_b_watchdog"
+    hp = _compact_hparams(nb_ns, "pi_gru")
+    hp["batch_size"] = 8
+
+    # Deterministic clock helper so watchdog tests use exact MAX_SESSION_HOURS=0.05 without timing flakiness
+    clock_now = [1000.0]
+    monkeypatch.setattr(nb_ns["time"], "time", lambda: clock_now[0])
+
+    orig_train_epoch = nb_ns["train_one_epoch"]
+
+    def _advancing_train_epoch(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+        res = orig_train_epoch(*args, **kwargs)
+        clock_now[0] += 200.0  # Advance 200 s (> 0.05 h = 180 s) during each trained epoch
+        return res
+
+    monkeypatch.setitem(nb_ns, "train_one_epoch", _advancing_train_epoch)
+
+    cfg_pause = dict(nb_ns["CONFIG"])
+    cfg_pause.update(
+        {
+            "ACTIVE_ARCH": "pi_gru",
+            "STAGE_B_EPOCHS": 2,
+            "EARLY_STOP_PATIENCE": 12,
+            "BATCH_SIZE": 8,
+            "EVAL_BATCH_SIZE": 16,
+            "NUM_WORKERS": 0,
+            "PRELOAD_RAM": False,
+            "USE_TORCH_COMPILE": False,
+            "BUDGET_CONFIG": {
+                "MAX_SESSION_HOURS": 0.05,  # Exact Spec §6 Watchdog Gate value (180 s)
+                "SAFETY_MARGIN_HOURS": 0.5,
+                "MAX_EPOCH_SECONDS_WARN": 0.0001,  # Guarantees [THROUGHPUT WARN] diagnostic fires
+            },
+        }
+    )
+    paths = {
+        "projection_dir": PILOT_PROJ_DIR,
+        "run_dir": run_dir,
+        "optuna_db_path": tmp_path / "runs" / "optuna_pi_gru.db",
+    }
+
+    _, res1 = nb_ns["run_stage_b_training"](
+        cfg_pause,
+        paths,
+        normalizer,
+        dsti,
+        pvt_table,
+        device,
+        amp_dtype=None,
+        use_scaler=False,
+        hparams=hp,
+        max_train_steps=1,
+        max_val_batches=1,
+        session_start=1000.0,
+    )
+    out1 = capsys.readouterr().out
+    assert "[THROUGHPUT WARN]" in out1
+    assert "ep 001/002" in out1
+    assert res1["epochs_completed"] == 1
+    assert res1["budget_stopped"] is True
+    assert Path(res1["checkpoint_last_path"]).is_file()
+    ckpt_last = torch.load(res1["checkpoint_last_path"], map_location="cpu", weights_only=False)
+    assert "best_val_j" in ckpt_last and "model_state_dict" in ckpt_last
+
+    # Resume with generous budget -> completes remaining epoch(s) seamlessly
+    clock_now[0] = 2000.0
+    cfg_resume = dict(cfg_pause)
+    cfg_resume["BUDGET_CONFIG"] = {
+        "MAX_SESSION_HOURS": 4.0,
+        "SAFETY_MARGIN_HOURS": 0.5,
+        "MAX_EPOCH_SECONDS_WARN": 150.0,
+    }
+    _, res2 = nb_ns["run_stage_b_training"](
+        cfg_resume,
+        paths,
+        normalizer,
+        dsti,
+        pvt_table,
+        device,
+        amp_dtype=None,
+        use_scaler=False,
+        hparams=hp,
+        max_train_steps=1,
+        max_val_batches=1,
+        session_start=2000.0,
+    )
+    assert res2["epochs_completed"] == 2
+    assert res2["budget_stopped"] is False
+
+    # 3. Watchdog Gate on run_optuna_hpo: halts cleanly before Trial 02, exports best_hparams.json, resumes
+    fake_optuna = types.ModuleType("optuna")
+
+    class _TrialPruned(Exception):
+        pass
+
+    class _TrialState:
+        COMPLETE = "COMPLETE"
+        PRUNED = "PRUNED"
+        WAITING = "WAITING"
+
+    class _FakeTrial:
+        def __init__(self, number: int, enqueued: Optional[Dict[str, Any]] = None) -> None:
+            self.number = number
+            self.params: Dict[str, Any] = {}
+            self.user_attrs: Dict[str, Any] = {}
+            self.intermediate_values: Dict[int, float] = {}
+            self.state = _TrialState.WAITING
+            self.value: Optional[float] = None
+            self._enqueued = dict(enqueued or {})
+
+        def suggest_categorical(self, name: str, choices: Sequence[Any]) -> Any:
+            val = self._enqueued.get(name, choices[0])
+            self.params[name] = val
+            return val
+
+        def suggest_float(self, name: str, low: float, high: float, *, log: bool = False) -> float:
+            val = float(self._enqueued.get(name, 0.5 * (low + high)))
+            self.params[name] = val
+            return val
+
+        def report(self, value: float, step: int) -> None:
+            self.intermediate_values[int(step)] = float(value)
+
+        def should_prune(self) -> bool:
+            return False
+
+        def set_user_attr(self, key: str, value: Any) -> None:
+            self.user_attrs[key] = value
+
+    _study_registry: Dict[str, Any] = {}
+
+    class _FakeStudy:
+        def __init__(self, study_name: str) -> None:
+            self.study_name = study_name
+            self.trials: List[_FakeTrial] = []
+            self._queue: List[Dict[str, Any]] = []
+            self._stopped = False
+
+        def enqueue_trial(self, params: Dict[str, Any]) -> None:
+            self._queue.append(dict(params))
+
+        def stop(self) -> None:
+            self._stopped = True
+
+        @property
+        def best_trial(self) -> _FakeTrial:
+            done = [t for t in self.trials if t.state == _TrialState.COMPLETE and t.value is not None]
+            return min(done, key=lambda t: float(t.value))
+
+        def optimize(self, func: Any, n_trials: int, gc_after_trial: bool = True, callbacks: Sequence[Any] = ()) -> None:
+            self._stopped = False
+            for _ in range(int(n_trials)):
+                if self._stopped:
+                    break
+                enq = self._queue.pop(0) if self._queue else {}
+                tr = _FakeTrial(len(self.trials), enqueued=enq)
+                self.trials.append(tr)
+                try:
+                    tr.value = float(func(tr))
+                    tr.state = _TrialState.COMPLETE
+                except _TrialPruned:
+                    tr.state = _TrialState.PRUNED
+                for cb in callbacks:
+                    cb(self, tr)
+                if self._stopped:
+                    break
+
+    fake_optuna.TrialPruned = _TrialPruned
+    fake_optuna.trial = types.SimpleNamespace(TrialState=_TrialState)
+    fake_optuna.samplers = types.SimpleNamespace(TPESampler=lambda **kw: kw)
+    fake_optuna.pruners = types.SimpleNamespace(HyperbandPruner=lambda **kw: kw)
+    fake_optuna.importance = types.SimpleNamespace(get_param_importances=lambda study: {"learning_rate": 1.0})
+
+    def _create_study(**kw: Any) -> _FakeStudy:
+        key = f"{kw['storage']}::{kw['study_name']}"
+        if key not in _study_registry:
+            _study_registry[key] = _FakeStudy(kw["study_name"])
+        return _study_registry[key]
+
+    fake_optuna.create_study = _create_study
+    monkeypatch.setitem(sys.modules, "optuna", fake_optuna)
+
+    # Compact architecture dimensions during fake-optuna CPU run for speed
+    orig_build = nb_ns["build_model"]
+
+    def _fast_build(arch: str, hp_in: Any, norm: Any, d: Any, pvt_table: Any = None) -> Any:
+        return orig_build(arch, _compact_hparams(nb_ns, arch), norm, d, pvt_table=pvt_table)
+
+    monkeypatch.setitem(nb_ns, "build_model", _fast_build)
+
+    hpo_run_dir = tmp_path / "runs" / "hpo_watchdog_run"
+    hpo_paths = {
+        "projection_dir": PILOT_PROJ_DIR,
+        "run_dir": hpo_run_dir,
+        "optuna_db_path": tmp_path / "runs" / "optuna_pi_gru.db",
+    }
+    clock_now[0] = 3000.0
+    hpo_cfg = dict(cfg_pause)
+    hpo_cfg.update(
+        {
+            "N_TRIALS": 2,
+            "HPO_MIN_EPOCHS": 1,
+            "HPO_MAX_EPOCHS": 1,
+            "HPO_TRAIN_FRACTION": 0.50,
+            "BUDGET_CONFIG": {
+                "MAX_SESSION_HOURS": 0.05,  # Trial 0 advances clock by 200 s (> 180 s) -> halts before Trial 1
+                "SAFETY_MARGIN_HOURS": 0.5,
+                "MAX_EPOCH_SECONDS_WARN": 150.0,
+            },
+        }
+    )
+    hpo_res1 = nb_ns["run_optuna_hpo"](
+        hpo_cfg,
+        hpo_paths,
+        normalizer,
+        dsti,
+        pvt_table,
+        device,
+        amp_dtype=None,
+        use_scaler=False,
+        max_train_steps=1,
+        max_val_batches=1,
+        session_start=3000.0,
+    )
+    assert hpo_res1["budget_stopped"] is True
+    assert hpo_res1["n_complete"] == 1
+    assert (hpo_run_dir / "best_hparams.json").is_file()
+    assert hpo_res1["hparams"]["weight_decay"] == pytest.approx(1.0e-4)
+    assert hpo_res1["hparams"]["w4"] == pytest.approx(1.0)
+    assert hpo_res1["hparams"]["w5"] == pytest.approx(0.10)
+
+    # Re-run with fresh budget -> resumes cleanly and completes Trial 2
+    clock_now[0] = 4000.0
+    hpo_cfg_resume = dict(hpo_cfg)
+    hpo_cfg_resume["BUDGET_CONFIG"] = {
+        "MAX_SESSION_HOURS": 4.0,
+        "SAFETY_MARGIN_HOURS": 0.5,
+        "MAX_EPOCH_SECONDS_WARN": 150.0,
+    }
+    hpo_res2 = nb_ns["run_optuna_hpo"](
+        hpo_cfg_resume,
+        hpo_paths,
+        normalizer,
+        dsti,
+        pvt_table,
+        device,
+        amp_dtype=None,
+        use_scaler=False,
+        max_train_steps=1,
+        max_val_batches=1,
+        session_start=4000.0,
+    )
+    assert hpo_res2["budget_stopped"] is False
+    assert hpo_res2["n_complete"] == 2
+

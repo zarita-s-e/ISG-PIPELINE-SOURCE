@@ -14,7 +14,8 @@ Author & Maintainer: **Phd. PE. S. E. ZARITA**
 - [`data_generation_guide.md`](data_generation_guide.md) — Decoupled Phase-1 Physics Pool (`Sobol-2^m` + OOD packs), Phase-2 38-mode DST-I projections (`modal_scada` / `modal_clean`), and 8k dyadic local runner
 - [`benchmarks_and_assurance.md`](benchmarks_and_assurance.md) — Consolidated 5-gate Engine V&V + 12-gate `ISO/IEC 5259-2:2024` / `DNV-RP-A204 / 0497 / 0513 / 0665` scorecard with high-DPI figures ([`figures/`](figures/))
 - [`eda_studio_guide.md`](eda_studio_guide.md) — Local Streamlit + Plotly Visual EDA, QA Sign-Off & Baseline Arena workbench (`pipepool-studio`)
-- [`colab_training_guide.md`](colab_training_guide.md) — Self-contained Google Colab GPU surrogate training, resumable Optuna HPO, frozen-surrogate L-BFGS MHE, and Two-Layer CUSUM fault isolation
+- [`kaggle_training_guide.md`](kaggle_training_guide.md) — **Active (`SPEC-KAGGLE-TRAIN-V1.0`):** Modular Kaggle `GPU T4 x2` surrogate training (`pipetwin-train-lib`), 8 queueable HPO/DDP kernels, dual-layer persistence, webhook telemetry, L-BFGS MHE, and Two-Layer CUSUM
+- [`colab_training_guide.md`](colab_training_guide.md) — *Superseded by `kaggle_training_guide.md`:* Legacy self-contained Google Colab GPU surrogate training & Optuna HPO notebook reference
 
 ### Detailed Campaign Benchmark & Execution Reports
 - [`dg_v4_1_benchmarks_and_logs.md`](dg_v4_1_benchmarks_and_logs.md) — Pilot-128 quantitative benchmarks, 1-core vs. 8-worker SMT probe, 16-scenario MHE Gramian table, and sanitized execution logs

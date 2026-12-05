@@ -71,6 +71,7 @@ data/fsm_test/
 data/validation_run_cfg/
 data/test_generation/
 dist_colab/
+dist_kaggle/
 dataset_output/
 dataset_output_ml/
 benchmark_results/

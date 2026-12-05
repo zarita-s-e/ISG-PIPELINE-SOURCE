@@ -2020,16 +2020,20 @@ def load_elevation_profile_csv(
 
 
 # ---------------------------------------------------------------------------
-# Colab GPU `eval_runs/` Discovery & External Surrogate Predictions Loader
-# (SPEC-EDA-V1.0 §3.5.3 & SPEC-OPS-8K-V1.0 §3.2 Cell 5 / §4.3)
+# GPU Surrogate `eval_runs/` Discovery & External Predictions Loader
+# (SPEC-EDA-V1.0 §3.5.3, SPEC-OPS-8K-V1.0 §4.3 & SPEC-KAGGLE-TRAIN-V1.0 §6)
 # ---------------------------------------------------------------------------
 
 EVAL_MHE_HAT_COLUMNS: Tuple[str, ...] = ("alpha_eps_hat", "k_c_hat", "eps_drift_hat")
+_REQUIRED_EVAL_ID_COLUMNS: frozenset[str] = frozenset({"scenario_id", "t0_s"})
+_RECOGNIZED_EVAL_PRED_COLUMNS: frozenset[str] = frozenset(
+    {"P_ends_pred", "P_ends_fut_pred", "P_ends_fut", "P_in_pred", "P_in_bar_pred"}
+)
 
 
 @dataclass(frozen=True)
 class EvalRunSummary:
-    """Discovered Colab/external evaluation prediction table under ``<projections_dir>/eval_runs/``."""
+    """Discovered Kaggle/Colab evaluation prediction table under ``<projections_dir>/eval_runs/``."""
 
     run_id: str
     file_path: Path
@@ -2043,6 +2047,7 @@ class EvalRunSummary:
     has_linepack: bool = False
     has_mhe_hats: bool = False
     mtime_ns: int = 0
+    scorecard_path: Optional[Path] = None
 
 
 def _extract_2d_or_3d_arrow_column(
@@ -2112,14 +2117,50 @@ def _pressure_scale_to_bar(footer_meta: Mapping[str, str]) -> float:
     return 1.0
 
 
+def _resolve_eval_run_id(cand: Path, eval_root: Path) -> str:
+    """Derive a clean run identifier for flat, nested `<slug>/`, and `<slug>/runs/` layouts."""
+    parent_rel = cand.parent.relative_to(eval_root).as_posix()
+    if parent_rel == ".":
+        return cand.stem
+    if cand.parent.name == "runs" and cand.parent.parent != eval_root:
+        return cand.parent.parent.relative_to(eval_root).as_posix()
+    return parent_rel
+
+
+def _find_sibling_scorecard(cand: Path, eval_root: Path) -> Optional[Path]:
+    """Locate ``eval_scorecard.json`` next to *cand* or one level up within the same run folder."""
+    direct = cand.parent / "eval_scorecard.json"
+    if direct.is_file():
+        return direct.resolve()
+    if cand.parent != eval_root and cand.parent.parent != eval_root:
+        parent_sc = cand.parent.parent / "eval_scorecard.json"
+        if parent_sc.is_file():
+            return parent_sc.resolve()
+    return None
+
+
+def load_eval_scorecard_json(path: Union[str, Path]) -> Optional[Dict[str, Any]]:
+    """Read a sibling ``eval_scorecard.json`` artifact safely; return ``None`` if absent/invalid."""
+    p = Path(path)
+    if not p.is_file():
+        return None
+    try:
+        doc = json.loads(p.read_text(encoding="utf-8"))
+        return doc if isinstance(doc, dict) else None
+    except Exception:
+        return None
+
+
 def discover_eval_runs(
     projections_dir: Union[str, Path] = DEFAULT_PROJECTIONS_DIR,
 ) -> List[EvalRunSummary]:
-    """Auto-discover Colab GPU evaluation Parquet/NPZ files under ``<projections_dir>/eval_runs/``.
+    """Auto-discover Kaggle/Colab GPU evaluation Parquet/NPZ files under ``<projections_dir>/eval_runs/``.
 
-    Supports both nested ``eval_runs/<run_id>/predictions_eval.parquet`` and flat
-    ``eval_runs/*.parquet`` (plus recursive ``eval_runs/**/*.parquet`` and ``*.npz``).
-    Reads only Parquet footers and tiny string metadata columns (never loads tensors).
+    Supports nested ``eval_runs/<slug>/predictions_eval.parquet``, Kaggle
+    ``eval_runs/<slug>/runs/predictions_eval.parquet``, and flat ``eval_runs/*.parquet``
+    (plus recursive ``eval_runs/**/*.parquet`` and ``*.npz``), along with sibling
+    ``eval_scorecard.json`` summaries. Reads only Parquet footers and tiny string
+    metadata columns (never loads tensors).
     """
     eval_root = Path(projections_dir) / "eval_runs"
     if not eval_root.is_dir():
@@ -2140,8 +2181,8 @@ def discover_eval_runs(
     summaries: List[EvalRunSummary] = []
     for cand in candidates:
         rel_posix = cand.relative_to(eval_root).as_posix()
-        parent_rel = cand.parent.relative_to(eval_root).as_posix()
-        run_id = parent_rel if parent_rel != "." else cand.stem
+        run_id = _resolve_eval_run_id(cand, eval_root)
+        scorecard_path = _find_sibling_scorecard(cand, eval_root)
         mtime = path_mtime_ns(cand)
 
         if cand.suffix.lower() == ".parquet":
@@ -2150,6 +2191,10 @@ def discover_eval_runs(
                 footer_meta = _decode_kv_metadata(pf.schema_arrow.metadata)
                 footer_meta.update(_decode_kv_metadata(pf.metadata.metadata))
                 col_names = set(pf.schema_arrow.names)
+                if not _REQUIRED_EVAL_ID_COLUMNS.issubset(col_names) or col_names.isdisjoint(
+                    _RECOGNIZED_EVAL_PRED_COLUMNS
+                ):
+                    continue
                 n_rows = int(pf.metadata.num_rows)
 
                 meta_cols = [c for c in ("model_name", "split", "window_class") if c in col_names]
@@ -2182,6 +2227,7 @@ def discover_eval_runs(
                         has_linepack=("linepack_pred_kg" in col_names or "linepack_pred" in col_names),
                         has_mhe_hats=any(c in col_names for c in EVAL_MHE_HAT_COLUMNS),
                         mtime_ns=mtime,
+                        scorecard_path=scorecard_path,
                     )
                 )
             except Exception:
@@ -2190,6 +2236,10 @@ def discover_eval_runs(
             try:
                 with np.load(cand, allow_pickle=True) as npz:
                     files = set(npz.files)
+                    if not _REQUIRED_EVAL_ID_COLUMNS.issubset(files) or files.isdisjoint(
+                        _RECOGNIZED_EVAL_PRED_COLUMNS
+                    ):
+                        continue
                     n_rows = int(len(npz["scenario_id"])) if "scenario_id" in files else 0
                     m_name = (
                         str(npz["model_name"].item())
@@ -2214,6 +2264,7 @@ def discover_eval_runs(
                             has_linepack=("linepack_pred_kg" in files or "linepack_pred" in files),
                             has_mhe_hats=any(c in files for c in EVAL_MHE_HAT_COLUMNS),
                             mtime_ns=mtime,
+                            scorecard_path=scorecard_path,
                         )
                     )
             except Exception:
@@ -2632,6 +2683,7 @@ __all__ = [
     "inspect_parquet_header",
     "load_elevation_profile_csv",
     "load_eval_predictions_table",
+    "load_eval_scorecard_json",
     "load_external_surrogate_predictions",
     "load_projection_artifacts",
     "load_scenario_trajectory_by_id",

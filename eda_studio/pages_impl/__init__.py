@@ -37,6 +37,7 @@ from eda_studio.io_layer import (
     discover_views,
     load_elevation_profile_csv,
     load_eval_predictions_table,
+    load_eval_scorecard_json,
     load_projection_artifacts,
     load_view_manifests,
     load_window_catalog,
@@ -291,7 +292,14 @@ def _dir_sig_for_eval_runs(proj_dir: Path) -> Tuple[Tuple[str, int], ...]:
     if not eval_root.is_dir():
         return ((str(eval_root), 0),)
     items: List[Tuple[str, int]] = [(str(eval_root), path_mtime_ns(eval_root))]
-    for pattern in ("*.parquet", "**/*.parquet", "*.npz", "**/*.npz"):
+    for pattern in (
+        "*.parquet",
+        "**/*.parquet",
+        "*.npz",
+        "**/*.npz",
+        "eval_scorecard.json",
+        "**/eval_scorecard.json",
+    ):
         for child in sorted(eval_root.glob(pattern)):
             if child.is_file():
                 items.append((str(child.resolve()), path_mtime_ns(child)))
@@ -464,6 +472,15 @@ def cached_load_eval_predictions(
     bundle = load_eval_predictions_table(list(paths_tuple))
     _release_native_memory()
     return bundle
+
+
+@st.cache_data(max_entries=CACHE_MAX_MANIFESTS, show_spinner=False)
+def cached_load_eval_scorecard(
+    scorecard_path_str: str,
+    mtime_ns: int,
+) -> Optional[Dict[str, Any]]:
+    del mtime_ns
+    return load_eval_scorecard_json(scorecard_path_str)
 
 
 @st.cache_data(max_entries=CACHE_MAX_MANIFESTS, show_spinner=False)
@@ -681,6 +698,7 @@ __all__ = [
     "cached_evaluate_eval_scorecard",
     "cached_load_elevation_profile",
     "cached_load_eval_predictions",
+    "cached_load_eval_scorecard",
     "cached_load_projection_artifacts",
     "cached_load_view_manifests",
     "cached_load_window_catalog",

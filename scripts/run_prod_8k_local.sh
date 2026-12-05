@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# SPEC-OPS-8K-V1.0 — Local 8k Production Data Pipeline, QA Audit & Colab Export
+# SPEC-OPS-8K-V1.0 / SPEC-KAGGLE-TRAIN-V1.0 — Local 8k Pipeline & Kaggle Export
 # ==============================================================================
 # Executes the full Stage-1 local production workflow:
 #   1. Hard-fail pre-flight guards (thread pinning, >=10 GiB disk, clean git,
@@ -14,8 +14,9 @@
 #   5. Full 12-gate ISO/IEC 5259-2:2024 --production audits on both projections
 #      (hard stop on non-zero exit).
 #   6. Immutable sealing: chmod -R a-w data/physics_pool_prod/{campaigns,ood_packs,views}.
-#   7. Uncompressed Colab bundle export into dist_colab/ with sha256sums.txt and
-#      prod8k_handoff_manifest.json.
+#   7. Private Kaggle Dataset staging into dist_kaggle/{prod8k_scada,prod8k_clean}/
+#      with projection shards, locked PVT .npz, prod8k_handoff_manifest.json,
+#      dataset-metadata.json, and verified sha256sums.txt.
 #
 # Usage:
 #   ./scripts/run_prod_8k_local.sh [--preflight-only] [--help]
@@ -64,7 +65,7 @@ cd "${REPO_ROOT}"
 PYTHON_BIN="${PIPETWIN_PYTHON:-./venv/bin/python}"
 PHYSICS_POOL_DIR="${PIPETWIN_PHYSICS_POOL_DIR:-data/physics_pool_prod}"
 PROJECTIONS_DIR="${PIPETWIN_PROJECTIONS_DIR:-data/projections_prod}"
-DIST_COLAB_DIR="${PIPETWIN_DIST_COLAB_DIR:-dist_colab}"
+DIST_KAGGLE_DIR="${PIPETWIN_DIST_KAGGLE_DIR:-dist_kaggle}"
 OPS_HELPER="${PIPETWIN_OPS_HELPER:-${REPO_ROOT}/scripts/prod8k_ops.py}"
 
 CFG_B0="${PIPETWIN_CFG_B0:-configs/dg_v4_1_prod8k_b0.yaml}"
@@ -79,8 +80,6 @@ COOLDOWN_S="${PIPETWIN_COOLDOWN_S:-15}"
 VIEW_ID="pool-v4.1-prod-8k"
 TAG_SCADA="proj_1h_lh13_lf168_modal_scada"
 TAG_CLEAN="proj_1h_lh13_lf168_modal_clean"
-TAR_SCADA="pipetwin_v4_1_prod8k_modal_scada.tar"
-TAR_CLEAN="pipetwin_v4_1_prod8k_modal_clean.tar"
 
 # ------------------------------------------------------------------------------
 # Pre-Flight Guard 1: Thread Pinning (Zero SMT Thrashing, 4 Physical Cores)
@@ -92,11 +91,11 @@ export NUMBA_NUM_THREADS=1
 export MPLBACKEND=Agg
 
 echo "========================================================================"
-echo " SPEC-OPS-8K-V1.0 — Local 8k Production Pipeline"
-echo " Repo root : ${REPO_ROOT}"
-echo " Pool dir  : ${PHYSICS_POOL_DIR}"
-echo " Proj dir  : ${PROJECTIONS_DIR}"
-echo " Colab dir : ${DIST_COLAB_DIR}"
+echo " SPEC-OPS-8K-V1.0 — Local 8k Production Pipeline (Kaggle Dataset Export)"
+echo " Repo root  : ${REPO_ROOT}"
+echo " Pool dir   : ${PHYSICS_POOL_DIR}"
+echo " Proj dir   : ${PROJECTIONS_DIR}"
+echo " Kaggle dir : ${DIST_KAGGLE_DIR}"
 echo "========================================================================"
 
 # ------------------------------------------------------------------------------
@@ -267,49 +266,30 @@ echo "[SEAL] Sealing Phase-1 Physics Pool directories read-only..."
 chmod -R a-w "${PHYSICS_POOL_DIR}"/{campaigns,ood_packs,views}
 
 # ------------------------------------------------------------------------------
-# Stage 6: Colab Bundle Export (Uncompressed .tar + PVT .npz + Manifest + SHA256)
+# Stage 6: Kaggle Dataset Export (prod8k_scada & prod8k_clean + SHA-256 Verify)
 # ------------------------------------------------------------------------------
-echo "[EXPORT] Packing uncompressed Colab bundles into ${DIST_COLAB_DIR}/..."
-mkdir -p "${DIST_COLAB_DIR}"
-
-tar -cf "${DIST_COLAB_DIR}/${TAR_SCADA}.tmp" \
-    -C "${PROJECTIONS_DIR}" "${VIEW_ID}__${TAG_SCADA}"
-mv -f "${DIST_COLAB_DIR}/${TAR_SCADA}.tmp" "${DIST_COLAB_DIR}/${TAR_SCADA}"
-
-tar -cf "${DIST_COLAB_DIR}/${TAR_CLEAN}.tmp" \
-    -C "${PROJECTIONS_DIR}" "${VIEW_ID}__${TAG_CLEAN}"
-mv -f "${DIST_COLAB_DIR}/${TAR_CLEAN}.tmp" "${DIST_COLAB_DIR}/${TAR_CLEAN}"
-
-PVT_LOCKED_SRC="$("${PYTHON_BIN}" "${OPS_HELPER}" locate-pvt --physics-pool-dir "${PHYSICS_POOL_DIR}" --field path)"
-PVT_LOCKED_NAME="$(basename "${PVT_LOCKED_SRC}")"
-rm -f "${DIST_COLAB_DIR}"/gerg2008_pvt_50x50_*.npz
-install -m 0644 "${PVT_LOCKED_SRC}" "${DIST_COLAB_DIR}/${PVT_LOCKED_NAME}"
-
-echo "[EXPORT] Emitting ${DIST_COLAB_DIR}/prod8k_handoff_manifest.json..."
-"${PYTHON_BIN}" "${OPS_HELPER}" emit-handoff-manifest \
+echo "[EXPORT] Staging private Kaggle datasets into ${DIST_KAGGLE_DIR}/{prod8k_scada,prod8k_clean}/..."
+"${PYTHON_BIN}" "${OPS_HELPER}" export-kaggle-dataset \
     --physics-pool-dir "${PHYSICS_POOL_DIR}" \
     --projections-dir "${PROJECTIONS_DIR}" \
-    --dist-colab-dir "${DIST_COLAB_DIR}" \
+    --dist-kaggle-dir "${DIST_KAGGLE_DIR}" \
     --view-id "${VIEW_ID}" \
     --tag-scada "${TAG_SCADA}" \
     --tag-clean "${TAG_CLEAN}" \
-    --tar-scada "${TAR_SCADA}" \
-    --tar-clean "${TAR_CLEAN}" \
     --repo-root "${REPO_ROOT}"
 
-echo "[EXPORT] Generating and verifying ${DIST_COLAB_DIR}/sha256sums.txt..."
+echo "[EXPORT] Verifying ${DIST_KAGGLE_DIR}/prod8k_scada/sha256sums.txt..."
 (
-    cd "${DIST_COLAB_DIR}"
-    sha256sum \
-        "${TAR_SCADA}" \
-        "${TAR_CLEAN}" \
-        "${PVT_LOCKED_NAME}" \
-        "prod8k_handoff_manifest.json" \
-        > "sha256sums.txt.tmp"
-    mv -f "sha256sums.txt.tmp" "sha256sums.txt"
-    sha256sum -c "sha256sums.txt"
+    cd "${DIST_KAGGLE_DIR}/prod8k_scada"
+    sha256sum -c "sha256sums.txt" >/dev/null
+)
+echo "[EXPORT] Verifying ${DIST_KAGGLE_DIR}/prod8k_clean/sha256sums.txt..."
+(
+    cd "${DIST_KAGGLE_DIR}/prod8k_clean"
+    sha256sum -c "sha256sums.txt" >/dev/null
 )
 
 echo "========================================================================"
-echo " SPEC-OPS-8K-V1.0 COMPLETE — Ready for Google Drive upload (${DIST_COLAB_DIR}/)"
+echo " SPEC-OPS-8K-V1.0 COMPLETE — Ready for Kaggle upload (${DIST_KAGGLE_DIR}/)"
+echo " Next step: bash scripts/push_kaggle_assets.sh --user <KAGGLE_USERNAME>"
 echo "========================================================================"

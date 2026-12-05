@@ -8,7 +8,7 @@
 [![Python](https://img.shields.io/badge/Python-3.10%20%E2%80%93%203.12-3776AB?style=flat-square)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-D97706?style=flat-square)](LICENSE)
 
-**PipeTwin-450** models a 48-inch (`1.2192 m` ID), `450.085 km` high-pressure natural-gas transmission trunkline traversing the **Algerian Sahara** (`462 m` Inlet elevation to `751 m` Outlet elevation). It couples an audited staggered finite-volume PDE physics engine (CoolProp GERG-2008 / HEOS thermodynamics, sparse-Jacobian implicit `BDF`/`Radau` integration, and a Two-Scale Saharan diurnal/synoptic thermal model) with a decoupled two-phase **Physics Pool & Disposable ML Projection Factory**, a local **Visual EDA & QA Sign-Off Studio**, and **self-contained Google Colab GPU training / Optuna HPO / Online MHE** notebooks.
+**PipeTwin-450** models a 48-inch (`1.2192 m` ID), `450.085 km` high-pressure natural-gas transmission trunkline traversing the **Algerian Sahara** (`462 m` Inlet elevation to `751 m` Outlet elevation). It couples an audited staggered finite-volume PDE physics engine (CoolProp GERG-2008 / HEOS thermodynamics, sparse-Jacobian implicit `BDF`/`Radau` integration, and a Two-Scale Saharan diurnal/synoptic thermal model) with a decoupled two-phase **Physics Pool & Disposable ML Projection Factory**, a local **Visual EDA & QA Sign-Off Studio**, and a modular **Kaggle `GPU T4 x2` surrogate training / parallel Optuna HPO / Online MHE** pipeline.
 
 - **Documentation Index:** [`docs/INDEX.md`](docs/INDEX.md)
 - **Engineering Specifications (`v4.1`):** [`specs/README.md`](specs/README.md)
@@ -28,16 +28,16 @@ flowchart LR
     P1 --> P2["Phase 2: prepare-ml\nZero-PDE-Rerun Projections\n38-Mode DST-I + Virtual SCADA"]
     P2 --> QA["audit (ISO/IEC 5259-2)\n12 Hard Gates + Gate D Autograd"]
     P2 --> EDA["eda_studio/ (pipepool-studio)\nStreamlit + Plotly QA Workbench"]
-    P2 --> COLAB["notebooks/colab_gpu_train_*.ipynb\nPI-GRU / PI-LSTM / FNO-FiLM / Transformer\nOptuna HPO + L-BFGS MHE + CUSUM"]
+    P2 --> KAGGLE["kaggle/ (pipetwin-train-lib + 8 T4 x2 Kernels)\nPI-GRU / PI-LSTM / FNO-FiLM / Transformer\nParallel Optuna HPO + DDP + L-BFGS MHE + CUSUM"]
 ```
 
 | Subsystem | Paths | Purpose | Guide |
 |---|---|---|---|
 | **Physics Engine** | [`engine/`](engine/) | 1-D non-isothermal compressible gas flow solver (`BDF`/`Radau`/`RK45`), half-cell endpoint control volumes, Numba `@njit` kernels, Haaland friction, `50×50` CoolProp GERG-2008 bilinear PVT lookup, PCHIP Saharan axial thermal model, and OLS $k_c$/drift calibration. | [`docs/architecture.md`](docs/architecture.md) · [`docs/engine/README.md`](docs/engine/README.md) |
 | **Physics Pool & ML Factory** | [`data_generation/`](data_generation/), [`configs/`](configs/), [`scripts/run_prod_8k_local.sh`](scripts/run_prod_8k_local.sh) | Phase-1 scrambled Sobol-2$^m$ Physics Pool + 3 OOD packs, Phase-2 disposable `1 h` (`L_H=13, L_F=168`) 38-mode DST-I projections (`modal_scada` & `modal_clean`), and 12-gate `ISO/IEC 5259-2:2024` QA audits. | [`docs/data_generation_guide.md`](docs/data_generation_guide.md) |
-| **Visual EDA & QA Studio** | [`eda_studio/`](eda_studio/) | Local Streamlit + Plotly workbench (`pipepool-studio`) for mass-conservation triage, 7-D hypercube coverage, 240 h trajectory/space-time inspection, forecast window A/B diffs, QA sign-off, and Colab prediction overlay. | [`docs/eda_studio_guide.md`](docs/eda_studio_guide.md) |
-| **Colab GPU Surrogates & MHE** | [`notebooks/`](notebooks/) | Self-contained PyTorch GPU training, resumable Optuna HPO, four $\theta$-conditioned surrogate architectures (`PI-GRU`, `PI-LSTM`, `FNO-FiLM`, `PipelineTransformer`), excitation-gated L-BFGS MHE, and two-layer CUSUM fault isolation. | [`docs/colab_training_guide.md`](docs/colab_training_guide.md) |
-| **Benchmarks & Testing** | [`benchmarks/`](benchmarks/), [`tests/`](tests/) | 5-gate Engine V&V suite (`benchmarks/engine_vv_report.json`), CPU/GPU vectorization benchmarks, v4.1 spec acceptance, and automated release gates. | [`docs/benchmarks_and_assurance.md`](docs/benchmarks_and_assurance.md) · [`docs/testing/README.md`](docs/testing/README.md) |
+| **Visual EDA & QA Studio** | [`eda_studio/`](eda_studio/) | Local Streamlit + Plotly workbench (`pipepool-studio`) for mass-conservation triage, 7-D hypercube coverage, 240 h trajectory/space-time inspection, forecast window A/B diffs, QA sign-off, and GPU surrogate prediction overlay. | [`docs/eda_studio_guide.md`](docs/eda_studio_guide.md) |
+| **Kaggle GPU Surrogates & MHE** | [`kaggle/`](kaggle/), [`scripts/push_kaggle_assets.sh`](scripts/push_kaggle_assets.sh), [`scripts/pull_kaggle_results.sh`](scripts/pull_kaggle_results.sh) | Modular `pipetwin-train-lib` package + 8 queueable Kaggle `GPU T4 x2` kernels for parallel SQLite-WAL Optuna HPO, FP16 Dual-T4 DDP across four $\theta$-conditioned surrogate architectures (`PI-GRU`, `PI-LSTM`, `FNO-FiLM`, `PipelineTransformer`), dual-layer persistence, webhook telemetry, excitation-gated L-BFGS MHE, and two-layer CUSUM fault isolation. | [`docs/kaggle_training_guide.md`](docs/kaggle_training_guide.md) · [`kaggle/README.md`](kaggle/README.md) |
+| **Benchmarks & Testing** | [`benchmarks/`](benchmarks/), [`tests/`](tests/) | 5-gate Engine V&V suite (`benchmarks/engine_vv_report.json`), CPU/GPU vectorization benchmarks, v4.1 spec acceptance, Kaggle smoke checks, and automated release gates. | [`docs/benchmarks_and_assurance.md`](docs/benchmarks_and_assurance.md) · [`docs/testing/README.md`](docs/testing/README.md) |
 
 ---
 
@@ -110,7 +110,7 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMBA_NUM_THRE
     --verify-steady-branch-grad
 ```
 
-To execute the full **8,192-scenario dyadic production campaign** (`modal_scada` + `modal_clean` + immutable sealing + SHA-256 Colab handoff bundles):
+To execute the full **8,192-scenario dyadic production campaign** (`modal_scada` + `modal_clean` + immutable sealing + SHA-256 Kaggle dataset staging in `dist_kaggle/`):
 
 ```bash
 ./scripts/run_prod_8k_local.sh --preflight-only   # Verify pre-flight guards
@@ -133,11 +133,18 @@ To execute the full **8,192-scenario dyadic production campaign** (`modal_scada`
     --default-view pool-v4.1-prod-8k
 ```
 
-### 4. Train & Benchmark Physics-Informed Surrogates on Google Colab GPU
+### 4. Train & Benchmark Physics-Informed Surrogates on Kaggle `GPU T4 x2`
 
-1. Upload the verified handoff bundles from `dist_colab/` (`pipetwin_v4_1_prod8k_modal_scada.tar`, `pipetwin_v4_1_prod8k_modal_clean.tar`, `gerg2008_pvt_50x50_*.npz`, `sha256sums.txt`) to Google Drive (`MyDrive/pipetwin_v4_1/`).
-2. Open [`notebooks/colab_gpu_train_hpo_v4_1.ipynb`](notebooks/colab_gpu_train_hpo_v4_1.ipynb) (self-contained Optuna HPO + Online MHE + Two-Layer CUSUM) or [`notebooks/colab_gpu_train_benchmark_v4_1.ipynb`](notebooks/colab_gpu_train_benchmark_v4_1.ipynb) on a Colab L4 / A100 / T4 GPU runtime.
-3. Export `predictions_eval.parquet` back to your local machine and inspect predictions against Gate C.4 causal baselines inside the EDA Studio Baseline Arena. See [`docs/colab_training_guide.md`](docs/colab_training_guide.md).
+1. Push the staged Prod-8k dataset (`dist_kaggle/prod8k_scada/`), shared library (`kaggle/lib/`), and 8 queueable HPO/DDP kernels (`kaggle/kernels/`) to Kaggle:
+   ```bash
+   bash scripts/push_kaggle_assets.sh --user <kaggle_username>
+   ```
+2. Queue the four Stage-A HPO kernels (`pipetwin-v4-1-hpo-{pi-gru,pi-lstm,fno-film,transformer}`) and then the four Stage-B DDP training + MHE evaluation kernels (`pipetwin-v4-1-train-*`) on Kaggle `GPU T4 x2`.
+3. Pull completed Stage-B outputs (`predictions_eval.parquet` and `eval_scorecard.json`) directly into `data/projections_prod/eval_runs/<slug>/` and inspect them against Gate C.4 causal baselines inside the EDA Studio Baseline Arena:
+   ```bash
+   bash scripts/pull_kaggle_results.sh pipetwin-v4-1-train-pi-gru --user <kaggle_username>
+   ```
+   See [`docs/kaggle_training_guide.md`](docs/kaggle_training_guide.md) and [`kaggle/README.md`](kaggle/README.md) (legacy Colab HPO notebook archived at [`archive/legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb`](archive/legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb)).
 
 ### 5. Run Tests & Release Verification Gates
 
@@ -165,12 +172,13 @@ PipeTwin-450/
 ├── configs/                # simulation_config.json + v4.1 pilot/prod/prod8k & Phase-2 projection YAMLs
 ├── data/                   # elevation_profile.csv, scada_transient_317h.csv (anonymized), temperature_shape_model.pkl
 ├── lookup_tables/          # Shipped 50x50 GERG-2008 multicomponent PVT table (.npz)
-├── notebooks/              # Self-contained Colab GPU HPO & benchmark training notebooks
-├── scripts/                # run_prod_8k_local.sh, prod8k_ops.py, run_engine_benchmarks.py, verify_release.py
-├── tests/                  # Unit, integration, engine, data-generation, EDA studio, v4.1 acceptance & release-gate suites
+├── kaggle/                 # Shared pipetwin-train-lib package, private dataset manifests & 8 queueable GPU T4 x2 kernels
+├── notebooks/              # Companion benchmark notebook (legacy Colab HPO notebook archived under archive/legacy_notebooks/)
+├── scripts/                # run_prod_8k_local.sh, prod8k_ops.py, push_kaggle_assets.sh, pull_kaggle_results.sh, verify_release.py
+├── tests/                  # Unit, integration, engine, data-generation, EDA studio, Kaggle smoke, v4.1 acceptance & release gates
 ├── docs/                   # Publishable guides, high-DPI figures, module references & LaTeX/PDF monograph
-├── specs/                  # Active v4.1 engineering specifications (DG, EDA, OPS-8K, Colab HPO, Release)
-├── archive/                # Archived legacy v3.x scripts & notebooks (inventory in archive/README.md)
+├── specs/                  # Active v4.1 engineering specifications (DG, EDA, OPS-8K, Kaggle Train, Release)
+├── archive/                # Archived legacy scripts & notebooks (inventory in archive/README.md)
 ├── README.md               # Project landing page
 ├── AGENTS.md               # Coding agent orientation & invariants
 ├── CHANGELOG.md            # Release milestone history
