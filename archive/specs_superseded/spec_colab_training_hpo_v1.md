@@ -1,14 +1,26 @@
+---
+id: SPEC-COLAB-TRAIN-HPO-V1.0
+title: "SPEC-COLAB-TRAIN-HPO-V1.0: Self-Contained Colab GPU Surrogate Training, Optuna HPO & Online MHE (Superseded)"
+type: archive
+status: archived
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/superseded
+up: "[[00_MOC_PipeTwin_450]]"
+---
+
 # `SPEC-COLAB-TRAIN-HPO-V1.0`: Self-Contained Colab GPU Surrogate Training, Optuna HPO & Online MHE *(Superseded)*
 
 > [!NOTE]
-> **Superseded by [`SPEC-KAGGLE-TRAIN-V1.0`](spec_kaggle_training_v1.md):** Production GPU training, parallel Optuna HPO, FP16 Dual-T4 DDP, dual-layer persistence, and webhook telemetry have migrated to the modular Kaggle package (`kaggle/lib/pipetwin_train/`) and 8 queueable kernels (`kaggle/kernels/`). The legacy 12-cell Colab HPO notebook is archived at [`archive/legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb`](../archive/legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb).
+> **Superseded by [`SPEC-KAGGLE-TRAIN-V1.0`](../../specs/spec_kaggle_training_v1.md):** Production GPU training, parallel Optuna HPO, FP16 Dual-T4 DDP, dual-layer persistence, and webhook telemetry have migrated to the modular Kaggle package (`kaggle/lib/pipetwin_train/`) and 8 queueable kernels (`kaggle/kernels/`). The legacy 12-cell Colab HPO notebook is archived at [`archive/legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb`](../legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb).
 
 **Document ID:** `SPEC-COLAB-TRAIN-HPO-V1.0` *(amended by `SPEC-COLAB-BUDGET-V1.0`; superseded by `SPEC-KAGGLE-TRAIN-V1.0`)*  
 **Status:** Superseded / Archived  
 **Author:** Phd. PE. S. E. ZARITA  
-**Archived Primary Notebook:** [`archive/legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb`](../archive/legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb)  
-**Companion Benchmark Notebook:** [`notebooks/colab_gpu_train_benchmark_v4_1.ipynb`](../notebooks/colab_gpu_train_benchmark_v4_1.ipynb)  
-**Replacement Specification:** [`specs/spec_kaggle_training_v1.md`](spec_kaggle_training_v1.md)
+**Archived Primary Notebook:** [`archive/legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb`](../legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb)  
+**Companion Benchmark Notebook:** [`notebooks/colab_gpu_train_benchmark_v4_1.ipynb`](../../notebooks/colab_gpu_train_benchmark_v4_1.ipynb)  
+**Replacement Specification:** [`specs/spec_kaggle_training_v1.md`](../../specs/spec_kaggle_training_v1.md)
 
 ---
 
@@ -65,4 +77,4 @@ Outputs:
 ## 5. Verification
 
 - Notebook structural, AST, and CPU smoke tests: `tests/notebooks/`.
-- Companion guide: [`docs/colab_training_guide.md`](../docs/colab_training_guide.md).
+- Companion guide: [`archive/reports_legacy/colab_training_guide.md`](../reports_legacy/colab_training_guide.md).

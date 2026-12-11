@@ -1,14 +1,57 @@
-# PipeTwin-450 Repository Archive
+---
+id: ARCHIVE-PROVENANCE-MANIFEST
+title: "PipeTwin-450 Repository Archive & Provenance Manifest"
+type: archive
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/superseded
+up: "[[00_MOC_PipeTwin_450]]"
+---
+
+# PipeTwin-450 Repository Archive & Provenance Manifest
 
 **Author:** Phd. PE. S. E. ZARITA
 
-This directory preserves sanitized, non-production legacy runner scripts and notebooks retained for historical reproducibility while keeping the repository root focused on the active **PipeTwin-450** v4.1 codebase (`engine/`, `benchmarks/`, `data_generation/`, `eda_studio/`, `kaggle/`, `scripts/`, `configs/`, `docs/`, `specs/`).
+This directory preserves sanitized, non-production legacy runner scripts, superseded specifications/guides, implementation logs, and notebooks retained for historical reproducibility while keeping the repository root focused on the active **PipeTwin-450** v4.1 / `pipetwin_train` v2.4.0 codebase (`engine/`, `benchmarks/`, `data_generation/`, `eda_studio/`, `kaggle/`, `scripts/`, `configs/`, `docs/`, `specs/`).
 
-For active v4.1 usage, see the root [README.md](../README.md).
+For active usage, see the root [README.md](../README.md).
 
 ---
 
-## 1. Archived Legacy v4.1 Notebooks (`archive/legacy_notebooks/`)
+## 1. Provenance Manifest
+
+Every tracked artifact under `archive/` is cataloged below with its original repository path, archival date, reason for archiving, and relative link to its active replacement.
+
+| Archived File | Original Path | Archive Date | Reason for Archiving | Active Replacement |
+|---|---|---|---|---|
+| [spec_colab_training_hpo_v1.md](specs_superseded/spec_colab_training_hpo_v1.md) | `specs/spec_colab_training_hpo_v1.md` | 2026-12-11 | Superseded by modular Kaggle Dual-T4 training, HPO, DDP & MHE package (`SPEC-KAGGLE-TRAIN-V1.0`) | [`specs/spec_kaggle_training_v1.md`](../specs/spec_kaggle_training_v1.md) |
+| [colab_training_guide.md](reports_legacy/colab_training_guide.md) | `docs/colab_training_guide.md` | 2026-12-11 | Superseded by unattended Kaggle GPU T4 x2 training & orchestration guide | [`docs/kaggle_training_guide.md`](../docs/kaggle_training_guide.md) |
+| [calibration_bench_v1_implementation_logs.txt](reports_legacy/calibration_bench_v1_implementation_logs.txt) | `docs/calibration_bench_v1_implementation_logs.txt` | 2026-12-11 | Raw v2.4.0 calibration bench execution log consolidated into the formal benchmark report | [`docs/calibration_bench_v1_report.md`](../docs/calibration_bench_v1_report.md) |
+| [colab_gpu_train_hpo_v4_1.ipynb](legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb) | `notebooks/colab_gpu_train_hpo_v4_1.ipynb` | 2026-12-05 | Legacy 12-cell self-contained Colab HPO notebook superseded by modular `pipetwin_train` & 8 Kaggle kernels | [`kaggle/README.md`](../kaggle/README.md) |
+| [export_to_gdrive.py](legacy_scripts/export_to_gdrive.py) | `export_to_gdrive.py` | 2026-12-05 | Pre-v4.1 zip & Google Drive exporter superseded by tar-sharded production handoff ops | [`scripts/prod8k_ops.py`](../scripts/prod8k_ops.py) |
+| [extract_stats.py](legacy_scripts/extract_stats.py) | `extract_stats.py` | 2026-12-05 | Legacy Phase-2 `ml_manifest.parquet` statistics script superseded by `data_generation` & `eda_studio` diagnostics | [`eda_studio/diagnostics.py`](../eda_studio/diagnostics.py) |
+| [run_generation_full.sh](legacy_scripts/run_generation_full.sh) | `run_generation_full.sh` | 2026-12-05 | Pre-v4.1 Phase-1 CLI wrapper superseded by v4.1 configs and production local runner | [`scripts/run_prod_8k_local.sh`](../scripts/run_prod_8k_local.sh) |
+| [run_kaggle.sh](legacy_scripts/run_kaggle.sh) | `run_kaggle.sh` | 2026-12-05 | Pre-v4.1 Kaggle/Colab combined runner superseded by Kaggle dataset/kernel push & pull automation | [`scripts/push_kaggle_assets.sh`](../scripts/push_kaggle_assets.sh) |
+| [run_pipeline.sh](legacy_scripts/run_pipeline.sh) | `run_pipeline.sh` | 2026-12-05 | Pre-v4.1 local Phase-1 + Phase-2 bash wrapper superseded by v4.1 production pipeline script | [`scripts/run_prod_8k_local.sh`](../scripts/run_prod_8k_local.sh) |
+| [kaggle_notebook.ipynb](legacy_scripts/kaggle_notebook.ipynb) | `kaggle_notebook.ipynb` | 2026-12-05 | Pre-v4.1 Kaggle wrapper notebook superseded by modular Kaggle training & HPO kernels | [`kaggle/README.md`](../kaggle/README.md) |
+| [colab_solver_benchmark.ipynb](legacy_scripts/colab_solver_benchmark.ipynb) | `colab_solver_benchmark.ipynb` | 2026-12-05 | Legacy Colab solver benchmark notebook superseded by unified benchmark runner | [`benchmarks/run_benchmarks.py`](../benchmarks/run_benchmarks.py) |
+| [colab_scada_accuracy_benchmark.ipynb](legacy_scripts/colab_scada_accuracy_benchmark.ipynb) | `colab_scada_accuracy_benchmark.ipynb` | 2026-12-05 | Legacy Colab SCADA accuracy notebook superseded by standalone benchmark module | [`benchmarks/scada_accuracy.py`](../benchmarks/scada_accuracy.py) |
+| [colab_sim_config_perf.ipynb](legacy_scripts/colab_sim_config_perf.ipynb) | `colab_sim_config_perf.ipynb` | 2026-12-05 | Legacy Colab GPU throughput notebook superseded by benchmark suite script | [`benchmarks/run_sim_config_perf.py`](../benchmarks/run_sim_config_perf.py) |
+| [preprocessing_data.ipynb](legacy_scripts/preprocessing_data.ipynb) | `preprocessing_data.ipynb` | 2026-12-05 | Early SCADA sorting/unit-conversion scratchpad superseded by canonical anonymized dataset | [`data/scada_transient_317h.csv`](../data/scada_transient_317h.csv) |
+| [ss.ipynb](legacy_scripts/ss.ipynb) | `ss.ipynb` | 2026-12-05 | Early steady-state profile & shape-model notebook superseded by steady-state solver module | [`engine/steady_state.py`](../engine/steady_state.py) |
+
+---
+
+## 2. Archived Superseded Specifications & Legacy Reports (`archive/specs_superseded/`, `archive/reports_legacy/`)
+
+- **Superseded Specifications (`archive/specs_superseded/`):** [`spec_colab_training_hpo_v1.md`](specs_superseded/spec_colab_training_hpo_v1.md) (`SPEC-COLAB-TRAIN-HPO-V1.0`), retained for historical reference alongside [`SPEC-KAGGLE-TRAIN-V1.0`](../specs/spec_kaggle_training_v1.md).
+- **Legacy Guides & Consolidated Logs (`archive/reports_legacy/`):** [`colab_training_guide.md`](reports_legacy/colab_training_guide.md) (superseded by [`docs/kaggle_training_guide.md`](../docs/kaggle_training_guide.md)) and [`calibration_bench_v1_implementation_logs.txt`](reports_legacy/calibration_bench_v1_implementation_logs.txt) (summarized in [`docs/calibration_bench_v1_report.md`](../docs/calibration_bench_v1_report.md)).
+
+---
+
+## 3. Archived Legacy v4.1 Notebooks (`archive/legacy_notebooks/`)
 
 | File | Category | Purpose & Status |
 |---|---|---|
@@ -16,7 +59,7 @@ For active v4.1 usage, see the root [README.md](../README.md).
 
 ---
 
-## 2. Archived Legacy v3.x Scripts & Notebooks (`archive/legacy_scripts/`)
+## 4. Archived Legacy v3.x Scripts & Notebooks (`archive/legacy_scripts/`)
 
 All tracked files below have been anonymized for public release (all outputs stripped from notebooks; embedded base64 payloads removed; zero station/enterprise identifiers or workstation paths).
 
@@ -36,7 +79,7 @@ All tracked files below have been anonymized for public release (all outputs str
 
 ---
 
-## 3. Purged Non-Publishable Artifacts (Removed from Version Control)
+## 5. Purged Non-Publishable Artifacts (Removed from Version Control)
 
 To keep the repository lean (every tracked file strictly below 5 MiB) and free of proprietary or auto-generated artifacts, the following categories were removed from git tracking and added to [`.gitignore`](../.gitignore):
 

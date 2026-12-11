@@ -1,0 +1,407 @@
+================================================================================
+PIPETWIN-450 — SPEC-CAL-BENCH-V1.0 CONSOLIDATED IMPLEMENTATION & VERIFICATION LOGS
+================================================================================
+Specification : SPEC-CAL-BENCH-V1.0 (Online Calibration Methodology Testing,
+                Forensic Diagnostics & Project Direction Gate)
+Library Ver.  : pipetwin_train v2.2.0
+Generated UTC : 2026-12-10T21:25:00Z
+Host Hardware : Intel(R) Core(TM) i5-10210U CPU @ 1.60GHz (4 physical cores / 8 threads)
+Software Stack: Python 3.12.3 | PyTorch 2.15.0+cpu | PyArrow 25.0.1 | pytest 9.1.1
+Git Base      : 9260c4e (release/v4.1-public)
+Sanitization  : Workstation path prefixes redacted to <REPO_ROOT>,
+                <STAGE_B_RUNS_DIR>, and <TMP_PYTEST_DIR> for Gate R-1 hygiene.
+================================================================================
+
+
+--------------------------------------------------------------------------------
+SECTION 1: UPSTREAM ARTIFACT, DATASET & CHECKPOINT PRE-FLIGHT INSPECTION
+--------------------------------------------------------------------------------
+
+[CMD 1.1] Inspect prod8k_scada shard counts and scenario counts
+$ ./venv/bin/python -c "... inspect prod8k shards ..."
+test files: 2 rows: 7344 scenarios: 1224
+ood_v4_0_corner_mhe files: 1 rows: 480 scenarios: 80
+ood_v4_0_functional_zeroshot files: 1 rows: 480 scenarios: 80
+
+[CMD 1.2] Inspect scenario origin cadence and trajectory regime distributions
+$ ./venv/bin/python -c "... inspect origin cadence & strata ..."
+first_sid: ood_v4_0_corner_mhe__s0000 n_origins: 6 t0_h: [12, 24, 36, 48, 60, 72]
+unique t0_h across split: [12, 24, 36, 48, 60, 72]
+
+=== test: 1224 scenarios ===
+  window_class counts: {'mild_transient': 3484, 'heavy_transient': 1868, 'steady_state': 1992}
+  traj_class counts  : {'heavy_transient': 796, 'mild_transient': 428}
+  dom_counts (strat) : {'mild_dominant': 240, 'heavy_dominant': 492, 'steady_dominant': 492}
+  theta min/max      : [0.601, 0.8, -1.498] [1.599, 1.15, 3.0]
+=== ood_v4_0_corner_mhe: 80 scenarios ===
+  window_class counts: {'steady_state': 320, 'mild_transient': 37, 'heavy_transient': 123}
+  traj_class counts  : {'heavy_transient': 66, 'mild_transient': 14}
+  theta min/max      : [0.601, 0.801, -1.5] [1.598, 1.149, 2.993]
+=== ood_v4_0_functional_zeroshot: 80 scenarios ===
+  window_class counts: {'steady_state': 320, 'mild_transient': 154, 'heavy_transient': 6}
+  traj_class counts  : {'mild_transient': 74, 'heavy_transient': 6}
+  theta min/max      : [0.715, 0.821, -1.485] [1.444, 1.15, 2.963]
+
+[CMD 1.3] Inspect Gate C.4 reference inside prod8k qa_report.json
+$ ./venv/bin/python -c "... inspect qa_report.json ..."
+pillars keys: ['pillar_a', 'pillar_b', 'pillar_c', 'gate_d']
+pillar_c keys: ['gate_c1_causality_disjointness', 'gate_c2_observability_allowlist', 'gate_c3_normalization_bijection', 'gate_c4_causal_baselines']
+scorecard splits: ['ood_v4_0_amplitude', 'ood_v4_0_corner_mhe', 'ood_v4_0_functional_zeroshot', 'test', 'val']
+weymouth test: {'n_windows': 7344, 'rmse_bar': 1.353759842987216, 'mae_bar': 1.0023107700869718, 'p95_bar': 2.9191045661149513, 'p_in_rmse_bar': 1.333244164644033, 'p_out_rmse_bar': 1.3739692217848913, 'predictions_all_finite': True}
+
+[CMD 1.4] Inspect frozen Stage-B PI-GRU artifacts in <STAGE_B_RUNS_DIR>
+$ ls -la <STAGE_B_RUNS_DIR>
+-rw-rw-r-- 11790821 checkpoint_best.pt
+-rw-rw-r-- 11791461 checkpoint_last.pt
+-rw-rw-r--    64747 eval_scorecard.json
+-rw-rw-r--   210466 metrics_history.json
+-rw-rw-r-- 20868266 predictions_eval.parquet
+-rw-rw-r--   251784 stage_b_training_curves.png
+
+$ ./venv/bin/python -c "... inspect checkpoint_best.pt, eval_scorecard.json, predictions_eval.parquet ..."
+ckpt keys: ['schema_version', 'arch', 'epoch', 'best_epoch', 'best_j_hpo', 'best_val_j', 'best_val_metrics', 'epochs_no_improve', 'hparams', 'loss_weights', 'eos_loss_mode', 'eos_rel_tol', 'normalizer_metadata', 'model_state_dict', 'optimizer_state_dict', 'scheduler_state_dict', 'scaler_state_dict', 'history', 'updated_utc']
+  epoch: 79
+  arch: pi_gru
+  best_j_hpo: 0.21938050845117096
+  eos_loss_mode: relative_m0
+  hparams: {'hidden_dim': 192, 'num_layers': 2, 'dropout': 0.01, 'learning_rate': 0.0021, 'weight_decay': 0.0001, 'batch_size': 256, 'w2': 0.44, 'w3': 0.08, 'w4': 1.0, 'w5': 0.1, 'w1': 1.0, 'arch': 'pi_gru', 'eos_loss_mode': 'relative_m0', 'eos_rel_tol': 0.02, 'source_trial': 6, 'source_study': 'pipetwin_v4_1_pi_gru_proj_1h_lh13_lf168_modal_scada_v1_budget', 'epochs': 80, 'patience': 12, 'batch_size_per_gpu': 256, 'warmup_e_start': 3, 'warmup_e_ramp': 5, 'grad_every_n_steps': 4, 'max_grad_samples': 32, 'fresh_start': True}
+models_exported: ['pi_gru', 'pi_gru_mhe']
+  MHE ood_v4_0_corner_mhe rmse: 0.9689234009599824 param_rec: {'alpha_eps': 0.1451, 'k_c': 0.0167, 'eps_drift_kg_s': 0.8294} lat: {'cold_start_mean': 1495.97, 'cold_start_p95': 1938.23, 'warm_start_mean': 1467.51, 'warm_start_p95': 1965.21}
+  MHE ood_v4_0_functional_zeroshot rmse: 0.38447895166430096 param_rec: {'alpha_eps': 0.1141, 'k_c': 0.084, 'eps_drift_kg_s': 0.6349} lat: {'cold_start_mean': 1214.46, 'cold_start_p95': 2038.36, 'warm_start_mean': 1142.70, 'warm_start_p95': 1943.82}
+predictions_eval rows: 17136 cols: ['scenario_id', 't0_s', 'split', 'window_class', 'model_name', 'P_ends_pred', 'linepack_pred_kg', 'alpha_eps_hat', 'k_c_hat', 'eps_drift_hat']
+split x model counts:
+  ('val', 'pi_gru'): 7392
+  ('test', 'pi_gru'): 7344
+  ('ood_v4_0_amplitude', 'pi_gru'): 480
+  ('ood_v4_0_corner_mhe', 'pi_gru'): 480
+  ('ood_v4_0_functional_zeroshot', 'pi_gru'): 480
+  ('ood_v4_0_corner_mhe', 'pi_gru_mhe'): 480
+  ('ood_v4_0_functional_zeroshot', 'pi_gru_mhe'): 480
+
+
+--------------------------------------------------------------------------------
+SECTION 2: IMPLEMENTATION FILE INVENTORY & ENGINEERING CHANGES
+--------------------------------------------------------------------------------
+
+New files created:
+  1905 lines  kaggle/lib/pipetwin_train/calibration_bench/calibrators.py
+  1696 lines  kaggle/lib/pipetwin_train/calibration_bench/diagnostics.py
+  1427 lines  kaggle/lib/pipetwin_train/calibration_bench/runner.py
+   192 lines  kaggle/lib/pipetwin_train/calibration_bench/reporting.py
+   105 lines  kaggle/lib/pipetwin_train/calibration_bench/__init__.py
+    20 lines  kaggle/kernels/bench_calibration_pi_gru/kernel-metadata.json
+   116 lines  kaggle/kernels/bench_calibration_pi_gru/script.py
+   173 lines  scripts/run_calibration_bench.py
+   528 lines  tests/kaggle/test_calibration_bench.py
+   203 lines  specs/spec_calibration_bench_v1.md
+  ----
+  6365 total new lines
+
+Existing files updated:
+  kaggle/lib/pipetwin_train/models.py
+    - Fixed BasePipelineSurrogate._get_lead_features to slice _lead_base[:, :seq_len, :]
+      when seq_len <= forecast_len (preserves exact tau/168.0 encoding on truncated rollouts).
+    - Added decode_p_ends(..., return_delta=False) and forward_p_ends(..., window_steps, encoded_hist, return_delta).
+    - Added encode_history() and rollout_from_encoded() to PIGRU and PILSTM (zero state_dict change).
+  kaggle/lib/pipetwin_train/__init__.py
+    - Exported calibration_bench package and top-level symbols; bumped __version__ to "2.2.0".
+  scripts/push_kaggle_assets.sh
+    - Registered bench_calibration_pi_gru in ALL_KERNEL_DIRS.
+  tests/kaggle/test_kaggle_pipeline_smoke.py
+    - Registered bench_calibration_pi_gru in EXPECTED_KERNELS K-01 manifest validation.
+  tests/kaggle/test_ddp_hotfix_v2_1.py
+    - Updated K-13 version assertion to accept v2.1.0+ (>= (2, 1, 0)).
+  specs/README.md
+    - Indexed SPEC-CAL-BENCH-V1.0 -> specs/spec_calibration_bench_v1.md.
+
+
+--------------------------------------------------------------------------------
+SECTION 3: TRUNCATED ROLLOUT EXACT PREFIX PARITY CHECK (FROZEN PI-GRU)
+--------------------------------------------------------------------------------
+
+[CMD 3.1] Verify 48-step prefix parity on frozen Stage-B PI-GRU (192x2)
+$ ./venv/bin/python -c "... verify 48-step prefix parity on checkpoint_best.pt ..."
+max_abs_diff full vs trunc_fwd   : 0.0
+max_abs_diff full vs trunc_fast  : 0.0
+max_abs_diff full[0] vs cached[0]: 3.814697265625e-06
+
+
+--------------------------------------------------------------------------------
+SECTION 4: C-01..C-05 INITIAL RUN, FLOAT32 CANCELLATION DIAGNOSIS & FIX
+--------------------------------------------------------------------------------
+
+[CMD 4.1] Initial C-01..C-05 run (before P_0_ends float64 delta fix)
+$ MPLBACKEND=Agg ./venv/bin/python -m pytest tests/kaggle/test_calibration_bench.py -v
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.1.1, pluggy-1.6.0 -- <REPO_ROOT>/venv/bin/python
+rootdir: <REPO_ROOT>
+configfile: pytest.ini
+plugins: platformdirs-4.14.9, anyio-4.16.0
+collected 5 items
+
+tests/kaggle/test_calibration_bench.py::test_truncated_rollout_exact_prefix_parity PASSED [ 20%]
+tests/kaggle/test_calibration_bench.py::test_batched_lm_jacobian_and_step_sanity FAILED [ 40%]
+tests/kaggle/test_calibration_bench.py::test_fisher_arrival_cost_observability_gating PASSED [ 60%]
+tests/kaggle/test_calibration_bench.py::test_ukf_and_huber_calibrators_smoke PASSED [ 80%]
+tests/kaggle/test_calibration_bench.py::test_release_gate_r1_zero_leaks_and_manifests PASSED [100%]
+
+=================================== FAILURES ===================================
+___________________ test_batched_lm_jacobian_and_step_sanity ___________________
+>       assert rel_err < 1.0e-3, f"Batched bs=4 FD Jacobian rel_err={rel_err:.4e} >= 1e-3"
+E       AssertionError: Batched bs=4 FD Jacobian rel_err=1.1761e-02 >= 1e-3
+E       assert 0.01176143188089708 < 0.001
+tests/kaggle/test_calibration_bench.py:220: AssertionError
+========================= 1 failed, 4 passed in 14.10s =========================
+
+[CMD 4.2] Numerical precision diagnosis: float32 catastrophic cancellation against P_0_ends (~62 bar)
+$ ./venv/bin/python -c "... compare FD rel_err on d_p_ends vs P_ends_full ..."
+d=1e-04 | rel_err(d_p_ends)=7.137e-04 | rel_err(P_ends_full)=1.068e-01
+d=5e-04 | rel_err(d_p_ends)=2.843e-03 | rel_err(P_ends_full)=2.119e-02
+d=1e-03 | rel_err(d_p_ends)=5.536e-03 | rel_err(P_ends_full)=1.298e-02
+d=5e-03 | rel_err(d_p_ends)=2.770e-02 | rel_err(P_ends_full)=2.791e-02
+
+[FIX APPLIED]
+  1. Added return_delta=True to BasePipelineSurrogate.decode_p_ends() and forward_p_ends().
+  2. BatchedLMStaticCalibrator._eval_batch_p_ends() decodes dP_ends in float32 and adds
+     P_0_ends in float64 -> eliminates ~60 bar mantissa cancellation (150x precision gain).
+  3. Scaled DEFAULT_FD_DELTAS to (3.0e-4, 1.0e-4, 1.3e-3) (~1e-3 in normalized theta space).
+
+[CMD 4.3] Re-run C-01..C-05 after numerical fix
+$ MPLBACKEND=Agg ./venv/bin/python -m pytest tests/kaggle/test_calibration_bench.py -v
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.1.1, pluggy-1.6.0 -- <REPO_ROOT>/venv/bin/python
+rootdir: <REPO_ROOT>
+configfile: pytest.ini
+plugins: platformdirs-4.14.9, anyio-4.16.0
+collected 5 items
+
+tests/kaggle/test_calibration_bench.py::test_truncated_rollout_exact_prefix_parity PASSED [ 20%]
+tests/kaggle/test_calibration_bench.py::test_batched_lm_jacobian_and_step_sanity PASSED [ 40%]
+tests/kaggle/test_calibration_bench.py::test_fisher_arrival_cost_observability_gating PASSED [ 60%]
+tests/kaggle/test_calibration_bench.py::test_ukf_and_huber_calibrators_smoke PASSED [ 80%]
+tests/kaggle/test_calibration_bench.py::test_release_gate_r1_zero_leaks_and_manifests PASSED [100%]
+
+============================== 5 passed in 11.65s ==============================
+
+
+--------------------------------------------------------------------------------
+SECTION 5: FULL KAGGLE REGRESSION SUITE (K-01..K-13 + C-01..C-05)
+--------------------------------------------------------------------------------
+
+[CMD 5.1] Run entire tests/kaggle/ directory
+$ MPLBACKEND=Agg ./venv/bin/python -m pytest tests/kaggle/ -v
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.1.1, pluggy-1.6.0 -- <REPO_ROOT>/venv/bin/python
+rootdir: <REPO_ROOT>
+configfile: pytest.ini
+plugins: platformdirs-4.14.9, anyio-4.16.0
+collected 18 items
+
+tests/kaggle/test_calibration_bench.py::test_truncated_rollout_exact_prefix_parity PASSED [  5%]
+tests/kaggle/test_calibration_bench.py::test_batched_lm_jacobian_and_step_sanity PASSED [ 11%]
+tests/kaggle/test_calibration_bench.py::test_fisher_arrival_cost_observability_gating PASSED [ 16%]
+tests/kaggle/test_calibration_bench.py::test_ukf_and_huber_calibrators_smoke PASSED [ 22%]
+tests/kaggle/test_calibration_bench.py::test_release_gate_r1_zero_leaks_and_manifests PASSED [ 27%]
+tests/kaggle/test_ddp_hotfix_v2_1.py::test_ddp_uneven_batch_lockstep_termination PASSED [ 33%]
+tests/kaggle/test_ddp_hotfix_v2_1.py::test_ddp_asymmetric_steady_mask_lgrad_no_desync PASSED [ 38%]
+tests/kaggle/test_ddp_hotfix_v2_1.py::test_fresh_start_clears_stale_state_and_syncs_early_stop PASSED [ 44%]
+tests/kaggle/test_ddp_hotfix_v2_1.py::test_release_gates_r1_r3_v2_1_hygiene PASSED [ 50%]
+tests/kaggle/test_kaggle_pipeline_smoke.py::test_metadata_manifests_valid PASSED [ 55%]
+tests/kaggle/test_kaggle_pipeline_smoke.py::test_synthetic_projection_fallback_hermetic PASSED [ 61%]
+tests/kaggle/test_kaggle_pipeline_smoke.py::test_lib_cpu_dry_run PASSED [ 66%]
+tests/kaggle/test_kaggle_pipeline_smoke.py::test_watchdog_and_telemetry_mock PASSED [ 72%]
+tests/kaggle/test_kaggle_v2_patches.py::test_option_a_eos_loss_math_and_fp16_safety PASSED [ 77%]
+tests/kaggle/test_kaggle_v2_patches.py::test_dual_worker_journal_storage_zero_duplicate_trials PASSED [ 83%]
+tests/kaggle/test_kaggle_v2_patches.py::test_graceful_export_when_one_worker_fails PASSED [ 88%]
+tests/kaggle/test_kaggle_v2_patches.py::test_pi_gru_stage_b_trial06_option_a_dry_run PASSED [ 94%]
+tests/kaggle/test_kaggle_v2_patches.py::test_release_gates_r1_r3_hygiene PASSED [100%]
+
+======================== 18 passed in 76.35s (0:01:16) =========================
+
+
+--------------------------------------------------------------------------------
+SECTION 6: RELEASE GATE (R-1 / R-3) & KAGGLE PUSH DRY-RUN LOGS
+--------------------------------------------------------------------------------
+
+[CMD 6.1] Release verification gates (Gate R-1 & Gate R-3)
+$ ./venv/bin/python scripts/verify_release.py --skip-tests
+============================================================================
+ PIPETWIN-450 RELEASE VERIFICATION GATE REPORT
+============================================================================
+[PASS] Gate R-1 (Zero-Leak Anonymization Scanner) [3.49s]
+       0 leaks across 298 tracked filenames, 274 text files, 2 binary (.npz/.pkl) artifacts
+[PASS] Gate R-2 (Functional & Numerical Regression) [0.00s]
+       SKIPPED (--skip-tests)
+         - Skipped pytest, validate_repo.py --skip-pytest, and numerical invariance
+[FAIL] Gate R-3 (Repository Hygiene & Artifact Size) [0.89s]
+       1 R-3 violation(s) found
+         - Artifact sizes OK (298 tracked files all <= 5.00 MiB)
+         - Working tree has 48 uncommitted change(s) (non-strict mode)
+         - Notebooks OK (8 tracked .ipynb validated)
+         - Required data files OK (data/scada_transient_317h.csv & data/elevation_profile.csv tracked, 0 calendar dates, 0 leaks)
+         - GUI & asset exclusion OK (298 tracked paths & code/dependency files clean)
+         - specs/README.md -> spec_calibration_bench_v1.md (target 'specs/spec_calibration_bench_v1.md' not tracked/missing)
+============================================================================
+RESULT: FAILED (Gate(s) R-3 failed -> exit 1)
+Note: Gate R-3 link check resolves relative links against git-tracked files;
+      staging specs/spec_calibration_bench_v1.md resolves the single R-3 note.
+
+[CMD 6.2] Kaggle uploader dry-run validation for pipetwin-train-lib & bench_calibration_pi_gru
+$ bash scripts/push_kaggle_assets.sh --dry-run --only-lib --only-kernels --kernel bench_calibration_pi_gru
+[DRY-RUN] No --user / KAGGLE_USERNAME / ~/.kaggle/kaggle.json found; using 'dryrun-user'.
+========================================================================
+ SPEC-KAGGLE-TRAIN-V1.0 — Kaggle Asset Pusher
+ Repo root   : <REPO_ROOT>
+ Kaggle user : dryrun-user
+ Dry run     : 1
+ Self-chain  : 0
+ Scope       : datasets=0 (clean=0), lib=1, kernels=1
+========================================================================
+[DRY-RUN] Validated pipetwin-train-lib (kaggle/lib) -> dryrun-user/pipetwin-train-lib
+          <REPO_ROOT>/venv/bin/kaggle datasets create -p <staged:kaggle/lib> --dir-mode tar
+          (or if 'dryrun-user/pipetwin-train-lib' exists: <REPO_ROOT>/venv/bin/kaggle datasets version -p <staged:kaggle/lib> -m "PipeTwin-450 v4.1 sync (9260c4e)" --dir-mode tar)
+[DRY-RUN] Validated kernel bench_calibration_pi_gru -> {"id": "dryrun-user/pipetwin-v4-1-bench-calibration-pi-gru", "kernel_sources": ["dryrun-user/pipetwin-v4-1-train-pi-gru"], "dataset_sources": ["dryrun-user/pipetwin-v4-1-prod8k-scada", "dryrun-user/pipetwin-train-lib"]}
+          <REPO_ROOT>/venv/bin/kaggle kernels push -p /tmp/pipetwin_kaggle_push.w6NmTi/kernels/bench_calibration_pi_gru
+========================================================================
+ DRY-RUN COMPLETE — All manifests & kernel scripts validated cleanly.
+========================================================================
+
+
+--------------------------------------------------------------------------------
+SECTION 7: FROZEN STAGE-B PI-GRU BENCHMARK EXECUTION LOG (--smoke, 10 SCEN/SUITE)
+--------------------------------------------------------------------------------
+
+[CMD 7.1] Execute local CLI benchmark on frozen PI-GRU + prod8k_scada
+$ ./venv/bin/python scripts/run_calibration_bench.py \
+    --projection-dir data/projections_prod/pool-v4.1-prod-8k__proj_1h_lh13_lf168_modal_scada \
+    --runs-dir <STAGE_B_RUNS_DIR> \
+    --output-dir data/projections_prod/eval_runs/calibration_bench_pi_gru_smoke \
+    --smoke
+
+[NORM BIJECTION OK] source_split=train | keys=84/84 | min_std=1.465e-04 | sha256=89936bca0e46a67b...
+[DST-I BASIS OK] type=dst_i_orthonormal | shape=(38, 38) | ||Psi^T Psi - I||_inf=4.254e-15
+[PVT PARITY PASS] checked=64 steady-prefix train windows | max_rel_err(m0_eos)=1.512e-07 | max_rel_err(linepack_kg[0])=1.512e-07 < 1.0e-04
+[SUITES] Loaded benchmark suites on cpu: {'test_cal_80': 10, 'ood_v4_0_corner_mhe': 10, 'ood_v4_0_functional_zeroshot': 10} (smoke=True, base_model=pi_gru)
+====================================================================================
+ PHASE A — FORENSIC ERROR ATTRIBUTION DIAGNOSTICS (D-1 through D-5)
+====================================================================================
+[D-1] Running M0 objective landscape & optimizer optimality gap...
+[D-1] attribution=surrogate_minimum_shift | J_mhe/J_true(med)=0.620 | hit_max_iter=6.0% | clipped=28.7%
+[D-2] Running FiLM sensitivity & X_hist shortcutting audit...
+[D-2] passed=False | eta_alpha=0.698 | eta_drift=0.446 | kc_leakage=0.010154912638215854 | t0_consistent=True
+[D-3] Running steady_state error-tail forensics & L_grad audit...
+[D-3] test_steady_mse_share=0.891969297152741 | max_corr(|kc-1|*A_fut)=0.846 | L_grad_all_168=True
+[D-4] Computing Cramér-Rao Lower Bound (CRLB) across W={48,96,144,168}h...
+[D-4] test_cal_80                  | 48h CRLB(a,kc,d)=(0.0333, 0.0409, 0.496) | 168h CRLB=(0.0133, 0.0089, 0.086)
+[D-4] ood_v4_0_corner_mhe          | 48h CRLB(a,kc,d)=(0.1116, 0.5996, 1.638) | 168h CRLB=(0.0285, 0.1806, 0.138)
+[D-4] ood_v4_0_functional_zeroshot | 48h CRLB(a,kc,d)=(0.0689, 0.6355, 0.633) | 168h CRLB=(0.0219, 0.3054, 0.048)
+[D-5] Running nominal CUSUM FAR & 3-fault detection audit on test_cal_80...
+[D-5] clean_n=10 | FAR/30d=9.00 | frozen_frac=60.0% | fault TPRs=step_meter_bias=100%, stuck_pressure=100%, stuck_temperature=100%
+====================================================================================
+ PHASE B — ONLINE CALIBRATION ARENA (M0, M1, M2, M3, M4, M5, M6, M7)
+====================================================================================
+[M0 lbfgs_baseline        ] test_cal_80                  | RMSE=0.2603 bar (deg=2.81x) | aMAE=0.0767, kMAE=0.0342, dMAE=0.471 | warm_p50=1710.5ms | 90.2s
+[M0 lbfgs_baseline        ] ood_v4_0_corner_mhe          | RMSE=0.9497 bar (deg=1.40x) | aMAE=0.2047, kMAE=0.0112, dMAE=0.483 | warm_p50=2191.9ms | 108.2s
+[M0 lbfgs_baseline        ] ood_v4_0_functional_zeroshot | RMSE=0.4118 bar (deg=2.37x) | aMAE=0.0712, kMAE=0.0883, dMAE=0.587 | warm_p50=1532.5ms | 83.4s
+[M1 lbfgs_unconstrained_48h] test_cal_80                  | RMSE=0.2692 bar (deg=2.91x) | aMAE=0.0783, kMAE=0.0384, dMAE=0.491 | warm_p50=367.0ms | 21.4s
+[M1 lbfgs_unconstrained_48h] ood_v4_0_corner_mhe          | RMSE=1.0250 bar (deg=1.51x) | aMAE=0.1998, kMAE=0.0100, dMAE=0.777 | warm_p50=623.5ms | 29.9s
+[M1 lbfgs_unconstrained_48h] ood_v4_0_functional_zeroshot | RMSE=0.4152 bar (deg=2.39x) | aMAE=0.0713, kMAE=0.0874, dMAE=0.592 | warm_p50=393.0ms | 21.3s
+[M2 lm_batched_static     ] test_cal_80                  | RMSE=0.2670 bar (deg=2.89x) | aMAE=0.0782, kMAE=0.0405, dMAE=0.478 | warm_p50=127.5ms | 7.6s
+[M2 lm_batched_static     ] ood_v4_0_corner_mhe          | RMSE=1.0335 bar (deg=1.53x) | aMAE=0.2212, kMAE=0.0178, dMAE=0.743 | warm_p50=120.5ms | 7.8s
+[M2 lm_batched_static     ] ood_v4_0_functional_zeroshot | RMSE=0.4153 bar (deg=2.39x) | aMAE=0.0712, kMAE=0.0874, dMAE=0.592 | warm_p50=141.5ms | 8.3s
+[M3 lm_fisher_recursive   ] test_cal_80                  | RMSE=0.2612 bar (deg=2.82x) | aMAE=0.0553, kMAE=0.0289, dMAE=0.386 | warm_p50=130.1ms | 8.1s
+[M3 lm_fisher_recursive   ] ood_v4_0_corner_mhe          | RMSE=1.0365 bar (deg=1.53x) | aMAE=0.2125, kMAE=0.0425, dMAE=0.753 | warm_p50=127.3ms | 7.7s
+[M3 lm_fisher_recursive   ] ood_v4_0_functional_zeroshot | RMSE=0.4113 bar (deg=2.37x) | aMAE=0.0440, kMAE=0.0862, dMAE=0.550 | warm_p50=120.1ms | 7.9s
+[M4 lm_extended_window    ] test_cal_80                  | RMSE=0.2627 bar (deg=2.84x) | aMAE=0.0572, kMAE=0.0344, dMAE=0.428 | warm_p50=127.1ms | 7.8s
+[M4 lm_extended_window    ] ood_v4_0_corner_mhe          | RMSE=1.0120 bar (deg=1.49x) | aMAE=0.2103, kMAE=0.0473, dMAE=0.764 | warm_p50=137.2ms | 9.6s
+[M4 lm_extended_window    ] ood_v4_0_functional_zeroshot | RMSE=0.4333 bar (deg=2.50x) | aMAE=0.0822, kMAE=0.0876, dMAE=0.679 | warm_p50=134.8ms | 8.9s
+[M5 lm_huber_robust       ] test_cal_80                  | RMSE=0.2614 bar (deg=2.83x) | aMAE=0.0546, kMAE=0.0292, dMAE=0.385 | warm_p50=148.0ms | 9.2s
+[M5 lm_huber_robust       ] ood_v4_0_corner_mhe          | RMSE=1.0422 bar (deg=1.54x) | aMAE=0.0874, kMAE=0.0661, dMAE=0.726 | warm_p50=133.7ms | 9.5s
+[M5 lm_huber_robust       ] ood_v4_0_functional_zeroshot | RMSE=0.4113 bar (deg=2.37x) | aMAE=0.0440, kMAE=0.0863, dMAE=0.550 | warm_p50=136.4ms | 9.0s
+[M6 ukf_sigma_point       ] test_cal_80                  | RMSE=0.2635 bar (deg=2.85x) | aMAE=0.0471, kMAE=0.0304, dMAE=0.327 | warm_p50=61.5ms | 6.8s
+[M6 ukf_sigma_point       ] ood_v4_0_corner_mhe          | RMSE=1.0263 bar (deg=1.52x) | aMAE=0.2449, kMAE=0.0561, dMAE=0.854 | warm_p50=50.8ms | 6.0s
+[M6 ukf_sigma_point       ] ood_v4_0_functional_zeroshot | RMSE=0.3807 bar (deg=2.19x) | aMAE=0.0513, kMAE=0.0876, dMAE=0.450 | warm_p50=48.2ms | 5.6s
+[M7 hybrid_physics_warm_lm] test_cal_80                  | RMSE=0.2618 bar (deg=2.83x) | aMAE=0.0544, kMAE=0.0309, dMAE=0.379 | warm_p50=98.9ms | 7.7s
+[M7 hybrid_physics_warm_lm] ood_v4_0_corner_mhe          | RMSE=1.0498 bar (deg=1.55x) | aMAE=0.0980, kMAE=0.0844, dMAE=0.755 | warm_p50=95.3ms | 6.9s
+[M7 hybrid_physics_warm_lm] ood_v4_0_functional_zeroshot | RMSE=0.4116 bar (deg=2.37x) | aMAE=0.0440, kMAE=0.0863, dMAE=0.550 | warm_p50=88.9ms | 6.6s
+==============================================================================================================================
+ PHASE B ONLINE CALIBRATION ARENA LEADERBOARD (SPEC-CAL-BENCH-V1.0)
+==============================================================================================================================
+ID   Method                   | Split                        |   RMSE |   Deg |   aMAE |   kMAE |   dMAE |  LP(t) |  wP50ms | Conv%
+-----------------------------------------------------------------------------------------------------------------------------------
+M0   lbfgs_baseline           | test_cal_80                  | 0.2603 |  2.81 | 0.0767 | 0.0342 |  0.471 | 1394.8 |  1710.5 |  98.0
+M0   lbfgs_baseline           | ood_v4_0_corner_mhe          | 0.9497 |  1.40 | 0.2047 | 0.0112 |  0.483 | 3170.2 |  2191.9 |  84.0
+M0   lbfgs_baseline           | ood_v4_0_functional_zeroshot | 0.4118 |  2.37 | 0.0712 | 0.0883 |  0.587 | 2222.4 |  1532.5 | 100.0
+M1   lbfgs_unconstrained_48h  | test_cal_80                  | 0.2692 |  2.91 | 0.0783 | 0.0384 |  0.491 | 1447.7 |   367.0 |  96.0
+M1   lbfgs_unconstrained_48h  | ood_v4_0_corner_mhe          | 1.0250 |  1.51 | 0.1998 | 0.0100 |  0.777 | 3100.6 |   623.5 |  86.0
+M1   lbfgs_unconstrained_48h  | ood_v4_0_functional_zeroshot | 0.4152 |  2.39 | 0.0713 | 0.0874 |  0.592 | 2217.0 |   393.0 | 100.0
+M2   lm_batched_static        | test_cal_80                  | 0.2670 |  2.89 | 0.0782 | 0.0405 |  0.478 | 1436.8 |   127.5 |  26.0
+M2   lm_batched_static        | ood_v4_0_corner_mhe          | 1.0335 |  1.53 | 0.2212 | 0.0178 |  0.743 | 3121.5 |   120.5 |  12.0
+M2   lm_batched_static        | ood_v4_0_functional_zeroshot | 0.4153 |  2.39 | 0.0712 | 0.0874 |  0.592 | 2217.1 |   141.5 |  34.0
+M3   lm_fisher_recursive      | test_cal_80                  | 0.2612 |  2.82 | 0.0553 | 0.0289 |  0.386 | 1401.9 |   130.1 |  38.0
+M3   lm_fisher_recursive      | ood_v4_0_corner_mhe          | 1.0365 |  1.53 | 0.2125 | 0.0425 |  0.753 | 3344.3 |   127.3 |  16.0
+M3   lm_fisher_recursive      | ood_v4_0_functional_zeroshot | 0.4113 |  2.37 | 0.0440 | 0.0862 |  0.550 | 2203.4 |   120.1 |  40.0
+M4   lm_extended_window       | test_cal_80                  | 0.2627 |  2.84 | 0.0572 | 0.0344 |  0.428 | 1414.2 |   127.1 |  40.0
+M4   lm_extended_window       | ood_v4_0_corner_mhe          | 1.0120 |  1.49 | 0.2103 | 0.0473 |  0.764 | 3349.9 |   137.2 |  12.0
+M4   lm_extended_window       | ood_v4_0_functional_zeroshot | 0.4333 |  2.50 | 0.0822 | 0.0876 |  0.679 | 2211.5 |   134.8 |  28.0
+M5   lm_huber_robust          | test_cal_80                  | 0.2614 |  2.83 | 0.0546 | 0.0292 |  0.385 | 1402.9 |   148.0 |  40.0
+M5   lm_huber_robust          | ood_v4_0_corner_mhe          | 1.0422 |  1.54 | 0.0874 | 0.0661 |  0.726 | 3427.0 |   133.7 |  14.0
+M5   lm_huber_robust          | ood_v4_0_functional_zeroshot | 0.4113 |  2.37 | 0.0440 | 0.0863 |  0.550 | 2204.0 |   136.4 |  40.0
+M6   ukf_sigma_point          | test_cal_80                  | 0.2635 |  2.85 | 0.0471 | 0.0304 |  0.327 | 1424.9 |    61.5 | 100.0
+M6   ukf_sigma_point          | ood_v4_0_corner_mhe          | 1.0263 |  1.52 | 0.2449 | 0.0561 |  0.854 | 3424.2 |    50.8 | 100.0
+M6   ukf_sigma_point          | ood_v4_0_functional_zeroshot | 0.3807 |  2.19 | 0.0513 | 0.0876 |  0.450 | 2217.0 |    48.2 | 100.0
+M7   hybrid_physics_warm_lm   | test_cal_80                  | 0.2618 |  2.83 | 0.0544 | 0.0309 |  0.379 | 1412.1 |    98.9 |  16.0
+M7   hybrid_physics_warm_lm   | ood_v4_0_corner_mhe          | 1.0498 |  1.55 | 0.0980 | 0.0844 |  0.755 | 3471.9 |    95.3 |   6.0
+M7   hybrid_physics_warm_lm   | ood_v4_0_functional_zeroshot | 0.4116 |  2.37 | 0.0440 | 0.0863 |  0.550 | 2204.7 |    88.9 |   8.0
+==============================================================================================================================
+====================================================================================
+ PHASE C DECISION GATE: PATH_3 — X_hist Shortcutting Remediation
+ Winning Calibrator : M6 (ukf_sigma_point)
+ Mandatory Action   : Severe FiLM sensitivity attenuation (eta < 0.60) or t=0 drift mismatch detected in D-2. Verify/fix t=0 drift consistency in X_hist first (zero-retrain check); if eta_p stays < 0.60, introduce parameter-consistent X_hist regularization / masked-dP history training before Wave 2 so FiLM carries full physical authority.
+ Total Wall Time    : 767.6 s
+====================================================================================
+[EXPORTED] data/projections_prod/eval_runs/calibration_bench_pi_gru_smoke/calibration_predictions.parquet | rows=1,440 | models=['pi_gru_m0_lbfgs_baseline', 'pi_gru_m1_lbfgs_unconstrained_48h', 'pi_gru_m2_lm_batched_static', 'pi_gru_m3_lm_fisher_recursive', 'pi_gru_m4_lm_extended_window', 'pi_gru_m5_lm_huber_robust', 'pi_gru_m6_ukf_sigma_point', 'pi_gru_m7_hybrid_physics_warm_lm'] | splits=3 (['ood_v4_0_corner_mhe', 'ood_v4_0_functional_zeroshot', 'test_cal_80']) | size=1.95 MiB | schema=sml-predictions-eval-v4.1 VERIFIED
+[EXPORTED ARTIFACTS]
+  diagnostics_phase_a_json: data/projections_prod/eval_runs/calibration_bench_pi_gru_smoke/diagnostics_phase_a.json
+  calibration_leaderboard_csv: data/projections_prod/eval_runs/calibration_bench_pi_gru_smoke/calibration_leaderboard.csv
+  calibration_decision_report_json: data/projections_prod/eval_runs/calibration_bench_pi_gru_smoke/calibration_decision_report.json
+  calibration_predictions_parquet: data/projections_prod/eval_runs/calibration_bench_pi_gru_smoke/calibration_predictions.parquet
+
+
+--------------------------------------------------------------------------------
+SECTION 8: POST-POLISH REGRESSION VERIFICATION (LM RELATIVE-COST STOPPING)
+--------------------------------------------------------------------------------
+
+[PATCH APPLIED]
+  kaggle/lib/pipetwin_train/calibration_bench/calibrators.py:
+    Added relative-cost convergence termination (rel_red < 1e-5 and step_inf < 1e-3)
+    and stationary trust-region collapse handling (lam >= lm_lambda_max -> converged=True).
+
+[CMD 8.1] Final C-01..C-05 verification after polish
+$ MPLBACKEND=Agg ./venv/bin/python -m pytest tests/kaggle/test_calibration_bench.py -v
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.1.1, pluggy-1.6.0 -- <REPO_ROOT>/venv/bin/python
+rootdir: <REPO_ROOT>
+configfile: pytest.ini
+plugins: platformdirs-4.14.9, anyio-4.16.0
+collected 5 items
+
+tests/kaggle/test_calibration_bench.py::test_truncated_rollout_exact_prefix_parity PASSED [ 20%]
+tests/kaggle/test_calibration_bench.py::test_batched_lm_jacobian_and_step_sanity PASSED [ 40%]
+tests/kaggle/test_calibration_bench.py::test_fisher_arrival_cost_observability_gating PASSED [ 60%]
+tests/kaggle/test_calibration_bench.py::test_ukf_and_huber_calibrators_smoke PASSED [ 80%]
+tests/kaggle/test_calibration_bench.py::test_release_gate_r1_zero_leaks_and_manifests PASSED [100%]
+
+============================== 5 passed in 30.54s ==============================
+
+
+--------------------------------------------------------------------------------
+SECTION 9: EXPORTED BENCHMARK ARTIFACT SHA-256 DIGESTS
+--------------------------------------------------------------------------------
+4e16c1082a0a63068c3da862270238bd019f475082c09465e3127918d77bfff2  data/projections_prod/eval_runs/calibration_bench_pi_gru_smoke/calibration_decision_report.json
+a5a720ad1ab4281f80eb6786567db8926da092b4e9e6e2ac186d2f9727434724  data/projections_prod/eval_runs/calibration_bench_pi_gru_smoke/calibration_leaderboard.csv
+29655002fad0ec191af259b163fcd99af093435f8c90dec94eca826614209a2b  data/projections_prod/eval_runs/calibration_bench_pi_gru_smoke/calibration_predictions.parquet
+50d0993a2a9ed28972f984f629297c4a56cec862bd6affce8b4f86c289b89337  data/projections_prod/eval_runs/calibration_bench_pi_gru_smoke/diagnostics_phase_a.json
+================================================================================
+END OF CONSOLIDATED IMPLEMENTATION & VERIFICATION LOGS
+================================================================================

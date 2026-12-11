@@ -1,13 +1,25 @@
+---
+id: DOC-COLAB-TRAINING-GUIDE
+title: "Google Colab GPU Surrogate Training, Optuna HPO & Online MHE Guide (Superseded)"
+type: archive
+status: archived
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/superseded
+up: "[[00_MOC_PipeTwin_450]]"
+---
+
 # Google Colab GPU Surrogate Training, Optuna HPO & Online MHE Guide *(Superseded)*
 
 > [!NOTE]
-> **Superseded by [`docs/kaggle_training_guide.md`](kaggle_training_guide.md) (`SPEC-KAGGLE-TRAIN-V1.0`):** Active GPU surrogate training, parallel Optuna HPO, Dual-T4 DDP, dual-layer persistence, and remote CLI orchestration now live under [`kaggle/README.md`](../kaggle/README.md). The legacy 12-cell Colab HPO notebook has been archived at [`archive/legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb`](../archive/legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb).
+> **Superseded by [`docs/kaggle_training_guide.md`](../../docs/kaggle_training_guide.md) (`SPEC-KAGGLE-TRAIN-V1.0`):** Active GPU surrogate training, parallel Optuna HPO, Dual-T4 DDP, dual-layer persistence, and remote CLI orchestration now live under [`kaggle/README.md`](../../kaggle/README.md). The legacy 12-cell Colab HPO notebook has been archived at [`archive/legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb`](../legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb).
 
 **Author:** Phd. PE. S. E. ZARITA  
-**Archived HPO Notebook:** [`archive/legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb`](../archive/legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb)  
-**Companion Benchmark Notebook:** [`notebooks/colab_gpu_train_benchmark_v4_1.ipynb`](../notebooks/colab_gpu_train_benchmark_v4_1.ipynb)  
-**Active Replacement Guide:** [`docs/kaggle_training_guide.md`](kaggle_training_guide.md)  
-**Specifications:** [`specs/spec_kaggle_training_v1.md`](../specs/spec_kaggle_training_v1.md) · [`specs/spec_colab_training_hpo_v1.md`](../specs/spec_colab_training_hpo_v1.md) · [`specs/spec_prod_8k_pipeline_colab_eda_v1.md`](../specs/spec_prod_8k_pipeline_colab_eda_v1.md)
+**Archived HPO Notebook:** [`archive/legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb`](../legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb)  
+**Companion Benchmark Notebook:** [`notebooks/colab_gpu_train_benchmark_v4_1.ipynb`](../../notebooks/colab_gpu_train_benchmark_v4_1.ipynb)  
+**Active Replacement Guide:** [`docs/kaggle_training_guide.md`](../../docs/kaggle_training_guide.md)  
+**Specifications:** [`specs/spec_kaggle_training_v1.md`](../../specs/spec_kaggle_training_v1.md) · [`archive/specs_superseded/spec_colab_training_hpo_v1.md`](../specs_superseded/spec_colab_training_hpo_v1.md) · [`specs/spec_prod_8k_pipeline_colab_eda_v1.md`](../../specs/spec_prod_8k_pipeline_colab_eda_v1.md)
 
 ---
 
@@ -25,7 +37,7 @@ Both v4.1 Colab GPU notebooks are designed for **zero-friction, disconnect-resil
 
 ### Step 1 — Export Verified Handoff Bundles Locally
 
-Running [`scripts/run_prod_8k_local.sh`](../scripts/run_prod_8k_local.sh) produces `dist_colab/` (~`1.07 GiB` total):
+Running [`scripts/run_prod_8k_local.sh`](../../scripts/run_prod_8k_local.sh) produces `dist_colab/` (~`1.07 GiB` total):
 - `pipetwin_v4_1_prod8k_modal_scada.tar` (`~548 MiB`, `79,261` Virtual SCADA windows across 6 splits)
 - `pipetwin_v4_1_prod8k_modal_clean.tar` (`~545 MiB`, `79,261` Clean Oracle ablation windows)
 - `gerg2008_pvt_50x50_<sha8>.npz` (`72.8 KiB`, content-addressed GERG-2008 PVT table)
@@ -35,7 +47,7 @@ Upload the `dist_colab/` contents to `MyDrive/pipetwin_v4_1/` in Google Drive.
 
 ### Step 2 — Configure Cell 1 & Run Bootstrap (Cells 1–4)
 
-In the archived [`archive/legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb`](../archive/legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb), configure `CONFIG` (or set `PIPETWIN_*` environment variables for headless/automated execution):
+In the archived [`archive/legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb`](../legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb), configure `CONFIG` (or set `PIPETWIN_*` environment variables for headless/automated execution):
 
 | Config / Env Var | Default | Description |
 |---|---|---|
@@ -86,7 +98,7 @@ Cell 11 benchmarks online operational adaptation using the frozen trained surrog
 
 ## 5. Returning Predictions to Local EDA Studio
 
-Cell 12 exports `predictions_eval.parquet` (all `16,176` held-out windows across `val`, `test`, and the 3 OOD packs) plus a compact JSON scorecard. Copy `predictions_eval.parquet` into your local projection folder and open View 4 → **Baseline Arena** in [`eda_studio/`](../eda_studio/) (see [`docs/eda_studio_guide.md`](eda_studio_guide.md)) to compare every trained model directly against Gate C.4 causal baselines.
+Cell 12 exports `predictions_eval.parquet` (all `16,176` held-out windows across `val`, `test`, and the 3 OOD packs) plus a compact JSON scorecard. Copy `predictions_eval.parquet` into your local projection folder and open View 4 → **Baseline Arena** in [`eda_studio/`](../../eda_studio/) (see [`docs/eda_studio_guide.md`](../../docs/eda_studio_guide.md)) to compare every trained model directly against Gate C.4 causal baselines.
 
 For automated notebook validation tests (`nbformat` + `ast.parse` + CPU smoke test), run:
 
