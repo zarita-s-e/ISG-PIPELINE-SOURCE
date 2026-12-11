@@ -1,0 +1,433 @@
+% =============================================================================
+% PipeTwin-450 Gas Pipeline Digital Twin -- v2.3 Progression & Benchmark Report
+% Standalone publication-grade LaTeX report
+% Build (in an isolated build directory such as /tmp/pipetwin_latex_check):
+%   pdflatex -interaction=nonstopmode pipetwin_v4_1_progression_report.tex
+%   bibtex pipetwin_v4_1_progression_report
+%   pdflatex -interaction=nonstopmode pipetwin_v4_1_progression_report.tex
+%   pdflatex -interaction=nonstopmode pipetwin_v4_1_progression_report.tex
+% =============================================================================
+\documentclass[10pt,a4paper,oneside]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[left=2.0cm,right=2.0cm,top=2.2cm,bottom=2.2cm,headheight=20pt]{geometry}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,longtable,tabularx,array,multirow}
+\usepackage{graphicx}
+\usepackage[table]{xcolor}
+\usepackage{float}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage{lastpage}
+\usepackage{titlesec}
+\usepackage{tcolorbox}
+\usepackage{xurl}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[colorlinks=true,linkcolor=PrimaryNavy,citecolor=AccentBlue,urlcolor=AccentBlue,hypertexnames=false]{hyperref}
+
+\hypersetup{
+  pdftitle={PipeTwin-450 v2.3 Progression Report: Analytical Barotropic Mass-Skip, Iterated Huber-UKF, and Dual-Timescale Sensor FDI},
+  pdfauthor={Phd. PE. S. E. ZARITA},
+  pdfsubject={PipeTwin-450 Digital Twin Progression and 240-Scenario Calibration Arena}
+}
+
+\emergencystretch=2em
+
+% ---- Color Palette (Scientific Slate) ----
+\definecolor{PrimaryNavy}{HTML}{102A43}
+\definecolor{AccentBlue}{HTML}{0B63A3}
+\definecolor{PassGreen}{HTML}{137333}
+\definecolor{PassBg}{HTML}{E6F4EA}
+\definecolor{WarnAmber}{HTML}{9A5B00}
+\definecolor{WarnBg}{HTML}{FEF7E0}
+\definecolor{RowTint}{HTML}{F4F7FA}
+\definecolor{MutedGray}{HTML}{52606D}
+\definecolor{BorderGray}{HTML}{CBD2D9}
+
+% ---- Code & Math Macros ----
+\let\origunderscore\_
+\renewcommand{\_}{\ifmmode\origunderscore\else\origunderscore\penalty\exhyphenpenalty\hspace{0pt}\fi}
+\DeclareUrlCommand\src{\urlstyle{tt}}
+\newcommand{\mdot}{\dot{m}}
+\newcommand{\dd}{\mathrm{d}}
+\newcommand{\T}{\mathsf{T}}
+\newcommand{\passbadge}{\colorbox{PassBg}{\textcolor{PassGreen}{\textbf{\scriptsize PASS}}}}
+\newcommand{\warnbadge}{\colorbox{WarnBg}{\textcolor{WarnAmber}{\textbf{\scriptsize PARTIAL}}}}
+
+% ---- Section & Typography Styling ----
+\titleformat{\section}
+  {\Large\bfseries\color{PrimaryNavy}}
+  {\thesection}{0.7em}{}
+  [\vspace{2pt}{\color{AccentBlue}\titlerule[0.9pt]}]
+\titleformat{\subsection}
+  {\large\bfseries\color{PrimaryNavy}}
+  {\thesubsection}{0.6em}{}
+\titleformat{\subsubsection}
+  {\normalsize\bfseries\color{AccentBlue}}
+  {\thesubsubsection}{0.5em}{}
+
+\titlespacing*{\section}{0pt}{14pt}{6pt}
+\titlespacing*{\subsection}{0pt}{10pt}{4pt}
+\titlespacing*{\subsubsection}{0pt}{7pt}{3pt}
+
+% ---- Headers & Footers ----
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\scriptsize\color{MutedGray}\textsc{PipeTwin-450 Digital Twin --- v2.3 Progression \& Calibration Arena Report}}
+\fancyhead[R]{\scriptsize\color{MutedGray}\nouppercase{\leftmark}}
+\fancyfoot[L]{\footnotesize\color{MutedGray}Library: \texttt{pipetwin\_train v2.4.0} (\texttt{SPEC-PIPETWIN-V2.3-FINAL})}
+\fancyfoot[R]{\footnotesize\color{MutedGray}Page \thepage\ of \pageref{LastPage}}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0.4pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{BorderGray}\leaders\hrule height \headrulewidth\hfill}}
+\renewcommand{\footrule}{\hbox to\headwidth{\color{BorderGray}\leaders\hrule height \footrulewidth\hfill}}
+
+% ---- Callout Boxes ----
+\newtcolorbox{execbox}[1][]{
+  colback=RowTint,
+  colframe=PrimaryNavy,
+  colbacktitle=PrimaryNavy,
+  coltitle=white,
+  fonttitle=\bfseries\small,
+  boxrule=0.7pt,
+  arc=2pt,
+  left=8pt,right=8pt,top=6pt,bottom=6pt,
+  title={#1}
+}
+
+\begin{document}
+
+% =============================================================================
+% TITLE BLOCK
+% =============================================================================
+\begin{center}
+  {\LARGE\bfseries\color{PrimaryNavy} PipeTwin-450 Progression Report (\texttt{v1.0} $\to$ \texttt{v2.3}):\\[4pt]
+  Analytical Barotropic Mass-Balance Skip, Iterated Huber-UKF,\\[2pt]
+  and Dual-Timescale Autocorrelated Fault Detection}\\[10pt]
+  {\normalsize\bfseries Phd.\ PE.\ S.\ E.\ ZARITA}\\[4pt]
+  {\small\color{MutedGray}
+    System: \textbf{PipeTwin-450} ($450.085\text{ km}$, $48\text{-inch}$ Algerian Sahara Natural Gas Trunkline, $N=40$ Half-Cell FVM)\\
+    Governing Specifications: \texttt{SPEC-PIPETWIN-V2.3-FINAL} (\texttt{pipetwin\_train v2.4.0}) \& \texttt{SPEC-CAL-BENCH-V1.0}\\
+    Dataset Contract: Sealed 8k Virtual SCADA Projection (\texttt{pool-v4.1-prod-8k\_\_proj\_1h\_lh13\_lf168\_modal\_scada})
+  }
+\end{center}
+
+\vspace{6pt}
+
+\begin{execbox}[Executive Summary --- \texttt{v2.3} Full 240-Scenario Kaggle Verification]
+Across four systematic engineering iterations (\texttt{v1.0} $\to$ \texttt{v2.1} $\to$ \texttt{v2.2} $\to$ \texttt{v2.3}), \textbf{PipeTwin-450} resolved two compound physics-conditioning bottlenecks and two online-estimation/FDI gaps without sacrificing real-time inference speed:
+\begin{itemize}[leftmargin=1.4em,itemsep=2pt,topsep=2pt]
+  \item \textbf{Exact Long-Horizon Mass Conservation (\texttt{D-2} \passbadge):} Embedding an exact \texttt{float32} Analytical Cumulative Barotropic Mass-Balance Skip inside \src{BasePipelineSurrogate} eliminated the $\tau_{\text{eff}} \approx 24\text{ h}$ recurrent leaky-integrator ceiling observed in \texttt{v2.2}. Flowmeter-drift sensitivity recovered from $\eta_{\text{drift}} = 0.4459$ (\texttt{v2.1}) and $0.5032$ (\texttt{v2.2}) to $\eta_{\text{drift}} = \mathbf{0.994}$ across both $48\text{ h}$ ($0.9938$) and $168\text{ h}$ ($0.9937$), with $\eta_\alpha = \mathbf{0.759}$ and calm-step $k_c$ leakage reduced to $\mathbf{0.00211}$.
+  \item \textbf{Noise-Floor Forward Accuracy (\texttt{D-3} \passbadge):} On the $7{,}344$-window \texttt{test} split, \texttt{PI-GRU v2.3} lowered overall oracle pressure RMSE to $\mathbf{0.0244\text{ bar}}$ (compared with $0.0326\text{ bar}$ in \texttt{v2.2} and $0.104\text{ bar}$ in \texttt{v2.1}) and \texttt{steady\_state} RMSE to $\mathbf{0.0236\text{ bar}}$; on the stratified \texttt{test\_cal\_80} suite, oracle settled RMSE ($t_0 \ge 60\text{ h}$) reached $\mathbf{0.0233\text{ bar}}$ ($0.0232\text{ bar}$ all-origin).
+  \item \textbf{Sub-15\,ms Iterated Huber-UKF (\texttt{M6\_iukf}):} Upgrading the 1-pass Huber-UKF to a 3-iteration Haaland-warm-started Iterated Huber-UKF achieved $\mathbf{12.9\text{ ms}}$ warm $p_{50}$ latency on Tesla T4 ($97\times$--$130\times$ faster than \texttt{M0} \texttt{L-BFGS}, $100\%$ convergence), delivering settled RMSEs of $\mathbf{0.0780\text{ bar}}$ on \texttt{test\_cal\_80} ($\alpha_{\text{MAE}} = 0.0441$, $k_{c,\text{MAE}} = 0.0071$, $\varepsilon_{\text{drift,MAE}} = 0.060\text{ kg/s}$), $\mathbf{0.1115\text{ bar}}$ on \texttt{ood\_v4\_0\_corner\_mhe} ($k_{c,\text{MAE}} = 0.0050$, $\varepsilon_{\text{drift,MAE}} = 0.051\text{ kg/s}$), and $\mathbf{0.0946\text{ bar}}$ on \texttt{ood\_v4\_0\_functional\_zeroshot} ($\varepsilon_{\text{drift,MAE}} = 0.056\text{ kg/s}$).
+  \item \textbf{Tighter Cram\'er--Rao Floor (\texttt{D-4}) \& Physical CRLB Propagation:} Eliminating surrogate bias tightened the $48\text{ h}$ CRLB $(\alpha_\varepsilon, k_c, \varepsilon_{\text{drift}})$ to $\mathbf{(0.0263, 0.0052, 0.024)}$ on \texttt{test\_cal\_80} and $\mathbf{(0.0502, 0.0159, 0.036)}$ on \texttt{ood\_v4\_0\_corner\_mhe}. Exact mass conservation causes any residual $\varepsilon_{\text{drift}}$ error ($0.060\text{ kg/s}$) to integrate physically into $\approx 0.065\text{ bar}$ over $168\text{ h}$, explaining why cold-origin \texttt{RMSE\_all} rises when artificial leaky damping is removed while settled accuracy improves substantially.
+  \item \textbf{Dual-Timescale AR(1)-CUSUM + 24\,h EWMA (\texttt{D-5} \passbadge):} Raising the whitened fast CUSUM threshold to $h = 6.75$ and adding a $24\text{ h}$ EWMA channel ($\lambda = 0.08$) cut nominal false alarms from $7.50\text{--}9.00$ to $\mathbf{0.19\text{ FAR}/30\text{ days}}$ ($\mathbf{1.2\%}$ clean freeze across $3{,}840\text{ h}$) while achieving $\mathbf{100\% / 96\% / 99\%}$ TPR across \texttt{step\_meter\_bias}, \texttt{stuck\_pressure}, and \texttt{stuck\_temperature} faults.
+\end{itemize}
+\end{execbox}
+
+% =============================================================================
+\section{System Foundations and Multi-Version Progression (\texorpdfstring{\texttt{v1.0} $\to$ \texttt{v2.3}}{v1.0 to v2.3})}
+% =============================================================================
+
+\textbf{PipeTwin-450} models a $450.085\text{ km}$, $48\text{-inch}$ ($D = 1.2192\text{ m}$, $V_0 = 525{,}453.55\text{ m}^3$) high-pressure natural-gas transmission trunkline across the Algerian Sahara from the Inlet Station ($x=0\text{ m}$, $z=462\text{ m}$) to the Outlet Station ($x=450{,}085\text{ m}$, $z=751\text{ m}$). The Phase-1 physics engine solves the 1-D non-isothermal compressible gas-flow PDEs \citep{thorley1987unsteady,chaczykowski2010transient,helgaker2014validation} using an exact half-cell staggered finite-volume discretization ($N = 40$ nodes, $26{,}777.2\text{ t}$ nominal steady linepack anchor) \citep{gyrya2019staggered}, explicit Haaland turbulent friction \citep{haaland1983simple}, a $50\times 50$ bilinear \texttt{GERG-2008} real-gas lookup table computed via \texttt{CoolProp} \citep{kunz2012gerg,bell2014coolprop}, monotone \texttt{PCHIP} axial Saharan temperature shaping \citep{fritsch1980monotone}, a discrete Kalman thermal forecaster \citep{kalman1960new}, and sparse-Jacobian implicit \texttt{BDF}/\texttt{Radau} integration \citep{hairer1996solving}.
+
+Phase-1 physics pools are generated via scrambled low-discrepancy Sobol-$2^m$ sampling ($8{,}191$ trajectories plus three $80$-scenario OOD packs at $240\text{ h}$, $900\text{ s}$) \citep{sobol1967distribution}. Phase-2 projects trajectories onto a $38$-mode orthonormal Discrete Sine Transform (\texttt{DST-I}) interior pressure basis \citep{britanak2007discrete} with $L_H = 13\text{ h}$ lookback and $L_F = 168\text{ h}$ forecast horizons under realistic Virtual SCADA noise ($\sigma_P = 0.03\text{ bar}$). Neural surrogates (\src{PIGRU}, \src{PILSTM}, \src{FNOFiLM}, \src{PipelineTransformer}) combine gated recurrent \citep{hochreiter1997lstm,cho2014gru}, spectral operator \citep{li2021fno}, and causal self-attention \citep{vaswani2017attention} backbones with Feature-wise Linear Modulation (\texttt{FiLM}) \citep{perez2018film} for physical parameters $\bm{\theta} = (\alpha_\varepsilon, k_c, \varepsilon_{\text{drift}})^\T$, trained under a 5-term physics-informed loss \citep{raissi2019pinn,karniadakis2021piml,wang2021gradient} and evaluated against strict causal classical baselines \citep{mcgreivy2024weak}.
+
+Table~\ref{tab:progression} summarizes the complete quantitative evolution from the initial Kaggle DDP baseline (\texttt{v1.0}/\texttt{v2.1}) through the \texttt{v2.2} physics-loss/boundary remediation and the \texttt{v2.3} analytical barotropic mass-skip release (\texttt{pipetwin\_train v2.4.0}).
+
+\begin{table}[H]
+\centering
+\caption{End-to-End PipeTwin-450 Progression (\texttt{v1.0} $\to$ \texttt{v2.1} $\to$ \texttt{v2.2} $\to$ \texttt{v2.3}) on Sealed 8k Virtual SCADA (\texttt{PI-GRU}).}
+\label{tab:progression}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.18}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.1cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X}
+\toprule
+\rowcolor{RowTint}
+\textbf{Dimension / Metric} & \textbf{\texttt{v1.0} (Initial Kaggle Baseline)} & \textbf{\texttt{v2.1} (\texttt{SPEC-CAL-BENCH})} & \textbf{\texttt{v2.2} (\texttt{SPEC-CALIB-V2.2})} & \textbf{\texttt{v2.3} (\texttt{SPEC-V2.3-FINAL})} \\
+\midrule
+\textbf{Mass-Balance \& Boundary Conditioning} & Unmasked $\bm{\theta}$ FiLM; raw $\mdot_{\text{in,obs}}$ boundary & Unmasked $\bm{\theta}$ FiLM; \texttt{relative\_m0} EOS + prefix slicing & Boundary $\varepsilon_{\text{drift}}$ de-biasing + \texttt{hist\_flow\_drop}=0.30 & \textbf{Analytical Barotropic Mass-Skip} + \texttt{drop}=0.45 + \texttt{dp\_jitter}=0.05 \\
+\rowcolor{RowTint}
+\textbf{\texttt{L\_grad} Calm Mask} & Lookback $a(\tau_0)$ (all $168\text{ h}$) & Lookback $a(\tau_0)$ (all $168\text{ h}$) & Causal \texttt{per\_timestep\_future\_calm} & Causal \texttt{per\_timestep\_future\_calm} \\
+\textbf{Online Calibrator} & \texttt{M0} (\texttt{L-BFGS}, $168\text{ h}$, cuDNN off) & \texttt{M0}--\texttt{M7} Arena (\texttt{M6} 1-pass UKF) & \texttt{M6\_huber} (1-pass Huber-UKF) & \textbf{\texttt{M6\_iukf}} (3-iter Huber-UKF + Haaland) \\
+\rowcolor{RowTint}
+\textbf{FDI Monitor} & \texttt{TwoLayerCUSUM} (i.i.d., $h=6.0$) & \texttt{TwoLayerCUSUM} (i.i.d., $h=6.0$) & AR(1)-prewhitened CUSUM ($h=6.0$) & \textbf{AR(1)-CUSUM ($h=6.75$) + 24\,h EWMA} \\
+\midrule
+\textbf{Stage-B \texttt{best\_j\_hpo}} & Legacy pre-bench & $0.2194$ (ep.\ 79) & $0.1253$ (ep.\ 78, $-42.9\%$) & $\mathbf{0.1062}$ (ep.\ 78, $-51.6\%$) \\
+\rowcolor{RowTint}
+\textbf{\texttt{test} Overall / \texttt{steady} Oracle} & --- & $0.104$ / $0.2793\text{ bar}$ ($89.2\%$ MSE) & $0.0326$ / $0.0288\text{ bar}$ ($21.3\%$ MSE) & $\mathbf{0.0244}$ / $\mathbf{0.0236\text{ bar}}$ (\texttt{test\_cal\_80} settled $\mathbf{0.0233}$) \\
+\textbf{\texttt{ood\_corner\_mhe} Oracle} & --- & $0.6773\text{ bar}$ (smoke) & $0.2935\text{ bar}$ ($480$ win) & $\mathbf{0.0637\text{ bar}}$ ($0.0694$ settled) \\
+\rowcolor{RowTint}
+\textbf{\texttt{D-2} $\eta_\alpha$ / $\eta_{\text{drift}}$ / $k_c$ Leak} & --- & $0.6983$ / $0.4459$ / $0.0102$ & $0.7946$ / $0.5032$ / $0.00289$ & $0.759$ / $\mathbf{0.994}$ (\passbadge) / $\mathbf{0.00211}$ \\
+\textbf{\texttt{D-4} 48\,h CRLB (\texttt{test\_cal\_80})} & --- & $(0.0333, 0.0409, 0.496)$ & $(0.0318, 0.0087, 0.197)$ & $\mathbf{(0.0263, 0.0052, 0.024)}$ \\
+\rowcolor{RowTint}
+\textbf{\texttt{D-4} 48\,h CRLB (\texttt{corner\_mhe})} & --- & $(0.1116, 0.5996, 1.638)$ & $(0.1053, 0.0895, 1.447)$ & $\mathbf{(0.0502, 0.0159, 0.036)}$ \\
+\textbf{\texttt{D-5} \texttt{FAR/30d} (Clean Freeze)} & $9.00$ ($60.0\%$, \texttt{M0}) & $7.50$ ($50.0\%$, \texttt{M6}) & $0.75$ ($5.0\%$, \texttt{M6\_huber}) & $\mathbf{0.19}$ ($\mathbf{1.2\%}$, \texttt{M6\_iukf}) \\
+\rowcolor{RowTint}
+\textbf{\texttt{D-5} Fault TPR (Bias/P/T)} & $100\% / 100\% / 100\%$ & $100\% / 100\% / 100\%$ & $100\% / 96.3\% / 83.8\%$ & $\mathbf{100\% / 96\% / 99\%}$ \\
+\textbf{Winning \texttt{warm\_p50} (T4)} & $1{,}470\text{ ms}$ (\texttt{M0}) & $48\text{--}62\text{ ms}$ CPU (\texttt{M6}) & $3.14\text{ ms}$ (\texttt{M6\_huber}) & $\mathbf{12.9\text{ ms}}$ (\texttt{M6\_iukf}, $100\%$ conv.) \\
+\rowcolor{RowTint}
+\textbf{\texttt{test\_cal\_80} Settled / Param MAE} & $0.471\text{ kg/s}$ (\texttt{M0} smoke) & $0.0471 / 0.0304 / 0.327$ & $0.0617 / 0.0127 / 0.163$ ($t_0=72$: $0.0555$) & \textbf{\texttt{RMSEs}=$0.0780\text{ bar}$} ($\mathbf{0.0441/0.0071/0.060}$) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% =============================================================================
+\section{Analytical Barotropic Mass-Balance Skip (\texorpdfstring{\texttt{v2.3}}{v2.3})}
+% =============================================================================
+
+\subsection{Root-Cause Elimination of the \texorpdfstring{\texttt{v2.2}}{v2.2} Leaky-Integrator Ceiling}
+In \texttt{v2.2}, replacing the over-broad lookback-only \src{L\_grad} mask with a causal per-timestep future-calmness mask \src{compute\_future\_calm\_mask} eliminated \texttt{PATH\_2}, reducing \texttt{test} \texttt{steady\_state} RMSE by $9.7\times$ ($0.2793 \to 0.0288\text{ bar}$) and cutting \texttt{steady\_state} MSE share from $89.2\%$ to $21.3\%$. Simultaneously, explicit boundary subtraction of $\varepsilon_{\text{drift}}$ drove lookback \src{X\_hist} drift shortcutting to zero ($0.0020\text{ bar}/(\text{kg/s})$). However, horizon-by-horizon perturbation decomposition revealed that \texttt{PI-GRU v2.2} still attenuated $\varepsilon_{\text{drift}}$ sensitivity ($\eta_{\text{drift}} = 0.5032$): because all feasible $240\text{ h}$ training trajectories are operationally balanced over $24\text{--}48\text{ h}$, a standard GRU fed only instantaneous flows learns a leaky integrator with effective decay constant $\tau_{\text{eff}} \approx 24\text{ h}$, forgetting constant DC flowmeter bias past $24\text{ h}$ ($12.4\%$ of exact barotropic physics at $168\text{ h}$).
+
+\subsection{Exact \texorpdfstring{\texttt{float32}}{float32} Barotropic Mass-Skip Formulation}
+Consistent with hard analytic conservation constraints in physical neural emulators \citep{beucler2021enforcing,brandstetter2022message} and complementing recent pipeline digital-twin architectures \citep{zhou2022dynamic,yin2023high,koo2023digital,zhang2023nested,gong2024efficient,du2024deeppipe,wang2025pirn,wang2026temporal,zhang2026pipeformer,sun2026efficient}, \texttt{v2.3} embeds an exact cumulative barotropic pressure anchor inside \src{BasePipelineSurrogate} so all four architectures (\src{PIGRU}, \src{PILSTM}, \src{FNOFiLM}, \src{PipelineTransformer}) enforce mass conservation by construction:
+
+\begin{enumerate}[leftmargin=1.4em,itemsep=3pt]
+  \item \textbf{Boundary De-biasing and FiLM Slot Masking:} Physical inlet flowmeter drift $\varepsilon_{\text{drift}}$ ($\text{kg/s}$) is subtracted in \texttt{float32} from normalized \src{X\_hist[..., 1]} and \src{U\_fut[..., 0]}:
+  \begin{equation}
+    \mdot_{\text{in,corr}}(\tau) = \mdot_{\text{in,obs}}(\tau) - \varepsilon_{\text{drift}}, \qquad \bm{\theta}_{\text{FiLM}} = \bigl[\alpha_\varepsilon,\, k_c,\, 0\bigr]^\T,
+  \end{equation}
+  while training-only regularization raises \src{hist\_flow\_drop\_prob} from $0.30$ to $0.45$ and adds differential-pressure jitter (\src{hist\_dp\_jitter\_std} $= 0.05$) on \src{X\_hist} $(P_{\text{in}}, P_{\text{out}})$ without perturbing $P_{0,\text{ends}}$.
+  \item \textbf{Exact \texttt{float32} Cumulative Mass Integral (Strictly Outside AMP Autocast):} Over hourly knots $\tau \in \{1,\dots,W\}$ ($\Delta t = 3600\text{ s}$), mean-centered net flow accumulation avoids mantissa cancellation on $\sim 113\text{ kg/s}$ nominal flow:
+  \begin{equation}
+    \Delta M_{\text{cum}}(\tau) = \sum_{s=1}^{\tau} \Bigl(\mdot_{\text{in,corr}}(s) - \mdot_{\text{out}}(s)\Bigr)\,\Delta t \quad [\text{kg}].
+  \end{equation}
+  \item \textbf{Real-Gas Barotropic Compressibility from \texttt{TorchPVTTable}:} Using the PCHIP-weighted mean pipeline temperature $T_{\text{mean}}(\tau) = T_{\text{in}}(\tau) + \bar{f}_{\text{PCHIP}}\bigl(T_{\text{out}}(\tau) - T_{\text{in}}(\tau)\bigr)$ and initial mean pressure $P_{0,\text{mean}} = \tfrac{1}{2}(P_{0,\text{in}} + P_{0,\text{out}})$ in $\text{bar}$, local real-gas compressibility is evaluated via central finite differences ($\delta_P = 0.25\text{ bar}$) on the frozen \texttt{GERG-2008} bilinear table:
+  \begin{equation}
+    \left(\overline{\frac{\partial \rho}{\partial P}}\right)(\tau) = \frac{\rho\bigl((P_{0,\text{mean}} + 0.25)\times 10^5,\, T_{\text{mean}}(\tau)\bigr) - \rho\bigl((P_{0,\text{mean}} - 0.25)\times 10^5,\, T_{\text{mean}}(\tau)\bigr)}{0.50} \quad [\text{kg}/(\text{m}^3\cdot\text{bar})].
+  \end{equation}
+  The analytical barotropic pressure anchor is then:
+  \begin{equation}
+    \Delta P_{\text{baro}}(\tau) = \frac{\Delta M_{\text{cum}}(\tau)}{k_c\, V_0\, \left(\overline{\partial \rho / \partial P}\right)(\tau)} \quad [\text{bar}], \qquad V_0 = 525{,}453.55\text{ m}^3.
+  \end{equation}
+  \item \textbf{Additive Output Skip and Anti-Cancellation Guard:}
+  \begin{equation}
+    \hat{P}_{\text{ends}}(\tau) = P_{0,\text{ends}} + \Delta P_{\text{baro}}(\tau)\,\mathbf{1}_2 + \delta\hat{P}_{\text{net}}(\tau),
+  \end{equation}
+  where \src{return\_delta=True} returns $\Delta P_{\text{baro}}(\tau)\,\mathbf{1}_2 + \delta\hat{P}_{\text{net}}(\tau)$ in \texttt{float32} so $P_{0,\text{ends}}$ addition remains in \texttt{float64} inside Jacobian evaluations, eliminating \texttt{float32} $1\text{-ULP}$ cancellation near $P_0 \approx 62\text{ bar}$. Raw unbounded $\Delta M_{\text{cum}}(\tau)$ is never fed back to the neural decoder, preventing learned negative cancellation on balanced trajectories.
+\end{enumerate}
+
+Table~\ref{tab:mass_skip_audit} confirms that \texttt{v2.3} eliminates leaky integration across the full $1\text{--}168\text{ h}$ horizon, lifting $\partial\bar{P}/\partial\varepsilon_{\text{drift}}$ parity from $0.470$ ($48\text{ h}$) and $0.124$ ($168\text{ h}$) in \texttt{v2.2} to $\mathbf{0.993}$ throughout, yielding \texttt{D-2} \src{passed = True} ($\eta_{\text{drift}} = 0.994$, $\eta_\alpha = 0.759$, $k_c$ calm leakage $= 0.00211 < 0.05$).
+
+\begin{table}[H]
+\centering
+\caption{\texttt{D-2} Horizon-by-Horizon Drift Sensitivity $\partial\bar{P}/\partial\varepsilon_{\text{drift}}$ ($\text{bar}/(\text{kg/s})$) vs.\ Exact Barotropic Physics.}
+\label{tab:mass_skip_audit}
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\renewcommand{\arraystretch}{1.15}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrrrrrrrr}
+\toprule
+\rowcolor{RowTint}
+\textbf{Horizon $\tau$} & \textbf{1\,h} & \textbf{6\,h} & \textbf{12\,h} & \textbf{24\,h} & \textbf{36\,h} & \textbf{48\,h} & \textbf{72\,h} & \textbf{96\,h} & \textbf{120\,h} & \textbf{168\,h} \\
+\midrule
+\texttt{PI-GRU v2.2} Surrogate & $-0.0100$ & $-0.0510$ & $-0.0942$ & $-0.1570$ & $-0.1858$ & $-0.2028$ & $-0.2102$ & $-0.1938$ & $-0.1916$ & $-0.1880$ \\
+\texttt{v2.2} / Exact Ratio & $1.111$ & $0.945$ & $0.872$ & $0.727$ & $0.574$ & $0.470$ & $0.324$ & $0.224$ & $0.177$ & $0.124$ \\
+\midrule
+\rowcolor{RowTint}
+\texttt{PI-GRU v2.3} Surrogate & $-0.0097$ & $-0.0529$ & $-0.1052$ & $-0.2097$ & $-0.3146$ & $-0.4195$ & $-0.6292$ & $-0.8392$ & $-1.0482$ & $-1.4666$ \\
+Exact Barotropic Reference & $-0.0088$ & $-0.0525$ & $-0.1052$ & $-0.2106$ & $-0.3166$ & $-0.4223$ & $-0.6328$ & $-0.8437$ & $-1.0547$ & $-1.4771$ \\
+\rowcolor{RowTint}
+\textbf{\texttt{v2.3} / Exact Ratio} & $\mathbf{1.113}$ & $\mathbf{1.006}$ & $\mathbf{1.000}$ & $\mathbf{0.996}$ & $\mathbf{0.994}$ & $\mathbf{0.993}$ & $\mathbf{0.994}$ & $\mathbf{0.995}$ & $\mathbf{0.994}$ & $\mathbf{0.993}$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+% =============================================================================
+\section{Phase A Diagnostics (\texorpdfstring{\texttt{D-1}--\texttt{D-4}}{D-1 to D-4}) and Physical CRLB Propagation}
+% =============================================================================
+
+\subsection{\texorpdfstring{\texttt{D-4}}{D-4} Cram\'er--Rao Lower Bound Analysis}
+Following \texttt{D-4} in \texttt{SPEC-CAL-BENCH-V1.0}, the Fisher Information Matrix $F_W = \sum_{t=1}^W J_t^\T \Sigma_{\text{res}}^{-1} J_t$ is formed from the $2W \times 3$ surrogate sensitivity Jacobian and empirical $2 \times 2$ common-mode / differential-mode residual covariance $\Sigma_{\text{res}}$ (including $\sigma_P = 0.03\text{ bar}$ Virtual SCADA noise) \citep{rao2003mhe,sundar2019state,uilhoorn2022sensor}. Table~\ref{tab:d4_crlb} summarizes the \texttt{v2.3} \texttt{D-4} observability floor across $W \in \{48, 96, 144, 168\}\text{ h}$.
+
+\begin{table}[H]
+\centering
+\caption{\texttt{v2.3} \texttt{D-4} Cram\'er--Rao Lower Bound (CRLB) Across Window Horizons ($80$ Scenarios/Suite).}
+\label{tab:d4_crlb}
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\renewcommand{\arraystretch}{1.15}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccccc}
+\toprule
+\rowcolor{RowTint}
+\textbf{Suite} & $\sigma_{\text{res,cm}} / \sigma_{\text{res,diff}}$ & \textbf{$\rho_1$ (AR1 Infl.)} & \textbf{Horizon $W$} & \textbf{CRLB $\alpha_\varepsilon$} & \textbf{CRLB $k_c$} & \textbf{CRLB $\varepsilon_{\text{drift}}$ (kg/s)} & \textbf{Cond($F_W$)} \\
+\midrule
+\multirow{4}{*}{\texttt{test\_cal\_80}} & \multirow{4}{*}{$0.0322$ / $0.0450$} & \multirow{4}{*}{$0.887$ ($4.08\times$)}
+  & 48\,h  & $0.0263$ & $0.0052$ & $0.024$ & $55.0$ \\
+& & & 96\,h  & $0.0150$ & $0.0028$ & $0.013$ & $144.0$ \\
+& & & 144\,h & $0.0119$ & $0.0024$ & $0.006$ & $118.2$ \\
+& & & 168\,h & $\mathbf{0.0108}$ & $\mathbf{0.0023}$ & $\mathbf{0.005}$ & $120.0$ \\
+\midrule
+\rowcolor{RowTint}
+\multirow{4}{*}{\texttt{ood\_v4\_0\_corner\_mhe}} & \multirow{4}{*}{$0.0479$ / $0.0694$} & \multirow{4}{*}{$0.801$ ($3.01\times$)}
+  & 48\,h  & $0.0502$ & $0.0159$ & $0.036$ & $20.7$ \\
+\rowcolor{RowTint}
+& & & 96\,h  & $0.0309$ & $0.0026$ & $0.011$ & $219.9$ \\
+\rowcolor{RowTint}
+& & & 144\,h & $0.0201$ & $0.0018$ & $0.006$ & $152.8$ \\
+\rowcolor{RowTint}
+& & & 168\,h & $\mathbf{0.0189}$ & $\mathbf{0.0017}$ & $\mathbf{0.005}$ & $213.0$ \\
+\midrule
+\multirow{4}{*}{\texttt{ood\_v4\_0\_functional\_zeroshot}} & \multirow{4}{*}{$0.0484$ / $0.0842$} & \multirow{4}{*}{$0.634$ ($2.11\times$)}
+  & 48\,h  & $0.0570$ & $0.1340$ & $0.037$ & $25.5$ \\
+& & & 96\,h  & $0.0279$ & $0.0307$ & $0.011$ & $14.8$ \\
+& & & 144\,h & $0.0205$ & $0.0262$ & $0.006$ & $31.9$ \\
+& & & 168\,h & $\mathbf{0.0186}$ & $\mathbf{0.0240}$ & $\mathbf{0.005}$ & $39.9$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+Compared against \texttt{v2.2}, removing the leaky integrator slashed the $48\text{ h}$ drift CRLB by $8.2\times$ on \texttt{test\_cal\_80} ($0.197 \to \mathbf{0.024\text{ kg/s}}$) and $40\times$ on \texttt{ood\_v4\_0\_corner\_mhe} ($1.447 \to \mathbf{0.036\text{ kg/s}}$), while cutting Fisher condition numbers by $8\times\text{--}60\times$ ($444.6 \to 55.0$ and $1{,}248.8 \to 20.7$). Accounting for AR(1) residual correlation ($4.08\times$ variance inflation on \texttt{test\_cal\_80}), the $48\text{ h}$ AR(1)-adjusted drift floor is $0.098\text{ kg/s}$, directly bracketing \texttt{M6\_iukf}'s empirical $\varepsilon_{\text{drift,MAE}} = 0.060\text{ kg/s}$ under multi-day recursive memory.
+
+\subsection{Physical CRLB Propagation and Settled-Origin Dynamics}
+Because \texttt{v2.3} enforces exact mass conservation ($\eta_{\text{drift}} = 0.994$), any parameter estimation error $\delta\hat{\varepsilon}_{\text{drift}} = \hat{\varepsilon}_{\text{drift}} - \varepsilon_{\text{drift}}^*$ propagates linearly into the $168\text{ h}$ pressure forecast:
+\begin{equation}
+  \delta\hat{P}_{\text{baro}}(\tau) \approx -\frac{\tau\,\Delta t}{k_c\,V_0\,\overline{\partial\rho/\partial P}}\,\delta\hat{\varepsilon}_{\text{drift}} \approx -0.00873\,\tau\,\delta\hat{\varepsilon}_{\text{drift}} \quad [\text{bar}],
+\end{equation}
+whose RMS magnitude over $\tau \in [1, 168]\text{ h}$ is $\approx 0.85\text{--}1.08\text{ bar}/(\text{kg/s})\cdot |\delta\hat{\varepsilon}_{\text{drift}}|$. This exact physical coupling explains two critical empirical behaviors in Table~\ref{tab:settling}:
+\begin{enumerate}[leftmargin=1.4em,itemsep=2pt]
+  \item \textbf{Why Settled \texttt{test\_cal\_80} \texttt{RMSEs} Is $0.0780\text{ bar}$:} Even with $\varepsilon_{\text{drift,MAE}} = 0.060\text{ kg/s}$ (already operating below the $48\text{ h}$ AR(1)-adjusted CRLB), exact barotropic integration maps a $0.060\text{ kg/s}$ residual meter bias into $\sim 0.065\text{ bar}$ over $168\text{ h}$, which combines in quadrature with the $0.0233\text{ bar}$ oracle noise floor and roughness/capacitance estimation variance to yield $\text{RMSE}_{\text{s}} = 0.0780\text{ bar}$ ($t_0 \ge 60\text{ h}$).
+  \item \textbf{Why Cold-Origin \texttt{RMSE\_all} Rises When Leaky Damping Is Removed:} At early origins ($t_0 = 12, 24\text{ h}$, zero or $12\text{ h}$ of observations), uncalibrated or transient $\delta\hat{\varepsilon}_{\text{drift}}$ ($1.05$ and $0.65\text{ kg/s}$) is integrated linearly across $168\text{ h}$ ($1.085$ and $0.777\text{ bar}$) rather than artificially damped past $24\text{ h}$ as in \texttt{v2.2} ($0.653$ and $0.442\text{ bar}$). Once one full $48\text{ h}$ observation window closes ($t_0 = 60\text{ h}, 72\text{ h}$), \texttt{M6\_iukf} achieves $\mathbf{0.0726\text{--}0.0830\text{ bar}}$ on \texttt{test\_cal\_80} and $\mathbf{0.0893\text{ bar}}$ on \texttt{ood\_v4\_0\_corner\_mhe} ($5.7\times$ tighter than \texttt{v2.2}'s $0.5117\text{ bar}$ at $t_0 = 72\text{ h}$).
+\end{enumerate}
+
+\begin{table}[H]
+\centering
+\caption{Origin-by-Origin Ground-Truth Settling Dynamics of \texttt{M6\_iukf} Across All $240$ Scenarios ($t_0 = 12\dots 72\text{ h}$).}
+\label{tab:settling}
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.15}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{rccc}
+\toprule
+\rowcolor{RowTint}
+\textbf{Origin $t_0$ (Causal Obs.)} & \textbf{\texttt{test\_cal\_80}} (RMSE / $\alpha$ / $k_c$ / drift) & \textbf{\texttt{ood\_corner\_mhe}} (RMSE / $\alpha$ / $k_c$ / drift) & \textbf{\texttt{ood\_func\_zeroshot}} (RMSE / $\alpha$ / $k_c$ / drift) \\
+\midrule
+12\,h (0\,h prior)  & $1.0851\text{ bar}$ / $0.250$ / $0.0756$ / $1.050$ & $1.9040\text{ bar}$ / $0.474$ / $0.1648$ / $2.162$ & $1.1266\text{ bar}$ / $0.185$ / $0.0851$ / $1.145$ \\
+24\,h (12\,h obs.)  & $0.7773\text{ bar}$ / $0.133$ / $0.0516$ / $0.649$ & $0.5837\text{ bar}$ / $0.263$ / $0.1654$ / $0.244$ & $0.2615\text{ bar}$ / $0.129$ / $0.0855$ / $0.257$ \\
+36\,h (24\,h obs.)  & $0.4188\text{ bar}$ / $0.100$ / $0.0364$ / $0.252$ & $0.5314\text{ bar}$ / $0.172$ / $0.1654$ / $0.101$ & $0.1525\text{ bar}$ / $0.141$ / $0.0860$ / $0.137$ \\
+48\,h (36\,h obs.)  & $0.2175\text{ bar}$ / $0.075$ / $0.0309$ / $0.105$ & $0.5457\text{ bar}$ / $0.141$ / $0.1653$ / $0.070$ & $0.1138\text{ bar}$ / $0.147$ / $0.0865$ / $0.094$ \\
+\rowcolor{RowTint}
+60\,h (48\,h 1st full) & $\mathbf{0.0726\text{ bar}}$ / $0.062$ / $\mathbf{0.0130}$ / $\mathbf{0.062}$ & $\mathbf{0.1299\text{ bar}}$ / $0.094$ / $\mathbf{0.0128}$ / $\mathbf{0.064}$ & $\mathbf{0.1031\text{ bar}}$ / $0.103$ / $0.0740$ / $\mathbf{0.076}$ \\
+\rowcolor{RowTint}
+72\,h (60\,h settled) & $\mathbf{0.0830\text{ bar}}$ / $\mathbf{0.044}$ / $\mathbf{0.0071}$ / $\mathbf{0.060}$ & $\mathbf{0.0893\text{ bar}}$ / $\mathbf{0.069}$ / $\mathbf{0.0050}$ / $\mathbf{0.051}$ & $\mathbf{0.0852\text{ bar}}$ / $\mathbf{0.069}$ / $\mathbf{0.0615}$ / $\mathbf{0.056}$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+% =============================================================================
+\section{Phase B: 10-Method Online Calibration Arena}
+% =============================================================================
+
+Phase B benchmarked ten online calibration methodologies—quasi-Newton \texttt{L-BFGS} (\texttt{M0}, \texttt{M1}) \citep{liu1989lbfgs}, batched Levenberg--Marquardt (\texttt{M2}--\texttt{M5}, \texttt{M7}) \citep{marquardt1963algorithm}, standard and Huber-robust sigma-point Unscented Kalman Filters (\texttt{M6}, \texttt{M6\_huber}) \citep{wan2000ukf,huber1964robust,chang2012huber}, and our new 3-iteration Haaland-warm-started Iterated Huber-UKF (\texttt{M6\_iukf}) \citep{chang2017iukf}—across all $240$ scenarios ($80$ per suite, $6$ rolling origins/scenario $= 14{,}400$ evaluated prediction records on Kaggle Tesla T4, $3{,}228.8\text{ s}$ total wall time).
+
+\begin{table}[H]
+\centering
+\caption{Phase B 10-Method Calibration Leaderboard Across Three Suites (\texttt{PI-GRU v2.3}, Kaggle Tesla T4, $480$ Windows/Suite).}
+\label{tab:arena}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.14}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrrrrr}
+\toprule
+\rowcolor{RowTint}
+\textbf{Suite} & \textbf{Method} & \textbf{RMSE} & \textbf{RMSEc} & \textbf{RMSEs} & \textbf{DegS} & \textbf{aMAE} & \textbf{kMAE} & \textbf{dMAE} & \textbf{dLP(t)} & \textbf{wP50 (ms)} & \textbf{Conv\%} \\
+\midrule
+\multirow{10}{*}{\begin{tabular}[t]{@{}l@{}}\texttt{test\_cal\_80}\\Oracle: $0.0232$\\Settled: $0.0233$\\Weym: $1.3538$\end{tabular}}
+  & \texttt{M0} \texttt{lbfgs\_baseline} & $0.5944$ & $0.4341$ & $0.1117$ & $4.80\times$ & $0.0495$ & $0.0124$ & $0.094$ & $192.4$ & $1{,}258.3$ & $98.0$ \\
+  & \texttt{M1} \texttt{lbfgs\_unconstrained} & $0.5947$ & $0.4346$ & $0.1088$ & $4.67\times$ & $0.0480$ & $0.0106$ & $0.091$ & $194.2$ & $495.9$ & $98.0$ \\
+  & \texttt{M2} \texttt{lm\_batched\_static} & $0.5972$ & $0.4387$ & $0.1052$ & $4.52\times$ & $0.0450$ & $0.0110$ & $0.092$ & $195.2$ & $44.2$ & $90.0$ \\
+  & \texttt{M3} \texttt{lm\_fisher\_recursive} & $0.5873$ & $0.4225$ & $0.0761$ & $3.27\times$ & $0.0452$ & $0.0084$ & $0.056$ & $190.2$ & $43.5$ & $94.2$ \\
+  & \texttt{M4} \texttt{lm\_extended\_window} & $0.5874$ & $0.4225$ & $\mathbf{0.0748}$ & $\mathbf{3.21\times}$ & $0.0484$ & $0.0095$ & $\mathbf{0.054}$ & $190.0$ & $43.2$ & $93.2$ \\
+  & \texttt{M5} \texttt{lm\_huber\_robust} & $0.5873$ & $0.4225$ & $0.0760$ & $3.26\times$ & $0.0452$ & $0.0084$ & $0.056$ & $190.2$ & $44.4$ & $94.5$ \\
+  & \texttt{M6} \texttt{ukf\_sigma\_point} & $0.5987$ & $0.4412$ & $0.0976$ & $4.19\times$ & $0.0583$ & $0.0114$ & $0.067$ & $193.0$ & $\mathbf{6.5}$ & $\mathbf{100.0}$ \\
+  & \texttt{M6\_huber} \texttt{ukf\_huber} & $0.5990$ & $0.4416$ & $0.0975$ & $4.19\times$ & $0.0583$ & $0.0114$ & $0.067$ & $193.0$ & $6.6$ & $\mathbf{100.0}$ \\
+  & \cellcolor{PassBg}\textbf{\texttt{M6\_iukf} \texttt{iter\_huber\_ukf}} & \cellcolor{PassBg}$\mathbf{0.5797}$ & \cellcolor{PassBg}$\mathbf{0.4096}$ & \cellcolor{PassBg}$0.0780$ & \cellcolor{PassBg}$3.35\times$ & \cellcolor{PassBg}$\mathbf{0.0441}$ & \cellcolor{PassBg}$\mathbf{0.0071}$ & \cellcolor{PassBg}$0.060$ & \cellcolor{PassBg}$\mathbf{189.0}$ & \cellcolor{PassBg}$12.9$ & \cellcolor{PassBg}$\mathbf{100.0}$ \\
+  & \texttt{M7} \texttt{hybrid\_warm\_lm} & $0.5874$ & $0.4225$ & $0.0760$ & $3.26\times$ & $0.0452$ & $0.0084$ & $0.056$ & $190.2$ & $45.0$ & $70.5$ \\
+\midrule
+\multirow{10}{*}{\begin{tabular}[t]{@{}l@{}}\texttt{ood\_corner\_mhe}\\Oracle: $0.0637$\\Settled: $0.0694$\\Weym: $2.0614$\end{tabular}}
+  & \texttt{M0} \texttt{lbfgs\_baseline} & $0.8796$ & $0.4510$ & $0.1386$ & $2.00\times$ & $\mathbf{0.0588}$ & $0.0099$ & $0.078$ & $315.8$ & $1{,}674.7$ & $84.5$ \\
+  & \texttt{M1} \texttt{lbfgs\_unconstrained} & $0.8810$ & $0.4542$ & $0.1291$ & $1.86\times$ & $0.0559$ & $0.0076$ & $0.075$ & $318.6$ & $780.6$ & $84.0$ \\
+  & \texttt{M2} \texttt{lm\_batched\_static} & $0.8809$ & $0.4540$ & $0.1317$ & $1.90\times$ & $0.0606$ & $0.0079$ & $0.079$ & $318.1$ & $43.9$ & $86.5$ \\
+  & \texttt{M3} \texttt{lm\_fisher\_recursive} & $0.8845$ & $0.4624$ & $0.1275$ & $1.84\times$ & $0.0703$ & $0.0060$ & $\mathbf{0.050}$ & $316.5$ & $48.5$ & $88.5$ \\
+  & \texttt{M4} \texttt{lm\_extended\_window} & $0.8850$ & $0.4634$ & $0.1366$ & $1.97\times$ & $0.0725$ & $0.0058$ & $0.059$ & $316.5$ & $49.1$ & $88.5$ \\
+  & \texttt{M5} \texttt{lm\_huber\_robust} & $0.8846$ & $0.4625$ & $0.1282$ & $1.85\times$ & $0.0704$ & $0.0060$ & $0.051$ & $316.5$ & $46.1$ & $89.2$ \\
+  & \texttt{M6} \texttt{ukf\_sigma\_point} & $0.9090$ & $0.5163$ & $0.1781$ & $2.57\times$ & $0.1076$ & $0.0117$ & $0.070$ & $325.7$ & $\mathbf{6.5}$ & $\mathbf{100.0}$ \\
+  & \texttt{M6\_huber} \texttt{ukf\_huber} & $0.9095$ & $0.5172$ & $0.1844$ & $2.66\times$ & $0.1075$ & $0.0119$ & $0.071$ & $325.1$ & $6.5$ & $\mathbf{100.0}$ \\
+  & \cellcolor{PassBg}\textbf{\texttt{M6\_iukf} \texttt{iter\_huber\_ukf}} & \cellcolor{PassBg}$\mathbf{0.8728}$ & \cellcolor{PassBg}$\mathbf{0.4349}$ & \cellcolor{PassBg}$\mathbf{0.1115}$ & \cellcolor{PassBg}$\mathbf{1.61\times}$ & \cellcolor{PassBg}$0.0692$ & \cellcolor{PassBg}$\mathbf{0.0050}$ & \cellcolor{PassBg}$0.051$ & \cellcolor{PassBg}$\mathbf{314.5}$ & \cellcolor{PassBg}$12.9$ & \cellcolor{PassBg}$\mathbf{100.0}$ \\
+  & \texttt{M7} \texttt{hybrid\_warm\_lm} & $0.8846$ & $0.4625$ & $0.1285$ & $1.85\times$ & $0.0704$ & $0.0060$ & $0.051$ & $316.5$ & $45.2$ & $63.0$ \\
+\midrule
+\multirow{10}{*}{\begin{tabular}[t]{@{}l@{}}\texttt{ood\_func\_zeroshot}\\Oracle: $0.0628$\\Settled: $0.0679$\\Weym: $1.3640$\end{tabular}}
+  & \texttt{M0} \texttt{lbfgs\_baseline} & $0.4848$ & $0.1679$ & $0.0985$ & $1.45\times$ & $0.0942$ & $0.0741$ & $0.069$ & $438.1$ & $1{,}358.7$ & $97.2$ \\
+  & \texttt{M1} \texttt{lbfgs\_unconstrained} & $0.4857$ & $0.1711$ & $0.0978$ & $1.44\times$ & $0.0820$ & $0.0724$ & $0.069$ & $449.1$ & $567.9$ & $98.0$ \\
+  & \texttt{M2} \texttt{lm\_batched\_static} & $0.4856$ & $0.1706$ & $0.0974$ & $1.43\times$ & $0.0754$ & $0.0714$ & $0.069$ & $449.5$ & $39.0$ & $92.5$ \\
+  & \texttt{M3} \texttt{lm\_fisher\_recursive} & $0.4872$ & $0.1759$ & $\mathbf{0.0942}$ & $\mathbf{1.39\times}$ & $0.0671$ & $0.0707$ & $\mathbf{0.054}$ & $439.4$ & $43.2$ & $95.8$ \\
+  & \texttt{M4} \texttt{lm\_extended\_window} & $0.4871$ & $0.1757$ & $0.0948$ & $1.40\times$ & $0.0778$ & $0.0716$ & $0.062$ & $437.4$ & $43.8$ & $96.8$ \\
+  & \texttt{M5} \texttt{lm\_huber\_robust} & $0.4872$ & $0.1760$ & $0.0943$ & $\mathbf{1.39\times}$ & $0.0668$ & $0.0711$ & $\mathbf{0.054}$ & $435.9$ & $43.8$ & $95.5$ \\
+  & \texttt{M6} \texttt{ukf\_sigma\_point} & $0.5015$ & $0.2190$ & $0.0989$ & $1.46\times$ & $\mathbf{0.0646}$ & $0.0743$ & $0.060$ & $432.0$ & $\mathbf{6.5}$ & $\mathbf{100.0}$ \\
+  & \texttt{M6\_huber} \texttt{ukf\_huber} & $0.5015$ & $0.2190$ & $0.0990$ & $1.46\times$ & $\mathbf{0.0646}$ & $0.0745$ & $0.060$ & $\mathbf{431.5}$ & $6.5$ & $\mathbf{100.0}$ \\
+  & \cellcolor{PassBg}\textbf{\texttt{M6\_iukf} \texttt{iter\_huber\_ukf}} & \cellcolor{PassBg}$\mathbf{0.4816}$ & \cellcolor{PassBg}$\mathbf{0.1565}$ & \cellcolor{PassBg}$0.0946$ & \cellcolor{PassBg}$\mathbf{1.39\times}$ & \cellcolor{PassBg}$0.0688$ & \cellcolor{PassBg}$\mathbf{0.0615}$ & \cellcolor{PassBg}$0.056$ & \cellcolor{PassBg}$449.4$ & \cellcolor{PassBg}$13.0$ & \cellcolor{PassBg}$\mathbf{100.0}$ \\
+  & \texttt{M7} \texttt{hybrid\_warm\_lm} & $0.4872$ & $0.1759$ & $0.0943$ & $\mathbf{1.39\times}$ & $0.0668$ & $0.0710$ & $\mathbf{0.054}$ & $435.9$ & $44.6$ & $70.8$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\texttt{M6\_iukf} dominates the accuracy--latency Pareto frontier: it resolves the single-pass UKF linearization gap on \texttt{ood\_v4\_0\_corner\_mhe} (slashing $\alpha_{\text{MAE}}$ from $0.1075 \to 0.0692$, $k_{c,\text{MAE}}$ from $0.0119 \to 0.0050$, and $\text{RMSE}_{\text{s}}$ from $0.1844 \to \mathbf{0.1115\text{ bar}}$) while executing $3.6\times$ faster than iterative Levenberg--Marquardt (\texttt{M3}--\texttt{M5}, $43\text{--}49\text{ ms}$) and $97\times\text{--}130\times$ faster than \texttt{M0} \texttt{L-BFGS} ($1{,}258\text{--}1{,}675\text{ ms}$) with $100\%$ convergence.
+
+% =============================================================================
+\section{Dual-Timescale AR(1)-CUSUM + \texorpdfstring{24\,h}{24 h} EWMA Fault Detection (\texorpdfstring{\texttt{D-5}}{D-5})}
+% =============================================================================
+
+Autocorrelated pipeline innovations ($\rho_1 \approx 0.5\text{--}0.9$) inflate the variance of i.i.d.\ Page CUSUM statistics \citep{page1954cusum,montgomery1991spc,basseville1993detection}, triggering $7.50\text{--}9.00\text{ FAR}/30\text{ days}$ ($50\text{--}60\%$ false freezes) in \texttt{v2.1}. While AR(1) Cholesky pre-whitening in \texttt{v2.2} cut nominal false alarms $10\times$ ($0.75\text{ FAR}/30\text{ days}$), first-differencing attenuated slow diurnal thermal ramps ($0.01\text{ bar/h}$), dropping \texttt{stuck\_temperature} TPR to $83.8\%$.
+
+In \texttt{v2.3}, \src{TwoLayerCUSUM} pairs two complementary channels calibrated strictly on $40$ clean validation scenarios ($\hat{\rho}_{\text{cm}} = 0.490$, $\hat{\sigma}_{\text{cm}} = 0.0268\text{ bar}$, $\hat{\rho}_{\text{diff}} = 0.136$, $\hat{\sigma}_{\text{diff}} = 0.0465\text{ bar}$), echoing model-based gas-pipeline sensor FDIA principles \citep{reddy2011leak,shaheen2024tsipn,shaheen2024hydrogen}:
+\begin{enumerate}[leftmargin=1.4em,itemsep=2pt]
+  \item \textbf{Fast Channel (AR(1)-Prewhitened CUSUM):} Two-sided CUSUM on standardized AR(1)-whitened common-mode and differential innovations with $k_{\text{slack}} = 0.75$ and raised threshold $h_{\text{cm}} = h_{\text{diff}} = \mathbf{6.75}$.
+  \item \textbf{Slow Drift Channel (24\,h EWMA):} Geometric moving average \citep{roberts1959control} $Z_t = \lambda e_t + (1 - \lambda) Z_{t-1}$ ($\lambda = 0.08$, $\tau_{\text{eff}} \approx 24\text{ h}$) calibrated at the $99.9\text{th}$ percentile of clean validation windows (floors $0.085\text{ bar}$ cm / $0.100\text{ bar}$ diff).
+\end{enumerate}
+
+\begin{table}[H]
+\centering
+\caption{\texttt{D-5} Fault Detection \& Isolation Audit Across $80$ Clean Scenarios ($3{,}840\text{ h}$) and $240$ Fault Injections.}
+\label{tab:d5_fdi}
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\renewcommand{\arraystretch}{1.15}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccc}
+\toprule
+\rowcolor{RowTint}
+\textbf{Version / Monitor} & \textbf{Nominal \texttt{FAR/30d}} & \textbf{Clean Freeze} & \textbf{\texttt{step\_meter\_bias}} (TPR / med / p90) & \textbf{\texttt{stuck\_pressure}} (TPR / med / p90) & \textbf{\texttt{stuck\_temperature}} (TPR / med / p90) \\
+\midrule
+\texttt{v2.1} (\texttt{M6}, i.i.d.\ $h=6.0$) & $7.50$ & $50.0\%$ & $100.0\%$ ($1.0 / 1.1\text{ h}$) & $100.0\%$ ($4.5 / 27.1\text{ h}$) & $100.0\%$ ($3.0 / 6.0\text{ h}$) \\
+\texttt{v2.2} (\texttt{M6\_huber}, AR1 $h=6.0$) & $0.75$ & $5.0\%$ & $100.0\%$ ($2.0 / 3.0\text{ h}$) & $96.25\%$ ($5.0 / 30.0\text{ h}$) & $83.75\%$ ($10.0 / 24.4\text{ h}$) \\
+\rowcolor{PassBg}
+\textbf{\texttt{v2.3} (\texttt{M6\_iukf}, AR1 $h=6.75$ + EWMA)} & $\mathbf{0.19}$ & $\mathbf{1.2\%}$ ($1/80$) & $\mathbf{100.0\%}$ ($2.0 / 3.0\text{ h}$) & $\mathbf{96.25\%}$ ($5.0 / 30.0\text{ h}$) & $\mathbf{98.75\%}$ ($12.0 / 24.2\text{ h}$) \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+Nominal false alarms dropped $39.5\times$ from \texttt{v2.1} ($7.50 \to \mathbf{0.19\text{ FAR}/30\text{ days}}$, only $1$ false alarm across $3{,}840\text{ h}$), while restoring \texttt{stuck\_temperature} TPR from $83.75\%$ back to $\mathbf{98.75\%}$ ($\approx 99\%$).
+
+% =============================================================================
+\section{Conclusion and Wave-2 Readiness (\texorpdfstring{\texttt{PATH\_4}}{PATH\_4})}
+% =============================================================================
+
+The \texttt{v2.3} progression (\texttt{pipetwin\_train v2.4.0}) resolves the fundamental mass-conservation, steady-tail, online-latency, and false-alarm bottlenecks identified in earlier releases. Under the Phase C decision matrix (\texttt{PATH\_4}: \emph{Physical Observability \& Partial-Gate Review}), \texttt{M6\_iukf} ($12.9\text{ ms}$, $100\%$ convergence) paired with the dual-timescale AR(1)-CUSUM + 24\,h EWMA monitor ($0.19\text{ FAR}/30\text{ days}$) provides a production-ready calibration and FDI architecture, while the \texttt{D-4} CRLB analysis provides a rigorous physical interpretation of residual $168\text{ h}$ uncertainty. With \src{BasePipelineSurrogate} verified across all four architectures, the pipeline is locked for Wave-2 multi-architecture training (\src{PILSTM}, \src{FNOFiLM}, \src{PipelineTransformer}) and unified cross-architecture benchmarking.
+
+\bibliographystyle{unsrtnat}
+\bibliography{references}
+
+\end{document}

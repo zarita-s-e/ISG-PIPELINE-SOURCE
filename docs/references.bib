@@ -1,0 +1,555 @@
+% ==============================================================================
+% PipeTwin-450 Curated Literature Bibliography (49 Verified Entries)
+% Pillars: I   (Hydraulics, Real-Gas EOS, Thermal & Stiff Numerics: 10)
+%          II  (Gas Pipeline Digital Twins, Hybrid Surrogates & Benchmarks: 10)
+%          III (SciML Architectures, Conditioning, Conservation & QMC/DST: 13)
+%          IV  (Online Calibration, MHE, LM/L-BFGS, Huber-UKF & IUKF: 9)
+%          V   (Fault Detection, CUSUM/EWMA, Autocorrelated SPC & Sensor FDI: 7)
+% Sources: 45 cornerstone entries from bibliography_pdfs/references.bib
+%          + 4 verified entries (zhou2022dynamic, zhang2023nested,
+%            wang2026temporal, shaheen2024hydrogen) from references_full_192.bib
+% ==============================================================================
+
+% --- PILLAR I: TRANSIENT GAS PIPELINE HYDRAULICS, REAL-GAS EOS, THERMAL & NUMERICAL FOUNDATIONS (10) ---
+
+@article{haaland1983simple,
+  author  = {Haaland, S. E.},
+  title   = {Simple and Explicit Formulas for the Friction Factor in Turbulent Pipe Flow},
+  journal = {Journal of Fluids Engineering},
+  year    = {1983},
+  volume  = {105},
+  number  = {1},
+  pages   = {89--90},
+  doi     = {10.1115/1.3240948}
+}
+
+@article{thorley1987unsteady,
+  author  = {Thorley, A. R. D. and Tiley, C. H.},
+  title   = {Unsteady and transient flow of compressible fluids in pipelines---a review of theoretical and some experimental studies},
+  journal = {International Journal of Heat and Fluid Flow},
+  year    = {1987},
+  volume  = {8},
+  number  = {1},
+  pages   = {3--15},
+  doi     = {10.1016/0142-727X(87)90044-0}
+}
+
+@article{chaczykowski2010transient,
+  author  = {Chaczykowski, Maciej},
+  title   = {Transient flow in natural gas pipeline -- {The} effect of pipeline thermal model},
+  journal = {Applied Mathematical Modelling},
+  year    = {2010},
+  volume  = {34},
+  number  = {4},
+  pages   = {1051--1067},
+  doi     = {10.1016/j.apm.2009.07.017}
+}
+
+@article{kunz2012gerg,
+  author  = {Kunz, O. and Wagner, W.},
+  title   = {The {GERG-2008} Wide-Range Equation of State for Natural Gases and Other Mixtures: An Expansion of {GERG-2004}},
+  journal = {Journal of Chemical \& Engineering Data},
+  year    = {2012},
+  volume  = {57},
+  number  = {11},
+  pages   = {3032--3091},
+  doi     = {10.1021/je300655b}
+}
+
+@article{bell2014coolprop,
+  author    = {Ian H. Bell and Jorrit Wronski and Sylvain Quoilin and Vincent Lemort},
+  title     = {Pure and Pseudo-pure Fluid Thermophysical Property Evaluation and the Open-Source Thermophysical Property Library {CoolProp}},
+  journal   = {Industrial \& Engineering Chemistry Research},
+  year      = {2014},
+  volume    = {53},
+  number    = {6},
+  pages     = {2498--2508},
+  publisher = {American Chemical Society (ACS)},
+  doi       = {10.1021/ie4033999}
+}
+
+@book{hairer1996solving,
+  author    = {Ernst Hairer and Gerhard Wanner},
+  title     = {Solving Ordinary Differential Equations {II}},
+  series    = {Springer Series in Computational Mathematics},
+  year      = {1996},
+  volume    = {14},
+  publisher = {Springer Berlin Heidelberg},
+  doi       = {10.1007/978-3-642-05221-7}
+}
+
+@article{fritsch1980monotone,
+  author    = {Frederick N. Fritsch and R.E. Carlson},
+  title     = {Monotone Piecewise Cubic Interpolation},
+  journal   = {SIAM Journal on Numerical Analysis},
+  year      = {1980},
+  volume    = {17},
+  number    = {2},
+  pages     = {238--246},
+  publisher = {Society for Industrial and Applied Mathematics (SIAM)},
+  doi       = {10.1137/0717021}
+}
+
+@article{kalman1960new,
+  author    = {Rudolf E. Kalman},
+  title     = {A New Approach to Linear Filtering and Prediction Problems},
+  journal   = {Journal of Basic Engineering},
+  year      = {1960},
+  volume    = {82},
+  number    = {1},
+  pages     = {35--45},
+  publisher = {ASME International},
+  doi       = {10.1115/1.3662552}
+}
+
+@article{helgaker2014validation,
+  author  = {Jan Fredrik Helgaker and Antonie Oosterkamp and Leif Idar Langelandsvik and Tor Ytrehus},
+  title   = {Validation of {1D} flow model for high pressure offshore natural gas pipelines},
+  journal = {Journal of Natural Gas Science and Engineering},
+  year    = {2014},
+  volume  = {16},
+  pages   = {44--56},
+  doi     = {10.1016/j.jngse.2013.11.001}
+}
+
+@article{gyrya2019staggered,
+  author  = {Vitaliy Gyrya and Anatoly V. Zlotnik},
+  title   = {An explicit staggered-grid method for numerical simulation of large-scale natural gas pipeline networks},
+  journal = {Applied Mathematical Modelling},
+  year    = {2019},
+  volume  = {65},
+  pages   = {34--51},
+  doi     = {10.1016/j.apm.2018.07.051}
+}
+
+% --- PILLAR II: GAS PIPELINE DIGITAL TWINS, HYBRID SURROGATES & SOLVER BENCHMARKS (10) ---
+
+@article{zhou2022dynamic,
+  author    = {Zhou, Dengji and Jia, Xingyun and Ma, Shixi and Shao, Tiemin and Huang, Dawen and Hao, Jiarui and Li, Taotao},
+  title     = {Dynamic simulation of natural gas pipeline network based on interpretable machine learning model},
+  journal   = {Energy},
+  publisher = {Elsevier BV},
+  year      = {2022},
+  volume    = {253},
+  pages     = {124068},
+  doi       = {10.1016/j.energy.2022.124068}
+}
+
+@article{yin2023high,
+  author    = {Yin, Xiong and Wen, Kai and Huang, Weihe and Luo, Yinwei and Ding, Yi and Gong, Jing and Gao, Jianfeng and Hong, Bingyuan},
+  title     = {A high-accuracy online transient simulation framework of natural gas pipeline network by integrating physics-based and data-driven methods},
+  journal   = {Applied Energy},
+  publisher = {Elsevier BV},
+  year      = {2023},
+  volume    = {333},
+  pages     = {120615},
+  doi       = {10.1016/j.apenergy.2022.120615}
+}
+
+@article{koo2023digital,
+  author    = {Koo, Bonchan and Chang, Seungjoon and Kwon, Hweeung},
+  title     = {Digital twin for natural gas infrastructure operation and management via streaming dynamic mode decomposition with control},
+  journal   = {Energy},
+  publisher = {Elsevier BV},
+  year      = {2023},
+  volume    = {274},
+  pages     = {127317},
+  doi       = {10.1016/j.energy.2023.127317}
+}
+
+@article{zhang2023nested,
+  author  = {Chi Zhang and Abdollah Shafieezadeh},
+  title   = {Nested physics-informed neural network for analysis of transient flows in natural gas pipelines},
+  journal = {Engineering Applications of Artificial Intelligence},
+  year    = {2023},
+  volume  = {122},
+  pages   = {106073},
+  doi     = {10.1016/j.engappai.2023.106073}
+}
+
+@article{gong2024efficient,
+  author    = {Gong, Junhua and Shi, Guoyun and Wang, Shaobo and Wang, Peng and Chen, Bin and Chen, Yujie and Wang, Bohong and Yu, Bo and Jiang, Weixin and Li, Zongze},
+  title     = {Efficient super-resolution of pipeline transient process modeling using the {Fourier} Neural Operator},
+  journal   = {Energy},
+  publisher = {Elsevier BV},
+  year      = {2024},
+  volume    = {302},
+  pages     = {131676},
+  doi       = {10.1016/j.energy.2024.131676}
+}
+
+@article{du2024deeppipe,
+  author    = {Du, Jian and Li, Haochong and Lu, Xinyi and Liang, Yongtu and Liao, Qi},
+  title     = {{DeepPipe}: A multi-stage knowledge-enhanced physics-informed neural network for hydraulic transient simulation of multi-product pipeline},
+  journal   = {Journal of Industrial Information Integration},
+  publisher = {Elsevier BV},
+  year      = {2024},
+  volume    = {42},
+  pages     = {100726},
+  doi       = {10.1016/j.jii.2024.100726}
+}
+
+@article{wang2025pirn,
+  author    = {Wang, Siyuan and Wu, Wenchuan and Lin, Chenhui and Wang, Qi and Xu, Shuwei and Chen, Binbin},
+  title     = {Physics-Informed Recurrent Network for Gas Pipeline Network Parameters Identification},
+  journal   = {arXiv preprint arXiv:2502.07230},
+  publisher = {arXiv},
+  year      = {2025},
+  doi       = {10.48550/arXiv.2502.07230},
+  note      = {arXiv:2502.07230; v2 retitled to Physics-Informed Recurrent Network for State-Space Modeling of Gas Pipeline Networks.}
+}
+
+@article{wang2026temporal,
+  author  = {Yuqian Wang and Gang Liu and Xiaojing Zhu and Jiaxing Zou and Lei Chen},
+  title   = {Temporal-frequency enhanced {Fourier} neural operator and collaborative adversarial learning for multi-physics-coupled transient simulation of natural gas pipelines},
+  journal = {Expert Systems with Applications},
+  year    = {2026},
+  volume  = {302},
+  pages   = {130550},
+  doi     = {10.1016/j.eswa.2025.130550}
+}
+
+@article{zhang2026pipeformer,
+  author  = {Liyu Zhang and Weichao Yu and Dou Huang and Xingwen Cao and Weiyao Yang and Defan Feng and Hongbin Xie and Haoran Zhang},
+  title   = {{PipeFormer}: A physics-informed tokenized sparse transformer for natural gas pipeline networks},
+  journal = {Journal of Pipeline Science and Engineering},
+  year    = {2026},
+  pages   = {100472},
+  doi     = {10.1016/j.jpse.2026.100472}
+}
+
+@article{sun2026efficient,
+  author    = {Sun, Chengwei and Zuo, Lili and Nogueira, Idelfonso},
+  title     = {An Efficient Transient Simulation Framework for Natural Gas Networks Using Time-Iterative Decoupling},
+  journal   = {Journal of Pipeline Science and Engineering},
+  publisher = {KeAi / Elsevier BV},
+  year      = {2026},
+  pages     = {100538},
+  doi       = {10.1016/j.jpse.2026.100538}
+}
+
+% --- PILLAR III: SCIML ARCHITECTURES, CONDITIONING, HARD CONSERVATION, MODAL/QMC & PDE BENCHMARKS (13) ---
+
+@article{hochreiter1997lstm,
+  author  = {Hochreiter, Sepp and Schmidhuber, J{\"u}rgen},
+  title   = {Long Short-Term Memory},
+  journal = {Neural Computation},
+  year    = {1997},
+  volume  = {9},
+  number  = {8},
+  pages   = {1735--1780},
+  doi     = {10.1162/neco.1997.9.8.1735}
+}
+
+@inproceedings{cho2014gru,
+  author    = {Cho, Kyunghyun and van Merri{\"e}nboer, Bart and Gulcehre, Caglar and Bahdanau, Dzmitry and Bougares, Fethi and Schwenk, Holger and Bengio, Yoshua},
+  title     = {Learning Phrase Representations using {RNN} Encoder--Decoder for Statistical Machine Translation},
+  booktitle = {Proceedings of the 2014 Conference on Empirical Methods in Natural Language Processing (EMNLP)},
+  publisher = {Association for Computational Linguistics},
+  year      = {2014},
+  pages     = {1724--1734},
+  doi       = {10.3115/v1/D14-1179}
+}
+
+@inproceedings{vaswani2017attention,
+  author    = {Vaswani, Ashish and Shazeer, Noam and Parmar, Niki and Uszkoreit, Jakob and Jones, Llion and Gomez, Aidan N. and Kaiser, {\L}ukasz and Polosukhin, Illia},
+  title     = {Attention Is All You Need},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
+  publisher = {Curran Associates, Inc.},
+  year      = {2017},
+  volume    = {30},
+  pages     = {5998--6008},
+  doi       = {10.48550/arXiv.1706.03762},
+  url       = {https://proceedings.neurips.cc/paper/2017/hash/3f5ee243547dee91fbd053c1c4a845aa-Abstract.html}
+}
+
+@inproceedings{perez2018film,
+  author    = {Perez, Ethan and Strub, Florian and de Vries, Harm and Dumoulin, Vincent and Courville, Aaron},
+  title     = {{FiLM}: Visual Reasoning with a General Conditioning Layer},
+  booktitle = {Proceedings of the AAAI Conference on Artificial Intelligence},
+  publisher = {AAAI Press},
+  year      = {2018},
+  volume    = {32(1)},
+  pages     = {3942--3951},
+  doi       = {10.1609/aaai.v32i1.11671}
+}
+
+@inproceedings{li2021fno,
+  author    = {Li, Zongyi and Kovachki, Nikola and Azizzadenesheli, Kamyar and Liu, Burigede and Bhattacharya, Kaushik and Stuart, Andrew and Anandkumar, Anima},
+  title     = {Fourier Neural Operator for Parametric Partial Differential Equations},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  publisher = {ICLR / OpenReview},
+  year      = {2021},
+  doi       = {10.48550/arXiv.2010.08895},
+  url       = {https://openreview.net/forum?id=c8P9NQVtmnO}
+}
+
+@article{raissi2019pinn,
+  author    = {Raissi, M. and Perdikaris, P. and Karniadakis, G. E.},
+  title     = {Physics-informed neural networks: A deep learning framework for solving forward and inverse problems involving nonlinear partial differential equations},
+  journal   = {Journal of Computational Physics},
+  publisher = {Elsevier BV},
+  year      = {2019},
+  volume    = {378},
+  pages     = {686--707},
+  doi       = {10.1016/j.jcp.2018.10.045}
+}
+
+@article{karniadakis2021piml,
+  author  = {Karniadakis, George Em and Kevrekidis, Ioannis G. and Lu, Lu and Perdikaris, Paris and Wang, Sifan and Yang, Liu},
+  title   = {Physics-informed machine learning},
+  journal = {Nature Reviews Physics},
+  year    = {2021},
+  volume  = {3},
+  number  = {6},
+  pages   = {422--440},
+  doi     = {10.1038/s42254-021-00314-5}
+}
+
+@article{wang2021gradient,
+  author  = {Wang, Sifan and Teng, Yujun and Perdikaris, Paris},
+  title   = {Understanding and Mitigating Gradient Flow Pathologies in Physics-Informed Neural Networks},
+  journal = {SIAM Journal on Scientific Computing},
+  year    = {2021},
+  volume  = {43},
+  number  = {5},
+  pages   = {A3055--A3081},
+  doi     = {10.1137/20M1318043}
+}
+
+@article{beucler2021enforcing,
+  author  = {Beucler, Tom and Pritchard, Michael and Rasp, Stephan and Ott, Jordan and Baldi, Pierre and Gentine, Pierre},
+  title   = {Enforcing Analytic Constraints in Neural Networks Emulating Physical Systems},
+  journal = {Physical Review Letters},
+  year    = {2021},
+  volume  = {126},
+  number  = {9},
+  pages   = {098302},
+  doi     = {10.1103/PhysRevLett.126.098302}
+}
+
+@inproceedings{brandstetter2022message,
+  author    = {J. Brandstetter and Daniel E. Worrall and Max Welling},
+  title     = {Message Passing Neural {PDE} Solvers},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2022},
+  doi       = {10.48550/arXiv.2202.03376},
+  url       = {https://openreview.net/forum?id=vSix3HPYKSU}
+}
+
+@article{mcgreivy2024weak,
+  author  = {Nick McGreivy and Ammar H. Hakim},
+  title   = {Weak baselines and reporting biases lead to overoptimism in machine learning for fluid-related partial differential equations},
+  journal = {Nature Machine Intelligence},
+  year    = {2024},
+  volume  = {6},
+  number  = {10},
+  pages   = {1256--1269},
+  doi     = {10.1038/s42256-024-00897-5}
+}
+
+@article{sobol1967distribution,
+  author    = {Ilya M. Sobol},
+  title     = {On the distribution of points in a cube and the approximate evaluation of integrals},
+  journal   = {USSR Computational Mathematics and Mathematical Physics},
+  year      = {1967},
+  volume    = {7},
+  number    = {4},
+  pages     = {86--112},
+  publisher = {Elsevier},
+  doi       = {10.1016/0041-5553(67)90144-9}
+}
+
+@book{britanak2007discrete,
+  author    = {Vladimir Britanak and Patrick C. Yip and K. R. Rao},
+  title     = {Discrete Cosine and Sine Transforms},
+  series    = {Academic Press / Elsevier},
+  year      = {2007},
+  publisher = {Elsevier},
+  doi       = {10.1016/b978-0-12-373624-6.x5000-0}
+}
+
+% --- PILLAR IV: ONLINE CALIBRATION, MHE, LM, L-BFGS, HUBER-UKF, IUKF & GAS ASSIMILATION (9) ---
+
+@article{rao2003mhe,
+  author  = {Rao, Christopher V. and Rawlings, James B. and Mayne, David Q.},
+  title   = {Constrained state estimation for nonlinear discrete-time systems: Stability and moving horizon approximations},
+  journal = {IEEE Transactions on Automatic Control},
+  year    = {2003},
+  volume  = {48},
+  number  = {2},
+  pages   = {246--258},
+  doi     = {10.1109/TAC.2002.808470}
+}
+
+@inproceedings{wan2000ukf,
+  author    = {Wan, Eric A. and van der Merwe, Rudolph},
+  title     = {The Unscented {Kalman} Filter for Nonlinear Estimation},
+  booktitle = {Proceedings of the IEEE 2000 Adaptive Systems for Signal Processing, Communications, and Control Symposium (AS-SPCC)},
+  publisher = {IEEE},
+  year      = {2000},
+  pages     = {153--158},
+  doi       = {10.1109/ASSPCC.2000.882463}
+}
+
+@article{huber1964robust,
+  author    = {Peter J. Huber},
+  title     = {Robust Estimation of a Location Parameter},
+  journal   = {The Annals of Mathematical Statistics},
+  year      = {1964},
+  volume    = {35},
+  number    = {1},
+  pages     = {73--101},
+  publisher = {Institute of Mathematical Statistics},
+  doi       = {10.1214/aoms/1177703732}
+}
+
+@article{chang2012huber,
+  author  = {Chang, Lubin and Hu, Baiqing and Chang, Guobin and Li, An},
+  title   = {Huber-based novel robust unscented {Kalman} filter},
+  journal = {IET Science, Measurement \& Technology},
+  year    = {2012},
+  volume  = {6},
+  number  = {6},
+  pages   = {502--509},
+  doi     = {10.1049/iet-smt.2011.0169}
+}
+
+@article{chang2017iukf,
+  author  = {Chang, Guobin and Xu, Tianhe and Wang, Qianxin},
+  title   = {Alternative framework for the iterated unscented {Kalman} filter},
+  journal = {IET Signal Processing},
+  year    = {2017},
+  volume  = {11},
+  number  = {3},
+  pages   = {258--264},
+  doi     = {10.1049/iet-spr.2016.0214}
+}
+
+@article{marquardt1963algorithm,
+  author    = {Donald W. Marquardt},
+  title     = {An Algorithm for Least-Squares Estimation of Nonlinear Parameters},
+  journal   = {Journal of the Society for Industrial and Applied Mathematics},
+  year      = {1963},
+  volume    = {11},
+  number    = {2},
+  pages     = {431--441},
+  publisher = {Society for Industrial and Applied Mathematics},
+  doi       = {10.1137/0111030}
+}
+
+@article{liu1989lbfgs,
+  author    = {Dong C. Liu and Jorge M. Nocedal},
+  title     = {On the limited memory {BFGS} method for large scale optimization},
+  journal   = {Mathematical Programming},
+  year      = {1989},
+  volume    = {45},
+  number    = {1-3},
+  pages     = {503--528},
+  publisher = {Springer Science+Business Media},
+  doi       = {10.1007/bf01589116}
+}
+
+@article{sundar2019state,
+  author    = {Kaarthik Sundar and Anatoly V. Zlotnik},
+  title     = {State and Parameter Estimation for Natural Gas Pipeline Networks Using Transient State Data},
+  journal   = {IEEE Transactions on Control Systems Technology},
+  year      = {2019},
+  volume    = {27},
+  number    = {5},
+  pages     = {2110--2124},
+  publisher = {Institute of Electrical and Electronics Engineers},
+  doi       = {10.1109/tcst.2018.2851507}
+}
+
+@article{uilhoorn2022sensor,
+  author    = {Uilhoorn, Ferdinand E.},
+  title     = {An algorithm for finding optimal sensor placement and model uncertainty in data assimilation applied to {Riemann} problems},
+  journal   = {Applied Mathematical Modelling},
+  publisher = {Elsevier BV},
+  year      = {2022},
+  volume    = {103},
+  pages     = {649--673},
+  doi       = {10.1016/j.apm.2021.11.006}
+}
+
+% --- PILLAR V: FAULT DETECTION (CUSUM/EWMA), AUTOCORRELATED SPC & PIPELINE SENSOR FDI (7) ---
+
+@article{page1954cusum,
+  author  = {Page, E. S.},
+  title   = {Continuous Inspection Schemes},
+  journal = {Biometrika},
+  year    = {1954},
+  volume  = {41},
+  number  = {1--2},
+  pages   = {100--115},
+  doi     = {10.1093/biomet/41.1-2.100}
+}
+
+@article{roberts1959control,
+  author    = {S. W. Roberts},
+  title     = {Control Chart Tests Based on Geometric Moving Averages},
+  journal   = {Technometrics},
+  year      = {1959},
+  volume    = {1},
+  number    = {3},
+  pages     = {239--250},
+  publisher = {Taylor \& Francis},
+  doi       = {10.1080/00401706.1959.10489860}
+}
+
+@article{montgomery1991spc,
+  author  = {Montgomery, Douglas C. and Mastrangelo, Christina M.},
+  title   = {Some Statistical Process Control Methods for Autocorrelated Data},
+  journal = {Journal of Quality Technology},
+  year    = {1991},
+  volume  = {23},
+  number  = {3},
+  pages   = {179--193},
+  doi     = {10.1080/00224065.1991.11979321}
+}
+
+@book{basseville1993detection,
+  author    = {Basseville, Mich{\`e}le and Nikiforov, Igor V.},
+  title     = {Detection of Abrupt Changes: Theory and Application},
+  publisher = {Prentice-Hall},
+  address   = {Englewood Cliffs, NJ},
+  year      = {1993},
+  isbn      = {978-0-13-126780-0},
+  url       = {https://hal.science/hal-00008518},
+  note      = {Open-access author-hosted edition (IRISA/HAL hal-00008518); no CrossRef DOI.}
+}
+
+@article{reddy2011leak,
+  author  = {Reddy, H. Prashanth and Narasimhan, Shankar and Bhallamudi, S. Murty and Bairagi, Saikot},
+  title   = {Leak detection in gas pipeline networks using an efficient state estimator. {Part II}: Experimental and field evaluation},
+  journal = {Computers \& Chemical Engineering},
+  year    = {2011},
+  volume  = {35},
+  number  = {4},
+  pages   = {662--670},
+  doi     = {10.1016/j.compchemeng.2010.10.011}
+}
+
+@article{shaheen2024tsipn,
+  author    = {Shaheen, Khadija and Chawla, Apoorva and Uilhoorn, Ferdinand Evert and Salvo Rossi, Pierluigi},
+  title     = {Sensor-Fault Detection, Isolation and Accommodation for Natural-Gas Pipelines Under Transient Flow},
+  journal   = {IEEE Transactions on Signal and Information Processing over Networks},
+  publisher = {IEEE},
+  year      = {2024},
+  volume    = {10},
+  pages     = {264--276},
+  doi       = {10.1109/TSIPN.2024.3377134}
+}
+
+@article{shaheen2024hydrogen,
+  author    = {Shaheen, Khadija and Chawla, Apoorva and Uilhoorn, Ferdinand Evert and Salvo Rossi, Pierluigi},
+  title     = {Partial-Distributed Architecture for Multisensor Fault Detection, Isolation, and Accommodation in Hydrogen-Blended Natural Gas Pipelines},
+  journal   = {IEEE Internet of Things Journal},
+  publisher = {IEEE},
+  year      = {2024},
+  volume    = {11},
+  number    = {21},
+  pages     = {35420--35431},
+  doi       = {10.1109/JIOT.2024.3435413}
+}
