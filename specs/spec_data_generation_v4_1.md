@@ -1,3 +1,26 @@
+---
+id: SPEC-DG-V4.1
+title: "SPEC-DG-V4.1: Physics Pool & Disposable ML Projection Factory"
+type: spec
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/spec
+  - pipetwin/architecture
+  - pipetwin/training
+aliases:
+  - "SPEC-DG-V4.1"
+  - "Data Generation Spec v4.1"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "data_generation/cli.py"
+  - "data_generation/runner.py"
+  - "data_generation/prepare_ml.py"
+  - "data_generation/qa_audit.py"
+  - "data_generation/modal.py"
+---
+
 # `SPEC-DG-V4.1`: Physics Pool & Disposable ML Projection Factory
 
 **Document ID:** `SPEC-DG-V4.1`  

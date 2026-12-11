@@ -1,3 +1,20 @@
+---
+id: REF-ENGINE-SIMULATION
+title: "engine/simulation.py — End-to-End Orchestrator, Time Integration & Line Pack"
+type: architecture
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+  - pipetwin/theory
+aliases:
+  - "Engine Simulation"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "engine/simulation.py"
+---
+
 # `engine/simulation.py` — End-to-End Orchestrator, Time Integration & Line Pack
 
 **Source:** [engine/simulation.py](../../engine/simulation.py) (668 lines)

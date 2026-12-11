@@ -1,3 +1,20 @@
+---
+id: REF-DG-MANIFEST
+title: "data_generation/simulation/manifest.py"
+type: architecture
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+  - pipetwin/training
+aliases:
+  - "Data Generation Manifest"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "data_generation/simulation/manifest.py"
+---
+
 # `data_generation/simulation/manifest.py`
 
 Verified against `data_generation/simulation/manifest.py` (190 lines) and on-disk datasets (`test_dataset_full_state/manifest.parquet` and `data/full_dataset_run_50/manifest.parquet`).

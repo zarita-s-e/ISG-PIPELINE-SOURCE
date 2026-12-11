@@ -1,3 +1,22 @@
+---
+id: RPT-DG-V4.1-BENCHMARKS
+title: "SPEC-DG-V4.1 Quantitative Benchmarks, Assurance Evidence & Verbatim Execution Logs"
+type: report
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/report
+  - pipetwin/benchmark
+aliases:
+  - "DG v4.1 Benchmarks & Logs"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "data_generation/cli.py"
+  - "data_generation/qa_audit.py"
+  - "benchmarks/engine_vv_report.json"
+---
+
 # `SPEC-DG-V4.1` Quantitative Benchmarks, Assurance Evidence & Verbatim Execution Logs
 
 * **Pipeline:** PipeTwin-450 (Inlet–Outlet 450.085 km Natural Gas Transmission Pipeline, $N_{\text{nodes}}=40$, $N_{\text{seg}}=39$)

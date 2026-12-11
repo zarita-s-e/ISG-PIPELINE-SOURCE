@@ -1,3 +1,20 @@
+---
+id: REF-ML-SHOWCASE
+title: "Event Family Showcase Generator (data_generation/analysis/showcase.py)"
+type: guide
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+  - pipetwin/fdi
+aliases:
+  - "Event Family Showcase"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "data_generation/analysis/showcase.py"
+---
+
 # Event Family Showcase Generator (`data_generation/analysis/showcase.py`)
 
 Standalone convenience utility that synthesizes a 1-scenario visual gallery across all **8** transient event families (`data_generation/event_showcase/<family>/`), invoking Phase 1 generation (`data_generation generate`) followed immediately by static plotting (`data_generation.analysis.generate_report`) for rapid subject-matter-expert inspection.

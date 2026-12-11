@@ -1,3 +1,20 @@
+---
+id: REF-ENGINE-PROPERTIES
+title: "Thermodynamic Lookups, Temperature Shape & Terrain (engine/properties.py)"
+type: architecture
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+  - pipetwin/theory
+aliases:
+  - "Engine Properties"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "engine/properties.py"
+---
+
 # Thermodynamic Lookups, Temperature Shape & Terrain (`engine/properties.py`)
 
 Source: [`engine/properties.py`](../../engine/properties.py) (225 lines).

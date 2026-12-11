@@ -1,3 +1,19 @@
+---
+id: REF-DG-SCENARIO-CONFIGURATOR
+title: "data_generation/scenario_configurator.py"
+type: guide
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+aliases:
+  - "Scenario Configurator"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "data_generation/scenario_configurator.py"
+---
+
 # `data_generation/scenario_configurator.py`
 
 Verified against `data_generation/scenario_configurator.py` (847 lines).

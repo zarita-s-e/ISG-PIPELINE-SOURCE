@@ -1,3 +1,21 @@
+---
+id: GUIDE-BENCHMARKS-COLAB-SETUP
+title: "Google Colab GPU Execution Guide (colab_solver_benchmark.ipynb)"
+type: guide
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/benchmark
+  - pipetwin/architecture
+aliases:
+  - "Colab Solver Benchmark Setup"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "benchmarks/run_benchmarks.py"
+  - "benchmarks/gpu_solvers.py"
+---
+
 # Google Colab GPU Execution Guide (`colab_solver_benchmark.ipynb`)
 
 Complete setup, dependency, and execution reference for running the Inlet–Outlet batched GPU solver benchmarks (`colab_solver_benchmark.ipynb` and [`benchmarks/run_benchmarks.py`](../../benchmarks/run_benchmarks.py) `--mode colab`) on Google Colab NVIDIA GPUs (**T4**, **L4**, **A100**).

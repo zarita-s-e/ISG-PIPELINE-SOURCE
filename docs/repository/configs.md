@@ -1,3 +1,21 @@
+---
+id: REF-REPO-CONFIGS
+title: "configs/ — Simulator JSON & v4.1 Pipeline Configurations"
+type: architecture
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+aliases:
+  - "Repository Configs"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "configs/simulation_config.json"
+  - "configs/dg_v4_1_pilot.yaml"
+  - "configs/prepare_v4_1_1h_168h.yaml"
+---
+
 # `configs/` — Simulator JSON & v4.1 Pipeline Configurations
 
 This document is the complete reference for the JSON base configuration [`configs/simulation_config.json`](../../configs/simulation_config.json) and the v4.1 pipeline YAML configurations under [`configs/`](../../configs/), how every subsystem reads or mutates them, and how they connect to the modular YAML configurations in [`data_generation/configs/`](../../data_generation/configs/).

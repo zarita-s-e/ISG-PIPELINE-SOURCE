@@ -1,3 +1,27 @@
+---
+id: SPEC-SURROGATE-CALIB-V2.2
+title: "SPEC-SURROGATE-CALIB-V2.2: Surrogate Physics-Conditioning & Online Calibration Remediation"
+type: spec
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/spec
+  - pipetwin/calibration
+  - pipetwin/fdi
+  - pipetwin/training
+aliases:
+  - "SPEC-SURROGATE-CALIB-V2.2"
+  - "Surrogate Calibration Remediation Spec"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "kaggle/lib/pipetwin_train/models.py"
+  - "kaggle/lib/pipetwin_train/physics.py"
+  - "kaggle/lib/pipetwin_train/engine.py"
+  - "kaggle/lib/pipetwin_train/mhe_eval.py"
+  - "tests/kaggle/test_remediation_v2_2.py"
+---
+
 # PipeTwin-450 Specification: Surrogate Physics-Conditioning & Online Calibration Remediation (`v2.2` / `pipetwin_train v2.3.0`)
 
 * **Document ID:** `SPEC-SURROGATE-CALIB-V2.2` *(remediates `PATH_3` + `PATH_2` + `D-5` findings from `RPT-CAL-BENCH-V1.0`)*

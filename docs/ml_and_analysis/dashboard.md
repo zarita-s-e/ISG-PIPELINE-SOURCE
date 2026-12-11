@@ -1,3 +1,19 @@
+---
+id: REF-ML-DASHBOARD
+title: "Streamlit Dataset Explorer (data_generation/analysis/dashboard.py)"
+type: guide
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+aliases:
+  - "Dataset Explorer Dashboard"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "data_generation/analysis/dashboard.py"
+---
+
 # Streamlit Dataset Explorer (`data_generation/analysis/dashboard.py`)
 
 Interactive Streamlit + DuckDB + Plotly web application (**"PipeTwin-450 PIPELINE SML Dataset Explorer"**) for inspecting Phase 1 raw mechanistic simulation outputs, rejection diagnostics, Phase 2 sliding-window ML datasets, and embedded generation metadata.

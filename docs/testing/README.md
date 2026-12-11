@@ -1,3 +1,24 @@
+---
+id: REF-TESTING-INDEX
+title: "Automated Test Suite Reference (tests/ & data_generation/tests/)"
+type: guide
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/benchmark
+  - pipetwin/architecture
+aliases:
+  - "Automated Test Suite Reference"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "pytest.ini"
+  - "tests/test_engine_core.py"
+  - "tests/test_v4_spec_acceptance.py"
+  - "tests/test_release_gates.py"
+  - "tests/kaggle/test_v2_3_mass_skip_and_final_bench.py"
+---
+
 # Automated Test Suite Reference (`tests/` & `data_generation/tests/`)
 
 **Author:** Phd. PE. S. E. ZARITA  
@@ -132,4 +153,4 @@ Fast verification suite for [`benchmarks/`](../../benchmarks/) guarded by an `au
 - ML Windowing & QA Reference: [`../ml_and_analysis/README.md`](../ml_and_analysis/README.md)
 - Benchmarks & Assurance Scorecard: [`../benchmarks_and_assurance.md`](../benchmarks_and_assurance.md), [`../benchmarks/README.md`](../benchmarks/README.md)
 - Visual EDA Studio Guide: [`../eda_studio_guide.md`](../eda_studio_guide.md)
-- Colab GPU Training Guide: [`../colab_training_guide.md`](../colab_training_guide.md)
+- Colab GPU Training Guide (Archived): [`archive/reports_legacy/colab_training_guide.md`](../../archive/reports_legacy/colab_training_guide.md)

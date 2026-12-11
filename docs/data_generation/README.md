@@ -1,3 +1,21 @@
+---
+id: REF-DG-INDEX
+title: "data_generation/ — Synthetic Training Data Generator (Phase 1 Reference)"
+type: architecture
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+  - pipetwin/training
+aliases:
+  - "Data Generation Index"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "data_generation/__init__.py"
+  - "data_generation/cli.py"
+---
+
 # `data_generation/` — Synthetic Training Data Generator (Phase 1 Reference)
 
 Verified against the live codebase on 2026-11-30. All file paths are relative to the repository root, and `file:line` citations point directly to verified source lines.

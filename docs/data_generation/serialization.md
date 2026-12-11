@@ -1,3 +1,21 @@
+---
+id: REF-DG-SERIALIZATION
+title: "data_generation/simulation/serialization.py"
+type: architecture
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+  - pipetwin/training
+aliases:
+  - "Data Generation Serialization"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "data_generation/simulation/serialization.py"
+  - "data_generation/pool_io.py"
+---
+
 # `data_generation/simulation/serialization.py`
 
 Verified against `data_generation/simulation/serialization.py` (74 lines) and `test_dataset_full_state/`.

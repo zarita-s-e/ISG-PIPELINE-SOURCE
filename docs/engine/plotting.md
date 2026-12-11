@@ -1,3 +1,20 @@
+---
+id: REF-ENGINE-PLOTTING
+title: "Simulation Visualization Engine (engine/plotting.py)"
+type: guide
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+  - pipetwin/benchmark
+aliases:
+  - "Engine Plotting"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "engine/plotting.py"
+---
+
 # Simulation Visualization Engine (`engine/plotting.py`)
 
 Verified against source code (`engine/plotting.py`, 1,623 lines) and headless `./venv/bin/python` (`MPLBACKEND=Agg`) on 2026-11-30.

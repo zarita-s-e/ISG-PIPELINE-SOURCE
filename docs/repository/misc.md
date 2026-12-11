@@ -1,3 +1,21 @@
+---
+id: REF-REPO-MISC-ARCHIVE-NOTE
+title: "Historical Archive & Retired misc/ Scaffolding (v4.1 Note)"
+type: architecture
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+  - pipetwin/superseded
+aliases:
+  - "Retired Misc Scaffolding Note"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "archive/README.md"
+  - "scripts/verify_release.py"
+---
+
 # Historical Archive & Retired `misc/` Scaffolding (`v4.1` Note)
 
 During early development (`v3.x`), the repository contained a `misc/` directory holding pre-refactor monolithic Python files, one-off AST refactor helpers, and raw survey archives.

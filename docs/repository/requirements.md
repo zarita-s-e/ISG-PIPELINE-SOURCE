@@ -1,3 +1,20 @@
+---
+id: REF-REPO-REQUIREMENTS
+title: "Dependencies & Python Environment (requirements.txt & pyproject.toml)"
+type: guide
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+aliases:
+  - "Python Environment & Requirements"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "requirements.txt"
+  - "pyproject.toml"
+---
+
 # Dependencies & Python Environment (`requirements.txt` & `pyproject.toml`)
 
 This document details every package declared in [`requirements.txt`](../../requirements.txt) and [`pyproject.toml`](../../pyproject.toml), maps each direct dependency to the repository modules that import it, lists optional extras, and documents critical binary/ABI compatibility constraints.

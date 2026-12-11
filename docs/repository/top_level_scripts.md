@@ -1,3 +1,23 @@
+---
+id: REF-REPO-TOP-LEVEL-SCRIPTS
+title: "Top-Level Scripts, Validation Suite, Shell Runners & Notebooks"
+type: guide
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+  - pipetwin/benchmark
+aliases:
+  - "Top-Level Scripts & Runners"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "validate_repo.py"
+  - "pytest.ini"
+  - "scripts/verify_release.py"
+  - "scripts/run_engine_benchmarks.py"
+---
+
 # Top-Level Scripts, Validation Suite, Shell Runners & Notebooks
 
 This document provides a complete reference for all Python utilities, test/validation configurations, shell execution wrappers, and Jupyter notebooks at the repository root and under [`notebooks/`](../../notebooks/).

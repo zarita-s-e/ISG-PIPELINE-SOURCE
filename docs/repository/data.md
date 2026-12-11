@@ -1,3 +1,21 @@
+---
+id: REF-REPO-DATA
+title: "data/ & lookup_tables/ — Field Data, Models, PVT Grids & Sample Datasets"
+type: architecture
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+aliases:
+  - "Repository Data & Lookup Tables"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "data/elevation_profile.csv"
+  - "data/scada_transient_317h.csv"
+  - "data/temperature_shape_model.pkl"
+---
+
 # `data/` & `lookup_tables/` — Field Data, Models, PVT Grids & Sample Datasets
 
 This document catalogs every static file and generated dataset folder under [`data/`](../../data/) and [`lookup_tables/`](../../lookup_tables/), including exact schemas, row counts, value ranges, units, consumers, and gotchas verified against the code and files on disk.

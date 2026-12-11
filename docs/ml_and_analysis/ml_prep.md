@@ -1,3 +1,21 @@
+---
+id: REF-ML-PREP
+title: "data_generation.ml_prep.ml_prep — Phase 2 ML Dataset Preparation Orchestrator"
+type: architecture
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+  - pipetwin/training
+aliases:
+  - "ML Prep Orchestrator"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "data_generation/ml_prep/ml_prep.py"
+  - "data_generation/prepare_ml.py"
+---
+
 # `data_generation.ml_prep.ml_prep` — Phase 2 ML Dataset Preparation Orchestrator
 
 **Source:** [ml_prep.py](../../data_generation/ml_prep/ml_prep.py) (488 lines)  

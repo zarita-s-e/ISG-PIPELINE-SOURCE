@@ -1,3 +1,20 @@
+---
+id: REF-ENGINE-STEADY-STATE
+title: "Steady-State Initialization (engine/steady_state.py)"
+type: theory
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/theory
+  - pipetwin/architecture
+aliases:
+  - "Engine Steady State"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "engine/steady_state.py"
+---
+
 # Steady-State Initialization (`engine/steady_state.py`)
 
 Source: [`engine/steady_state.py`](../../engine/steady_state.py) (316 lines).

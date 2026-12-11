@@ -1,3 +1,22 @@
+---
+id: REF-BENCHMARKS-INDEX
+title: "benchmarks/ — Solver Numerical Cost, CPU/GPU Vectorization & Colab Suite"
+type: architecture
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/benchmark
+  - pipetwin/architecture
+aliases:
+  - "Benchmarks Package Index"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "benchmarks/__init__.py"
+  - "benchmarks/run_benchmarks.py"
+  - "tests/test_benchmarks.py"
+---
+
 # `benchmarks/` — Solver Numerical Cost, CPU/GPU Vectorization & Colab Suite
 
 **Package root:** [`benchmarks/`](../../benchmarks/) | **Colab Notebook:** `colab_solver_benchmark.ipynb` | **Test Suite:** [`tests/test_benchmarks.py`](../../tests/test_benchmarks.py)

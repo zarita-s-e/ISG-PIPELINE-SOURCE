@@ -1,3 +1,25 @@
+---
+id: SPEC-EDA-V1.0
+title: "SPEC-EDA-V1.0: Local Visual EDA, Data QA & Configuration Studio"
+type: spec
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/spec
+  - pipetwin/architecture
+  - pipetwin/benchmark
+aliases:
+  - "SPEC-EDA-V1.0"
+  - "EDA Studio Spec"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "eda_studio/app.py"
+  - "eda_studio/cli.py"
+  - "eda_studio/io_layer.py"
+  - "eda_studio/diagnostics.py"
+---
+
 # `SPEC-EDA-V1.0`: Local Visual EDA, Data QA & Configuration Studio
 
 **Document ID:** `SPEC-EDA-V1.0`  

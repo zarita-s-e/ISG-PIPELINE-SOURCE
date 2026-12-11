@@ -1,3 +1,21 @@
+---
+id: REF-DG-RUNNER
+title: "data_generation/simulation/runner.py"
+type: architecture
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+  - pipetwin/training
+aliases:
+  - "Data Generation Runner"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "data_generation/simulation/runner.py"
+  - "data_generation/runner.py"
+---
+
 # `data_generation/simulation/runner.py`
 
 Verified against `data_generation/simulation/runner.py` (352 lines) and `engine/simulation.py`.

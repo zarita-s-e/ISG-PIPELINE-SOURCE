@@ -1,3 +1,20 @@
+---
+id: REF-ENGINE-TRANSIENT-KERNELS
+title: "engine/transient_kernels.py — Semi-Discrete ODE Right-Hand Side & Numba Kernels"
+type: theory
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/theory
+  - pipetwin/architecture
+aliases:
+  - "Engine Transient Kernels"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "engine/transient_kernels.py"
+---
+
 # `engine/transient_kernels.py` — Semi-Discrete ODE Right-Hand Side & Numba Kernels
 
 **Source:** [engine/transient_kernels.py](../../engine/transient_kernels.py) (587 lines)

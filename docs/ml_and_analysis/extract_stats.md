@@ -1,3 +1,21 @@
+---
+id: REF-ML-EXTRACT-STATS
+title: "Window & Family Statistics Utility (extract_stats.py)"
+type: guide
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+  - pipetwin/training
+aliases:
+  - "Extract Stats Utility"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "archive/legacy_scripts/extract_stats.py"
+  - "data_generation/tests/test_ml_and_analysis.py"
+---
+
 # Window & Family Statistics Utility (`extract_stats.py`)
 
 128-line repository-root CLI and library utility that inspects a Phase 2 ML dataset (`ml_manifest.parquet` + partitioned `*/windows/*_windows.parquet` files) and reports scenario family distributions, unique sliding-window counts (`window_id`), total long-table row counts, and the Parquet column schema.

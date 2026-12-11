@@ -1,3 +1,21 @@
+---
+id: REF-DG-CLI
+title: "data_generation/cli.py and data_generation/__main__.py"
+type: guide
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+  - pipetwin/training
+aliases:
+  - "Data Generation CLI"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "data_generation/cli.py"
+  - "data_generation/__main__.py"
+---
+
 # `data_generation/cli.py` and `data_generation/__main__.py`
 
 Verified against `data_generation/cli.py` (475 lines) and `data_generation/__main__.py` (11 lines). All paths are relative to the repository root.

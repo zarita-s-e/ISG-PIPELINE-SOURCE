@@ -1,3 +1,19 @@
+---
+id: REF-ENGINE-SUMMARY
+title: "engine/summary.py — Console Statistical Summary Formatter"
+type: guide
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+aliases:
+  - "Engine Summary"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "engine/summary.py"
+---
+
 # `engine/summary.py` — Console Statistical Summary Formatter
 
 Source: [summary.py](../../engine/summary.py) (102 lines).

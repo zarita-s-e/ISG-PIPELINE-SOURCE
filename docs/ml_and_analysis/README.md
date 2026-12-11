@@ -1,3 +1,21 @@
+---
+id: REF-ML-ANALYSIS-INDEX
+title: "ML Preparation & Dataset Analysis — Reference Index"
+type: architecture
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+  - pipetwin/training
+aliases:
+  - "ML & Analysis Index"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "data_generation/ml_prep/ml_prep.py"
+  - "data_generation/analysis/qa_analysis.py"
+---
+
 # ML Preparation & Dataset Analysis — Reference Index
 
 Verified against code on 2026-11-30. Paths are relative to repo root; `file:line` citations in each module doc are authoritative over archived hints in `docs_legacy/`.

@@ -1,3 +1,20 @@
+---
+id: REF-DG-SCENARIO
+title: "data_generation/simulation/scenario.py"
+type: architecture
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+  - pipetwin/training
+aliases:
+  - "Data Generation Scenario"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "data_generation/simulation/scenario.py"
+---
+
 # `data_generation/simulation/scenario.py`
 
 Verified against `data_generation/simulation/scenario.py` (118 lines).

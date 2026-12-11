@@ -1,3 +1,22 @@
+---
+id: REF-ENGINE-PVT
+title: "Offline PVT Lookup Tables & Density Helpers (engine/PVT_lookup.py, PVT_lookup_multicomponent.py, pvt_helpers.py)"
+type: theory
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/theory
+  - pipetwin/architecture
+aliases:
+  - "Engine PVT Lookup"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "engine/PVT_lookup.py"
+  - "engine/PVT_lookup_multicomponent.py"
+  - "engine/pvt_helpers.py"
+---
+
 # Offline PVT Lookup Tables & Density Helpers (`engine/PVT_lookup.py`, `engine/PVT_lookup_multicomponent.py`, `engine/pvt_helpers.py`)
 
 Verified against source code and `./venv/bin/python` (CoolProp `8.0.0`, SciPy `1.11.4`, Plotly `7.0.0`) on 2026-11-30.

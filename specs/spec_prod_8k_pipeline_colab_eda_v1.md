@@ -1,3 +1,26 @@
+---
+id: SPEC-OPS-8K-V1.0
+title: "SPEC-OPS-8K-V1.0: Dyadic 8k Local Production Runner, Kaggle Dataset Handoff & EDA Arena Integration"
+type: spec
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/spec
+  - pipetwin/architecture
+  - pipetwin/training
+aliases:
+  - "SPEC-OPS-8K-V1.0"
+  - "Prod-8k Ops Spec"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "scripts/run_prod_8k_local.sh"
+  - "scripts/prod8k_ops.py"
+  - "configs/dg_v4_1_prod8k_b0.yaml"
+  - "configs/dg_v4_1_prod8k_bnext.yaml"
+  - "tests/test_prod_8k_ops_spec.py"
+---
+
 # `SPEC-OPS-8K-V1.0`: Dyadic 8k Local Production Runner, Kaggle Dataset Handoff & EDA Arena Integration
 
 **Document ID:** `SPEC-OPS-8K-V1.0` *(Stage 7 handoff updated for [`SPEC-KAGGLE-TRAIN-V1.0`](spec_kaggle_training_v1.md))*  

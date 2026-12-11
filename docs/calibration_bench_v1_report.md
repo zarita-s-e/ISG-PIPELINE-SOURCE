@@ -1,3 +1,29 @@
+---
+id: RPT-CAL-BENCH-V1.0
+title: "SPEC-CAL-BENCH-V1.0 Technical Report: Online Calibration Methodology Benchmark, Forensic Diagnostics & Project Direction Gate"
+type: report
+status: verified
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/calibration
+  - pipetwin/benchmark
+  - pipetwin/report
+aliases:
+  - "Calibration Bench v1 Report"
+  - "RPT-CAL-BENCH-V1.0"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "kaggle/lib/pipetwin_train/calibration_bench/calibrators.py"
+  - "kaggle/lib/pipetwin_train/calibration_bench/diagnostics.py"
+  - "kaggle/lib/pipetwin_train/calibration_bench/runner.py"
+  - "kaggle/lib/pipetwin_train/calibration_bench/reporting.py"
+  - "kaggle/lib/pipetwin_train/models.py"
+  - "kaggle/lib/pipetwin_train/physics.py"
+  - "scripts/run_calibration_bench.py"
+  - "tests/kaggle/test_calibration_bench.py"
+---
+
 # `SPEC-CAL-BENCH-V1.0` Technical Report: Online Calibration Methodology Benchmark, Forensic Diagnostics & Project Direction Gate
 
 * **Document ID:** `RPT-CAL-BENCH-V1.0`
@@ -7,7 +33,7 @@
 * **Evaluated Frozen Surrogate:** Stage-B `PI-GRU` (`192 × 2`, `dropout = 0.01`, `epoch = 79`, Option A `relative_m0` EOS, `best_j_hpo = 0.2194`, `0` retraining GPU hours)
 * **Dataset:** Sealed `8k` Phase-2 Virtual SCADA projection (`pool-v4.1-prod-8k__proj_1h_lh13_lf168_modal_scada`)
 * **Library Release:** `pipetwin_train v2.2.0`
-* **Consolidated Raw Logs:** [`docs/calibration_bench_v1_implementation_logs.txt`](calibration_bench_v1_implementation_logs.txt)
+* **Consolidated Raw Logs:** [`archive/reports_legacy/calibration_bench_v1_implementation_logs.txt`](../archive/reports_legacy/calibration_bench_v1_implementation_logs.txt)
 * **Execution Timestamp (UTC):** `2026-12-10T21:03:28Z` (CPU `--smoke`: `10` scenarios/suite × `3` suites = `30` scenarios, plus full `predictions_eval.parquet` `7,344 + 480` windows for `D-3`)
 
 ---
@@ -282,10 +308,10 @@ Because **`PATH_3` and `PATH_2` are both decisively confirmed**, we should **rem
 
 | Artifact (`data/projections_prod/eval_runs/calibration_bench_pi_gru_smoke/`) | Schema / Format | SHA-256 (`[:16]`) |
 |---|---|---|
-| [`diagnostics_phase_a.json`](../data/projections_prod/eval_runs/calibration_bench_pi_gru_smoke/diagnostics_phase_a.json) | `SPEC-CAL-BENCH-V1.0` Phase A (`D-1`..`D-5`) | `50d0993a2a9ed289` |
-| [`calibration_leaderboard.csv`](../data/projections_prod/eval_runs/calibration_bench_pi_gru_smoke/calibration_leaderboard.csv) | `24` rows (`M0`–`M7` × `3` suites) × `45` columns | `a5a720ad1ab4281f` |
-| [`calibration_decision_report.json`](../data/projections_prod/eval_runs/calibration_bench_pi_gru_smoke/calibration_decision_report.json) | Phase C Gate (`PATH_3` + `PATH_2`/`PATH_4` details) | `4e16c1082a0a6306` |
-| [`calibration_predictions.parquet`](../data/projections_prod/eval_runs/calibration_bench_pi_gru_smoke/calibration_predictions.parquet) | `sml-predictions-eval-v4.1` (`1,440` rows, `1.95 MiB`, Zstd) | `29655002fad0ec19` |
+| `diagnostics_phase_a.json` | `SPEC-CAL-BENCH-V1.0` Phase A (`D-1`..`D-5`) | `50d0993a2a9ed289` |
+| `calibration_leaderboard.csv` | `24` rows (`M0`–`M7` × `3` suites) × `45` columns | `a5a720ad1ab4281f` |
+| `calibration_decision_report.json` | Phase C Gate (`PATH_3` + `PATH_2`/`PATH_4` details) | `4e16c1082a0a6306` |
+| `calibration_predictions.parquet` | `sml-predictions-eval-v4.1` (`1,440` rows, `1.95 MiB`, Zstd) | `29655002fad0ec19` |
 
 ### 6.3 Reproducibility Commands
 

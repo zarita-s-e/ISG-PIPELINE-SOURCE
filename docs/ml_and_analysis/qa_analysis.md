@@ -1,3 +1,20 @@
+---
+id: REF-ML-QA-ANALYSIS
+title: "Dataset QA Analysis (data_generation/analysis/qa_analysis.py)"
+type: architecture
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/benchmark
+  - pipetwin/architecture
+aliases:
+  - "Dataset QA Analysis"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "data_generation/analysis/qa_analysis.py"
+---
+
 # Dataset QA Analysis (`data_generation/analysis/qa_analysis.py`)
 
 Automated 10-stage quality assurance suite for synthetic pipeline datasets. Evaluates structural integrity, numerical finiteness, physical envelope bounds, temporal monotonicity, trapezoidal mass conservation, cross-split leakage, window temporal ordering, operating-point diversity, steady/transient class balance, and persistence-forecast baseline difficulty, writing a machine-readable `qa_report.json` verdict.

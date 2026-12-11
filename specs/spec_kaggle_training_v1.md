@@ -1,7 +1,30 @@
+---
+id: SPEC-KAGGLE-TRAIN-V1.0
+title: "SPEC-KAGGLE-TRAIN-V1.0: Kaggle Dual-T4 GPU Surrogate Training, Parallel Optuna HPO & Remote Orchestration"
+type: spec
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/spec
+  - pipetwin/training
+  - pipetwin/architecture
+aliases:
+  - "SPEC-KAGGLE-TRAIN-V1.0"
+  - "Kaggle Training Spec"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "kaggle/lib/pipetwin_train/engine.py"
+  - "kaggle/lib/pipetwin_train/hpo_runner.py"
+  - "kaggle/lib/pipetwin_train/models.py"
+  - "kaggle/lib/pipetwin_train/physics.py"
+  - "tests/kaggle/test_kaggle_pipeline_smoke.py"
+---
+
 # `SPEC-KAGGLE-TRAIN-V1.0`: Kaggle Dual-T4 GPU Surrogate Training, Parallel Optuna HPO & Remote Orchestration
 
 **Document ID:** `SPEC-KAGGLE-TRAIN-V1.0`  
-**Status:** Active *(supersedes [`SPEC-COLAB-TRAIN-HPO-V1.0`](spec_colab_training_hpo_v1.md) / `SPEC-COLAB-BUDGET-V1.0` for production GPU training & HPO)*  
+**Status:** Active *(supersedes [`SPEC-COLAB-TRAIN-HPO-V1.0`](../archive/specs_superseded/spec_colab_training_hpo_v1.md) / `SPEC-COLAB-BUDGET-V1.0` for production GPU training & HPO)*  
 **Author:** Phd. PE. S. E. ZARITA  
 **Shared Library:** `kaggle/lib/pipetwin_train/` ([`kaggle/README.md`](../kaggle/README.md))  
 **Orchestration Scripts:** [`scripts/run_prod_8k_local.sh`](../scripts/run_prod_8k_local.sh), [`scripts/prod8k_ops.py`](../scripts/prod8k_ops.py), [`scripts/push_kaggle_assets.sh`](../scripts/push_kaggle_assets.sh), [`scripts/pull_kaggle_results.sh`](../scripts/pull_kaggle_results.sh)  
@@ -117,5 +140,5 @@ All eight `kernel-metadata.json` manifests set `"enable_gpu": true`, `"enable_in
 
 - Operational Runbook & Kaggle Secrets Guide: [`kaggle/README.md`](../kaggle/README.md)
 - Publishable Kaggle Training Guide: [`docs/kaggle_training_guide.md`](../docs/kaggle_training_guide.md)
-- Superseded Legacy Colab Spec: [`specs/spec_colab_training_hpo_v1.md`](spec_colab_training_hpo_v1.md)
+- Superseded Legacy Colab Spec: [`archive/specs_superseded/spec_colab_training_hpo_v1.md`](../archive/specs_superseded/spec_colab_training_hpo_v1.md)
 - Production 8k Pipeline Spec: [`specs/spec_prod_8k_pipeline_colab_eda_v1.md`](spec_prod_8k_pipeline_colab_eda_v1.md)

@@ -1,3 +1,22 @@
+---
+id: REF-DG-EVENTS
+title: "data_generation/simulation/events.py"
+type: architecture
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+  - pipetwin/fdi
+  - pipetwin/training
+aliases:
+  - "Data Generation Events"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "data_generation/simulation/events.py"
+  - "data_generation/events.py"
+---
+
 # `data_generation/simulation/events.py`
 
 Verified against `data_generation/simulation/events.py` (687 lines) and `data_generation/configs/events.yaml`.

@@ -1,3 +1,20 @@
+---
+id: REF-DG-DISTRIBUTIONS
+title: "data_generation/simulation/distributions.py"
+type: architecture
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+  - pipetwin/training
+aliases:
+  - "Data Generation Distributions"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "data_generation/simulation/distributions.py"
+---
+
 # `data_generation/simulation/distributions.py`
 
 Verified against `data_generation/simulation/distributions.py` (185 lines).

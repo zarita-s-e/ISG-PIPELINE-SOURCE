@@ -1,3 +1,23 @@
+---
+id: SPEC-REL-V4.1
+title: "SPEC-REL-V4.1: Public Open-Source Release Cleanup, Anonymization & Verification Gates"
+type: spec
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/spec
+  - pipetwin/architecture
+aliases:
+  - "SPEC-REL-V4.1"
+  - "Release Cleanup & Anonymization Spec"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "scripts/verify_release.py"
+  - "tests/test_release_gates.py"
+  - "validate_repo.py"
+---
+
 # `SPEC-REL-V4.1`: Public Open-Source Release Cleanup, Anonymization & Verification Gates
 
 **Document ID:** `SPEC-REL-V4.1`  

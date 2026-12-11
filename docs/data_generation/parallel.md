@@ -1,3 +1,20 @@
+---
+id: REF-DG-PARALLEL
+title: "data_generation/simulation/parallel.py"
+type: architecture
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+  - pipetwin/training
+aliases:
+  - "Data Generation Parallel"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "data_generation/simulation/parallel.py"
+---
+
 # `data_generation/simulation/parallel.py`
 
 Verified against `data_generation/simulation/parallel.py` (142 lines).

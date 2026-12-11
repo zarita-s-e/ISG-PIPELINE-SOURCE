@@ -1,3 +1,21 @@
+---
+id: REF-DG-CONFIG
+title: "data_generation/config.py and data_generation/__init__.py"
+type: architecture
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+  - pipetwin/training
+aliases:
+  - "Data Generation Config"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "data_generation/config.py"
+  - "data_generation/__init__.py"
+---
+
 # `data_generation/config.py` and `data_generation/__init__.py`
 
 Verified against `data_generation/config.py` (532 lines), `data_generation/__init__.py` (23 lines), `data_generation/configs/*.yaml`, and `configs/simulation_config.json`.

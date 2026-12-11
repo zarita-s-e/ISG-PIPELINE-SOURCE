@@ -1,3 +1,23 @@
+---
+id: RPT-BENCHMARKS-ASSURANCE
+title: "Verification, Validation & Assurance Benchmarks"
+type: report
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/report
+  - pipetwin/benchmark
+  - pipetwin/theory
+aliases:
+  - "Benchmarks & Assurance"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "benchmarks/engine_vv_report.json"
+  - "scripts/run_engine_benchmarks.py"
+  - "benchmarks/scada_accuracy.py"
+---
+
 # Verification, Validation & Assurance Benchmarks
 
 **Author:** Phd. PE. S. E. ZARITA  

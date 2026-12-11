@@ -1,3 +1,21 @@
+---
+id: REF-DG-TESTS
+title: "data_generation/tests/ — Data Generation Automated Tests"
+type: guide
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/benchmark
+  - pipetwin/architecture
+aliases:
+  - "Data Generation Tests"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "data_generation/tests/test_cli_and_configs.py"
+  - "data_generation/tests/test_integration.py"
+---
+
 # `data_generation/tests/`
 
 Verified against `data_generation/tests/*.py` (10 files, 2,698 lines, 43 test functions $\to$ **65 collected pytest items**) by running `./venv/bin/python -m pytest data_generation/tests/ -v` on 2026-11-30 (**65 passed in 29.44 s** total; the 43 new Phase-1 items in `test_cli_and_configs.py` + `test_phase1_pipeline.py` pass in **16.16 s**).

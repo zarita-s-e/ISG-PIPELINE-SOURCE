@@ -1,3 +1,26 @@
+---
+id: SPEC-CAL-BENCH-V1.0
+title: "SPEC-CAL-BENCH-V1.0: Online Calibration Methodology Testing, Forensic Diagnostics & Project Direction Gate"
+type: spec
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/spec
+  - pipetwin/calibration
+  - pipetwin/benchmark
+aliases:
+  - "SPEC-CAL-BENCH-V1.0"
+  - "Calibration Benchmark Spec"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "kaggle/lib/pipetwin_train/calibration_bench/calibrators.py"
+  - "kaggle/lib/pipetwin_train/calibration_bench/diagnostics.py"
+  - "kaggle/lib/pipetwin_train/calibration_bench/runner.py"
+  - "scripts/run_calibration_bench.py"
+  - "tests/kaggle/test_calibration_bench.py"
+---
+
 # PipeTwin-450 Specification: Online Calibration Methodology Testing, Forensic Diagnostics & Project Direction Gate (v1.0)
 
 * **Document ID:** `SPEC-CAL-BENCH-V1.0`

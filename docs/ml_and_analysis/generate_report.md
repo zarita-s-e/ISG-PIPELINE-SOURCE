@@ -1,3 +1,20 @@
+---
+id: REF-ML-GENERATE-REPORT
+title: "Static Dataset Report & Plot Generator (data_generation/analysis/generate_report.py)"
+type: guide
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+  - pipetwin/benchmark
+aliases:
+  - "Dataset Report Generator"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "data_generation/analysis/generate_report.py"
+---
+
 # Static Dataset Report & Plot Generator (`data_generation/analysis/generate_report.py`)
 
 Batch visualization and reporting tool that recursively scans a generated dataset directory, compiles summary statistics (and optional DuckDB sliding-window aggregations) into `report.txt`, and renders **7** high-resolution (`300 DPI`) dark-theme Matplotlib/Seaborn diagnostic PNGs.

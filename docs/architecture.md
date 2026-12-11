@@ -1,3 +1,28 @@
+---
+id: ARCH-PIPETWIN-ENGINE-V4.1
+title: "PipeTwin-450 System Architecture & Physics Formulation"
+type: architecture
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+  - pipetwin/theory
+aliases:
+  - "System Architecture"
+  - "Physics Engine Architecture"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "engine/simulation.py"
+  - "engine/transient_kernels.py"
+  - "engine/steady_state.py"
+  - "engine/properties.py"
+  - "engine/friction.py"
+  - "engine/thermal_model.py"
+  - "engine/geo_kc_calibration.py"
+  - "data_generation/runner.py"
+---
+
 # PipeTwin-450 System Architecture & Physics Formulation
 
 **Author:** Phd. PE. S. E. ZARITA  

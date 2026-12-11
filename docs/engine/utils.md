@@ -1,3 +1,19 @@
+---
+id: REF-ENGINE-UTILS
+title: "engine/utils.py — Shared Statistical, Composition, Encoding & JSON Utilities"
+type: architecture
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+aliases:
+  - "Engine Utils"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "engine/utils.py"
+---
+
 # `engine/utils.py` — Shared Statistical, Composition, Encoding & JSON Utilities
 
 Source: [utils.py](../../engine/utils.py) (154 lines).

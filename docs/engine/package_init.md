@@ -1,3 +1,19 @@
+---
+id: REF-ENGINE-PACKAGE-INIT
+title: "engine/__init__.py — Package Facade, Star Re-Exports & Import Side Effects"
+type: architecture
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+aliases:
+  - "Engine Package Init"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "engine/__init__.py"
+---
+
 # `engine/__init__.py` — Package Facade, Star Re-Exports & Import Side Effects
 
 Source: [\_\_init\_\_.py](../../engine/__init__.py) (30 lines).

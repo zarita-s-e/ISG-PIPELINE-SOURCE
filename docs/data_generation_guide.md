@@ -1,3 +1,24 @@
+---
+id: GUIDE-DATA-GENERATION-V4.1
+title: "Data Generation & Disposable ML Projection Guide (SPEC-DG-V4.1 / SPEC-OPS-8K-V1.0)"
+type: guide
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+  - pipetwin/training
+aliases:
+  - "Data Generation Guide"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "data_generation/cli.py"
+  - "data_generation/prepare_ml.py"
+  - "data_generation/qa_audit.py"
+  - "configs/dg_v4_1_pilot.yaml"
+  - "configs/prepare_v4_1_1h_168h.yaml"
+---
+
 # Data Generation & Disposable ML Projection Guide (`SPEC-DG-V4.1` / `SPEC-OPS-8K-V1.0`)
 
 **Author:** Phd. PE. S. E. ZARITA  

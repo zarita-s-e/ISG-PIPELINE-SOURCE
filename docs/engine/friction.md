@@ -1,3 +1,20 @@
+---
+id: REF-ENGINE-FRICTION
+title: "Darcy Friction Factor Correlations (engine/friction.py)"
+type: theory
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/theory
+  - pipetwin/architecture
+aliases:
+  - "Engine Friction"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "engine/friction.py"
+---
+
 # Darcy Friction Factor Correlations (`engine/friction.py`)
 
 Source: [`engine/friction.py`](../../engine/friction.py) (190 lines).

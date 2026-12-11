@@ -1,3 +1,20 @@
+---
+id: REF-ENGINE-BOUNDARY-CONDITIONS
+title: "Boundary Condition Schedules (engine/boundary_conditions.py)"
+type: architecture
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+  - pipetwin/theory
+aliases:
+  - "Engine Boundary Conditions"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "engine/boundary_conditions.py"
+---
+
 # Boundary Condition Schedules (`engine/boundary_conditions.py`)
 
 Source: [`engine/boundary_conditions.py`](../../engine/boundary_conditions.py) (308 lines).

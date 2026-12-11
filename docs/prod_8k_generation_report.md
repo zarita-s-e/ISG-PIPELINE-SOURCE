@@ -1,3 +1,23 @@
+---
+id: RPT-OPS-8K-PROD
+title: "SPEC-OPS-8K-V1.0 Production 8k Data Generation Report & Quantitative Benchmarks"
+type: report
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/report
+  - pipetwin/benchmark
+  - pipetwin/training
+aliases:
+  - "Prod-8k Generation Report"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "scripts/run_prod_8k_local.sh"
+  - "scripts/prod8k_ops.py"
+  - "data_generation/qa_audit.py"
+---
+
 # `SPEC-OPS-8K-V1.0` Production 8k Data Generation Report & Quantitative Benchmarks
 
 * **Pipeline:** PipeTwin-450 (Inlet–Outlet 450.085 km Natural Gas Transmission Pipeline, $N_{\text{nodes}} = 40$, $N_{\text{seg}} = 39$)

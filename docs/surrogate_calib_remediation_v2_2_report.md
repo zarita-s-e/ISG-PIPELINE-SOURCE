@@ -1,3 +1,31 @@
+---
+id: RPT-SURROGATE-CALIB-V2.2
+title: "SPEC-SURROGATE-CALIB-V2.2 Implementation & Full 240-Scenario Remediation Report"
+type: report
+status: verified
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/calibration
+  - pipetwin/training
+  - pipetwin/fdi
+  - pipetwin/benchmark
+  - pipetwin/report
+aliases:
+  - "Surrogate & Calibration Remediation v2.2 Report"
+  - "RPT-SURROGATE-CALIB-V2.2"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "kaggle/lib/pipetwin_train/models.py"
+  - "kaggle/lib/pipetwin_train/physics.py"
+  - "kaggle/lib/pipetwin_train/engine.py"
+  - "kaggle/lib/pipetwin_train/mhe_eval.py"
+  - "kaggle/lib/pipetwin_train/calibration_bench/calibrators.py"
+  - "kaggle/lib/pipetwin_train/calibration_bench/diagnostics.py"
+  - "kaggle/lib/pipetwin_train/calibration_bench/runner.py"
+  - "tests/kaggle/test_remediation_v2_2.py"
+---
+
 # `SPEC-SURROGATE-CALIB-V2.2` Implementation & Full 240-Scenario Remediation Report
 
 * **Document ID:** `RPT-SURROGATE-CALIB-V2.2`

@@ -1,3 +1,23 @@
+---
+id: GUIDE-EDA-STUDIO
+title: "Visual EDA, QA Sign-Off & Baseline Arena Studio Guide (SPEC-EDA-V1.0)"
+type: guide
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+  - pipetwin/benchmark
+aliases:
+  - "EDA Studio Guide"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "eda_studio/app.py"
+  - "eda_studio/cli.py"
+  - "eda_studio/io_layer.py"
+  - "eda_studio/pages_impl/baseline_arena.py"
+---
+
 # Visual EDA, QA Sign-Off & Baseline Arena Studio Guide (`SPEC-EDA-V1.0`)
 
 **Author:** Phd. PE. S. E. ZARITA  

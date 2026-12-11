@@ -1,3 +1,29 @@
+---
+id: SPEC-PIPETWIN-V2.3-FINAL
+title: "SPEC-PIPETWIN-V2.3-FINAL: Analytical Barotropic Mass-Skip, Final Kaggle Notebooks & Extensive Multi-Architecture Benchmark Suite"
+type: spec
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/spec
+  - pipetwin/training
+  - pipetwin/calibration
+  - pipetwin/fdi
+  - pipetwin/benchmark
+aliases:
+  - "SPEC-PIPETWIN-V2.3-FINAL"
+  - "PipeTwin v2.3 Final Spec"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "kaggle/lib/pipetwin_train/models.py"
+  - "kaggle/lib/pipetwin_train/physics.py"
+  - "kaggle/lib/pipetwin_train/mhe_eval.py"
+  - "kaggle/lib/pipetwin_train/benchmark_viz.py"
+  - "scripts/run_final_benchmark_suite.py"
+  - "tests/kaggle/test_v2_3_mass_skip_and_final_bench.py"
+---
+
 # PipeTwin-450 Specification: `v2.3` Analytical Barotropic Mass-Skip, Final Kaggle Notebooks & Extensive Multi-Architecture Benchmark Suite
 
 * **Document ID:** `SPEC-PIPETWIN-V2.3-FINAL` *(supersedes `SPEC-SURROGATE-CALIB-V2.2` and locks the unified `pipetwin_train v2.4.0` contract for Wave 2 & manuscript publication)*

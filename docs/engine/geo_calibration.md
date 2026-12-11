@@ -1,3 +1,21 @@
+---
+id: REF-ENGINE-GEO-CALIBRATION
+title: "Linepack Capacitance (k_c) & Meter-Drift Calibration (engine/geo_kc_calibration.py)"
+type: architecture
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/calibration
+  - pipetwin/theory
+  - pipetwin/architecture
+aliases:
+  - "Engine GEO Calibration"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "engine/geo_kc_calibration.py"
+---
+
 # Linepack Capacitance ($k_c$) & Meter-Drift Calibration (`engine/geo_kc_calibration.py`)
 
 Verified against source code (`engine/geo_kc_calibration.py`, 279 lines) and `./venv/bin/python -m engine.geo_kc_calibration` on 2026-11-30.

@@ -1,3 +1,19 @@
+---
+id: REF-ENGINE-DATA-STRUCTURES
+title: "engine/data_structures.py — Typed Configuration Dataclasses"
+type: architecture
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+aliases:
+  - "Engine Data Structures"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "engine/data_structures.py"
+---
+
 # `engine/data_structures.py` — Typed Configuration Dataclasses
 
 Source: [data_structures.py](../../engine/data_structures.py) (221 lines).

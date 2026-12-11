@@ -1,3 +1,20 @@
+---
+id: REF-REPO-LAYOUT
+title: "Repository Layout & File Inventory"
+type: architecture
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+aliases:
+  - "Repository Layout"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "validate_repo.py"
+  - "pyproject.toml"
+---
+
 # Repository Layout & File Inventory
 
 This document maps every directory and top-level file in the **PipeTwin-450** Pipeline Digital Twin repository (`PipeTwin-450`), distinguishing tracked source code and reference assets from generated datasets and scratch artifacts.

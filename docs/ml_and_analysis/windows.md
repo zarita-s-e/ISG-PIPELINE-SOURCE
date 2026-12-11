@@ -1,3 +1,20 @@
+---
+id: REF-ML-WINDOWS
+title: "data_generation.ml_prep.windows — Sliding-Window Extraction, Delta-P Grounding & Parquet Serialization"
+type: architecture
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+  - pipetwin/training
+aliases:
+  - "Sliding-Window Extraction"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "data_generation/ml_prep/windows.py"
+---
+
 # `data_generation.ml_prep.windows` — Sliding-Window Extraction, $\Delta P$ Grounding & Parquet Serialization
 
 **Source:** [windows.py](../../data_generation/ml_prep/windows.py) (370 lines)  

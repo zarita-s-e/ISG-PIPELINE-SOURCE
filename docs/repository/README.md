@@ -1,3 +1,20 @@
+---
+id: REF-REPO-INDEX
+title: "Repository, Configs, Data & Scripts (docs/repository/)"
+type: architecture
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+aliases:
+  - "Repository Reference Index"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "validate_repo.py"
+  - "configs/simulation_config.json"
+---
+
 # Repository, Configs, Data & Scripts (`docs/repository/`)
 
 Reference documentation for repository-wide layout, JSON configuration schemas, static field data and pre-computed models, top-level runner scripts and notebooks, dependency pins, and archived `misc/` utilities.

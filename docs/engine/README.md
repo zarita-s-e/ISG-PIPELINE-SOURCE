@@ -1,3 +1,21 @@
+---
+id: REF-ENGINE-INDEX
+title: "engine/ — 1-D Compressible Gas Pipeline Physics Engine"
+type: architecture
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+  - pipetwin/theory
+aliases:
+  - "Engine Package Index"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "engine/__init__.py"
+  - "engine/simulation.py"
+---
+
 # `engine/` — 1-D Compressible Gas Pipeline Physics Engine
 
 **Package root:** [engine/](../../engine/)

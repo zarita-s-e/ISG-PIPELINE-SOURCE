@@ -1,3 +1,25 @@
+---
+id: GUIDE-KAGGLE-TRAIN-V1.0
+title: "Kaggle Dual-T4 GPU Surrogate Training, Parallel Optuna HPO & Online MHE Guide"
+type: guide
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/training
+  - pipetwin/architecture
+aliases:
+  - "Kaggle Training Guide"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "kaggle/lib/pipetwin_train/engine.py"
+  - "kaggle/lib/pipetwin_train/hpo_runner.py"
+  - "kaggle/lib/pipetwin_train/mhe_eval.py"
+  - "scripts/run_prod_8k_local.sh"
+  - "scripts/push_kaggle_assets.sh"
+  - "scripts/pull_kaggle_results.sh"
+---
+
 # Kaggle Dual-T4 GPU Surrogate Training, Parallel Optuna HPO & Online MHE Guide
 
 **Author:** Phd. PE. S. E. ZARITA  

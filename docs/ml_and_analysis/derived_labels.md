@@ -1,3 +1,21 @@
+---
+id: REF-ML-DERIVED-LABELS
+title: "data_generation.ml_prep.derived_labels — Event-Time Scalar Labels"
+type: architecture
+status: active
+version: "2.4.0"
+updated: "2026-12-11"
+tags:
+  - pipetwin/architecture
+  - pipetwin/fdi
+  - pipetwin/training
+aliases:
+  - "Derived Labels"
+up: "[[00_MOC_PipeTwin_450]]"
+code_refs:
+  - "data_generation/ml_prep/derived_labels.py"
+---
+
 # `data_generation.ml_prep.derived_labels` — Event-Time Scalar Labels
 
 **Source:** [derived_labels.py](../../data_generation/ml_prep/derived_labels.py) (56 lines)  
