@@ -46,10 +46,12 @@ PUSH_LIB=0
 PUSH_KERNELS=0
 ENABLE_SELF_CHAIN=0
 INCLUDE_CLEAN=0
+NO_RUN=0
+ACCELERATOR=""
 VERSION_MSG=""
 declare -a KERNEL_FILTERS=()
 
-# Ordered dependency sequence: Stage-A HPO first, then Stage-B Train
+# Ordered dependency sequence: Stage-A HPO first, then Stage-B Train, then Calibration & Final Benchmarks
 ALL_KERNEL_DIRS=(
     "hpo_pi_gru"
     "hpo_pi_lstm"
@@ -59,6 +61,8 @@ ALL_KERNEL_DIRS=(
     "train_pi_lstm"
     "train_fno_film"
     "train_transformer"
+    "bench_calibration_pi_gru"
+    "bench_final_multi_arch"
 )
 
 usage() {
@@ -72,9 +76,11 @@ Options:
   --dry-run                  Validate manifests/scripts, stage rewritten metadata in
                              a temp directory, and print planned kaggle commands
                              without uploading.
-  --only-lib                 Push only kaggle/lib (pipetwin-train-lib).
-  --only-kernels             Push only the 8 kernels under kaggle/kernels/.
-  --only-datasets            Push only dist_kaggle/prod8k_scada (and clean if
+  --only-lib, --lib-only     Push only kaggle/lib (pipetwin-train-lib).
+  --only-kernels, --kernels-only
+                             Push only the 8 kernels under kaggle/kernels/.
+  --only-datasets, --datasets-only
+                             Push only dist_kaggle/prod8k_scada (and clean if
                              --include-clean is set).
   --enable-self-chain        For v2+ resumes: append each kernel's own slug to
                              kernel_sources in the temp staging copy (never
@@ -83,6 +89,11 @@ Options:
                              pipetwin-v4-1-prod8k-clean.
   --kernel <dir_or_slug>     Restrict kernel push to matching kernel dir or slug
                              (may be specified multiple times).
+  --no-run                   Pass '--no-run' (Quick Save) to 'kaggle kernels push'
+                             so kernels are created/updated without starting a
+                             batch GPU session immediately.
+  --accelerator <acc>        Pass '--accelerator <acc>' to 'kaggle kernels push'
+                             (e.g. 'NvidiaTeslaT4' for GPU T4 x2).
   --dist-kaggle-dir <dir>    Override local Kaggle dataset staging dir
                              (default: dist_kaggle or $PIPETWIN_DIST_KAGGLE_DIR).
   -m, --message <text>       Version note for 'kaggle datasets version'.
@@ -101,17 +112,17 @@ while [[ $# -gt 0 ]]; do
             DRY_RUN=1
             shift
             ;;
-        --only-lib)
+        --only-lib|--lib-only)
             SELECTIVE=1
             PUSH_LIB=1
             shift
             ;;
-        --only-kernels)
+        --only-kernels|--kernels-only)
             SELECTIVE=1
             PUSH_KERNELS=1
             shift
             ;;
-        --only-datasets)
+        --only-datasets|--datasets-only)
             SELECTIVE=1
             PUSH_DATASETS=1
             shift
@@ -127,6 +138,15 @@ while [[ $# -gt 0 ]]; do
         --kernel)
             [[ $# -ge 2 ]] || { echo "[ERROR] --kernel requires an argument." >&2; exit 2; }
             KERNEL_FILTERS+=("$2")
+            shift 2
+            ;;
+        --no-run)
+            NO_RUN=1
+            shift
+            ;;
+        --accelerator)
+            [[ $# -ge 2 ]] || { echo "[ERROR] --accelerator requires an argument." >&2; exit 2; }
+            ACCELERATOR="$2"
             shift 2
             ;;
         --dist-kaggle-dir)
@@ -157,9 +177,11 @@ if [[ "${SELECTIVE}" -eq 0 ]]; then
     PUSH_KERNELS=1
 fi
 
-# Resolve Kaggle username from ~/.kaggle/kaggle.json if not explicitly supplied
-if [[ -z "${KAGGLE_USER}" && -f "${HOME}/.kaggle/kaggle.json" ]]; then
-    KAGGLE_USER="$("${PYTHON_BIN}" -c '
+# Resolve Kaggle username from ~/.kaggle/kaggle.json or ~/.kaggle/credentials.json if not explicitly supplied
+if [[ -z "${KAGGLE_USER}" ]]; then
+    for _kaggle_cfg in "${HOME}/.kaggle/kaggle.json" "${HOME}/.kaggle/credentials.json"; do
+        if [[ -f "${_kaggle_cfg}" ]]; then
+            KAGGLE_USER="$("${PYTHON_BIN}" -c '
 import json, pathlib, sys
 p = pathlib.Path(sys.argv[1])
 try:
@@ -167,33 +189,49 @@ try:
     print(str(data.get("username") or "").strip())
 except Exception:
     pass
-' "${HOME}/.kaggle/kaggle.json")"
+' "${_kaggle_cfg}")"
+            if [[ -n "${KAGGLE_USER}" ]]; then
+                break
+            fi
+        fi
+    done
 fi
 
 if [[ -z "${KAGGLE_USER}" ]]; then
     if [[ "${DRY_RUN}" -eq 1 ]]; then
         KAGGLE_USER="dryrun-user"
-        echo "[DRY-RUN] No --user / KAGGLE_USERNAME / ~/.kaggle/kaggle.json found; using '${KAGGLE_USER}'."
+        echo "[DRY-RUN] No --user / KAGGLE_USERNAME / ~/.kaggle/{kaggle,credentials}.json found; using '${KAGGLE_USER}'."
     else
-        echo "[ERROR] Kaggle username is required. Pass --user <kaggle_username>, set KAGGLE_USERNAME, or configure ~/.kaggle/kaggle.json." >&2
+        echo "[ERROR] Kaggle username is required. Pass --user <kaggle_username>, set KAGGLE_USERNAME, or configure ~/.kaggle/kaggle.json (or ~/.kaggle/credentials.json)." >&2
         exit 2
     fi
 fi
 
-# Resolve kaggle CLI binary
+# Resolve kaggle CLI binary (guard against ./kaggle/ directory matching -x)
 KAGGLE_BIN="${PIPETWIN_KAGGLE_BIN:-}"
 if [[ -z "${KAGGLE_BIN}" ]]; then
     if command -v kaggle >/dev/null 2>&1; then
         KAGGLE_BIN="$(command -v kaggle)"
-    elif [[ -x "${REPO_ROOT}/venv/bin/kaggle" ]]; then
+    elif [[ -f "${REPO_ROOT}/venv/bin/kaggle" && -x "${REPO_ROOT}/venv/bin/kaggle" ]]; then
         KAGGLE_BIN="${REPO_ROOT}/venv/bin/kaggle"
     else
         KAGGLE_BIN="kaggle"
     fi
 fi
 
-if [[ "${DRY_RUN}" -eq 0 ]] && ! command -v "${KAGGLE_BIN}" >/dev/null 2>&1 && [[ ! -x "${KAGGLE_BIN}" ]]; then
-    echo "[ERROR] Kaggle CLI not found ('${KAGGLE_BIN}'). Install with: ./venv/bin/pip install kaggle" >&2
+_kaggle_bin_available() {
+    local bin="$1"
+    if [[ "${bin}" == */* ]]; then
+        [[ -f "${bin}" && -x "${bin}" ]]
+    else
+        local resolved=""
+        resolved="$(command -v "${bin}" 2>/dev/null || true)"
+        [[ -n "${resolved}" && -f "${resolved}" && -x "${resolved}" ]]
+    fi
+}
+
+if [[ "${DRY_RUN}" -eq 0 ]] && ! _kaggle_bin_available "${KAGGLE_BIN}"; then
+    echo "[ERROR] Kaggle CLI not found ('${KAGGLE_BIN}'). Install with: ./venv/bin/python -m pip install kaggle" >&2
     exit 2
 fi
 
@@ -434,9 +472,10 @@ if [[ "${PUSH_LIB}" -eq 1 ]]; then
         "kaggle/lib" \
         "kaggle/lib/dataset-metadata.json" \
         "pipetwin-train-lib" \
-        "zip"
+        "tar"
 fi
 
+declare -a FAILED_KERNELS=()
 if [[ "${PUSH_KERNELS}" -eq 1 ]]; then
     MATCHED_KERNELS=0
     for kdir in "${ALL_KERNEL_DIRS[@]}"; do
@@ -459,12 +498,30 @@ print(str(d["id"]).split("/", 1)[-1])
         staged_kdir="${STAGE_ROOT}/kernels/${kdir}"
         summary_json="$(rewrite_kernel_metadata "${src_kdir}" "${staged_kdir}" "${KAGGLE_USER}" "${ENABLE_SELF_CHAIN}")"
 
+        declare -a push_cmd=("${KAGGLE_BIN}" kernels push -p "${staged_kdir}")
+        if [[ -n "${ACCELERATOR}" ]]; then
+            push_cmd+=(--accelerator "${ACCELERATOR}")
+        fi
+        if [[ "${NO_RUN}" -eq 1 ]]; then
+            push_cmd+=(--no-run)
+        fi
+
         if [[ "${DRY_RUN}" -eq 1 ]]; then
             echo "[DRY-RUN] Validated kernel ${kdir} -> ${summary_json}"
-            echo "          ${KAGGLE_BIN} kernels push -p ${staged_kdir}"
+            echo "          ${push_cmd[*]}"
         else
-            echo "[PUSH] Kernel ${kdir} -> ${KAGGLE_USER}/${kslug} (self_chain=${ENABLE_SELF_CHAIN})..."
-            "${KAGGLE_BIN}" kernels push -p "${staged_kdir}"
+            echo "[PUSH] Kernel ${kdir} -> ${KAGGLE_USER}/${kslug} (self_chain=${ENABLE_SELF_CHAIN}, no_run=${NO_RUN}${ACCELERATOR:+, acc=${ACCELERATOR}})..."
+            push_out=""
+            push_rc=0
+            if push_out="$("${push_cmd[@]}" 2>&1)"; then
+                push_rc=0
+            else
+                push_rc=$?
+            fi
+            printf '%s\n' "${push_out}"
+            if [[ "${push_rc}" -ne 0 ]] || printf '%s\n' "${push_out}" | grep -qi "Kernel push error"; then
+                FAILED_KERNELS+=("${kdir} (${KAGGLE_USER}/${kslug})")
+            fi
         fi
     done
 
@@ -474,10 +531,20 @@ print(str(d["id"]).split("/", 1)[-1])
     fi
 fi
 
+if [[ "${#FAILED_KERNELS[@]}" -gt 0 ]]; then
+    echo "========================================================================" >&2
+    echo "[ERROR] Kernel push failed for ${#FAILED_KERNELS[@]} kernel(s): ${FAILED_KERNELS[*]}" >&2
+    echo "        Tip: Use --no-run to save without launching GPU sessions, or queue <= 2 GPU kernels at a time." >&2
+    echo "========================================================================" >&2
+    exit 1
+fi
+
 echo "========================================================================"
 if [[ "${DRY_RUN}" -eq 1 ]]; then
     echo " DRY-RUN COMPLETE — All manifests & kernel scripts validated cleanly."
+elif [[ -n "${ACCELERATOR}" ]]; then
+    echo " KAGGLE PUSH COMPLETE (accelerator=${ACCELERATOR}, no_run=${NO_RUN})."
 else
-    echo " KAGGLE PUSH COMPLETE — Select 'GPU T4 x2' in Kaggle Web UI before Commit."
+    echo " KAGGLE PUSH COMPLETE — Select 'GPU T4 x2' in Kaggle Web UI before Commit (or pass --accelerator NvidiaTeslaT4)."
 fi
 echo "========================================================================"

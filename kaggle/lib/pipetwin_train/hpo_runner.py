@@ -19,6 +19,7 @@ Implements SPEC-KAGGLE-TRAIN-V1.0 Stage-A HPO:
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import csv
 import gc
 import json
 import math
@@ -40,11 +41,20 @@ from .engine import (
     DEFAULT_SEED,
     WatchdogTimer,
     _LocalTrialPruned,
+    _configure_live_stdio,
     detect_device_and_amp,
     fit_model,
     seed_everything,
 )
-from .models import build_model, count_parameters, maybe_compile_model
+from .models import (
+    DEFAULT_BAROTROPIC_MASS_SKIP,
+    DEFAULT_DRIFT_DEBIAS_BOUNDARY,
+    DEFAULT_HIST_DP_JITTER_STD,
+    DEFAULT_HIST_FLOW_DROP_PROB,
+    build_model,
+    count_parameters,
+    maybe_compile_model,
+)
 from .persistence import (
     ArtifactMirror,
     arch_to_slug,
@@ -55,12 +65,26 @@ from .persistence import (
     restore_dual_layer,
     save_json_atomic,
 )
-from .physics import DSTIReconstructor, PhysicsInformedLoss, TorchPVTTable, verify_pvt_parity
-from .telemetry import TelemetryNotifier, describe_hardware
+from .physics import (
+    DEFAULT_EOS_LOSS_MODE,
+    DEFAULT_EOS_REL_TOL,
+    DEFAULT_L_GRAD_FLOW_TOL_KG_S,
+    DEFAULT_L_GRAD_MASK_MODE,
+    DSTIReconstructor,
+    PhysicsInformedLoss,
+    TorchPVTTable,
+    verify_pvt_parity,
+)
+from .telemetry import (
+    StructuredRunLogger,
+    TelemetryNotifier,
+    describe_hardware,
+    write_sha256_manifest,
+)
 
 
 # ---------------------------------------------------------------------------
-# Search Spaces & Seeded Default Trials (SPEC-COLAB-BUDGET-V1.0 §3)
+# Search Spaces & Seeded Default Trials (SPEC-KAGGLE-NEXT-V1.1 §2.5)
 # ---------------------------------------------------------------------------
 
 FIXED_HPO_PARAMS: Dict[str, float] = {
@@ -71,39 +95,39 @@ FIXED_HPO_PARAMS: Dict[str, float] = {
 }
 
 SHARED_PHYSICS_WEIGHT_SPACE: Dict[str, Tuple[float, float]] = {
-    "w2": (0.05, 0.50),  # w_mass
-    "w3": (0.05, 0.50),  # w_eos
+    "w2": (0.25, 0.60),  # w_mass
+    "w3": (0.03, 0.20),  # w_eos (Option A relative-M0, log-uniform)
 }
 
 SEARCH_SPACES: Dict[str, Dict[str, Any]] = {
     "pi_gru": {
-        "hidden_dim": [128, 192, 256],
+        "hidden_dim": [192, 256],
         "num_layers": [2, 3],
-        "dropout": (0.0, 0.15),
-        "learning_rate": (5.0e-4, 3.0e-3),
+        "dropout": (0.0, 0.025),
+        "learning_rate": (8.0e-4, 2.5e-3),
         **SHARED_PHYSICS_WEIGHT_SPACE,
     },
     "pi_lstm": {
-        "hidden_dim": [128, 192, 256],
+        "hidden_dim": [192, 256],
         "num_layers": [2, 3],
-        "dropout": (0.0, 0.15),
-        "learning_rate": (5.0e-4, 3.0e-3),
+        "dropout": (0.0, 0.025),
+        "learning_rate": (8.0e-4, 2.5e-3),
         **SHARED_PHYSICS_WEIGHT_SPACE,
     },
     "fno_film": {
         "width": [64, 96, 128, 192],
-        "num_layers": [3, 4],
-        "fourier_modes": [16, 24, 32],
-        "dropout": (0.0, 0.15),
-        "learning_rate": (5.0e-4, 3.0e-3),
+        "num_layers": [3, 4, 6],
+        "fourier_modes": [16, 24, 32, 48],
+        "dropout": (0.0, 0.05),
+        "learning_rate": (5.0e-4, 3.5e-3),
         **SHARED_PHYSICS_WEIGHT_SPACE,
     },
     "transformer": {
         "d_model": [128, 192, 256],
-        "num_layers": [3, 4],
+        "num_layers": [3, 4, 6],
         "n_heads": [4, 8],
-        "dropout": (0.0, 0.15),
-        "learning_rate": (5.0e-4, 3.0e-3),
+        "dropout": (0.0, 0.10),
+        "learning_rate": (1.5e-4, 1.5e-3),
         **SHARED_PHYSICS_WEIGHT_SPACE,
     },
 }
@@ -111,38 +135,38 @@ SEARCH_SPACES: Dict[str, Dict[str, Any]] = {
 SEEDED_DEFAULT_TRIALS: Dict[str, List[Dict[str, Any]]] = {
     "pi_gru": [
         {
-            "hidden_dim": 256,
+            "hidden_dim": 192,
             "num_layers": 2,
-            "dropout": 0.05,
-            "learning_rate": 1.0e-3,
-            "w2": 0.25,
-            "w3": 0.50,
+            "dropout": 0.01,
+            "learning_rate": 2.1e-3,
+            "w2": 0.44,
+            "w3": 0.08,
         },
         {
-            "hidden_dim": 192,
-            "num_layers": 3,
-            "dropout": 0.05,
+            "hidden_dim": 256,
+            "num_layers": 2,
+            "dropout": 0.00,
             "learning_rate": 1.5e-3,
-            "w2": 0.15,
-            "w3": 0.25,
+            "w2": 0.35,
+            "w3": 0.10,
         },
     ],
     "pi_lstm": [
         {
-            "hidden_dim": 256,
+            "hidden_dim": 192,
             "num_layers": 2,
-            "dropout": 0.05,
-            "learning_rate": 1.0e-3,
-            "w2": 0.25,
-            "w3": 0.50,
+            "dropout": 0.01,
+            "learning_rate": 2.0e-3,
+            "w2": 0.44,
+            "w3": 0.08,
         },
         {
-            "hidden_dim": 192,
-            "num_layers": 3,
-            "dropout": 0.05,
+            "hidden_dim": 256,
+            "num_layers": 2,
+            "dropout": 0.00,
             "learning_rate": 1.5e-3,
-            "w2": 0.15,
-            "w3": 0.25,
+            "w2": 0.35,
+            "w3": 0.10,
         },
     ],
     "fno_film": [
@@ -150,19 +174,19 @@ SEEDED_DEFAULT_TRIALS: Dict[str, List[Dict[str, Any]]] = {
             "width": 128,
             "num_layers": 4,
             "fourier_modes": 24,
-            "dropout": 0.05,
+            "dropout": 0.02,
             "learning_rate": 1.5e-3,
-            "w2": 0.25,
-            "w3": 0.50,
+            "w2": 0.40,
+            "w3": 0.08,
         },
         {
             "width": 128,
             "num_layers": 3,
             "fourier_modes": 32,
-            "dropout": 0.05,
+            "dropout": 0.00,
             "learning_rate": 1.0e-3,
-            "w2": 0.15,
-            "w3": 0.25,
+            "w2": 0.30,
+            "w3": 0.12,
         },
     ],
     "transformer": [
@@ -170,19 +194,19 @@ SEEDED_DEFAULT_TRIALS: Dict[str, List[Dict[str, Any]]] = {
             "d_model": 192,
             "num_layers": 3,
             "n_heads": 4,
-            "dropout": 0.10,
+            "dropout": 0.05,
             "learning_rate": 5.0e-4,
-            "w2": 0.25,
-            "w3": 0.50,
+            "w2": 0.40,
+            "w3": 0.08,
         },
         {
             "d_model": 256,
             "num_layers": 4,
             "n_heads": 8,
-            "dropout": 0.10,
+            "dropout": 0.05,
             "learning_rate": 8.0e-4,
-            "w2": 0.15,
-            "w3": 0.25,
+            "w2": 0.30,
+            "w3": 0.12,
         },
     ],
 }
@@ -245,9 +269,17 @@ def suggest_hparams(
     hp["batch_size"] = int(batch_size)
     hp["w1"] = float(FIXED_HPO_PARAMS["w1"])
     hp["w2"] = float(trial.suggest_float("w2", sp["w2"][0], sp["w2"][1]))
-    hp["w3"] = float(trial.suggest_float("w3", sp["w3"][0], sp["w3"][1]))
+    hp["w3"] = float(trial.suggest_float("w3", sp["w3"][0], sp["w3"][1], log=True))
     hp["w4"] = float(FIXED_HPO_PARAMS["w4"])
     hp["w5"] = float(FIXED_HPO_PARAMS["w5"])
+    hp["eos_loss_mode"] = DEFAULT_EOS_LOSS_MODE
+    hp["eos_rel_tol"] = float(DEFAULT_EOS_REL_TOL)
+    hp["hist_flow_drop_prob"] = float(DEFAULT_HIST_FLOW_DROP_PROB)
+    hp["hist_dp_jitter_std"] = float(DEFAULT_HIST_DP_JITTER_STD)
+    hp["barotropic_mass_skip"] = bool(DEFAULT_BAROTROPIC_MASS_SKIP)
+    hp["drift_debias_boundary"] = bool(DEFAULT_DRIFT_DEBIAS_BOUNDARY)
+    hp["l_grad_mask_mode"] = DEFAULT_L_GRAD_MASK_MODE
+    hp["l_grad_flow_tol_kg_s"] = float(DEFAULT_L_GRAD_FLOW_TOL_KG_S)
     return hp
 
 
@@ -258,11 +290,11 @@ def resolve_optuna_study_name(
     hpo_train_fraction: float = 0.50,
     study_suffix: Optional[str] = None,
 ) -> str:
-    """Resolve deterministic Optuna study name with ``_v1_budget`` suffix when subsampled."""
+    """Resolve deterministic Optuna study name with ``_v2_eosrel`` suffix for v2 Option A runs."""
     arch_norm = normalize_arch(arch)
     base = f"pipetwin_v4_1_{arch_norm}_{projection_tag}"
     if study_suffix is None:
-        eff_suffix = "v1_budget" if float(hpo_train_fraction) < 0.999 else ""
+        eff_suffix = "v2_eosrel" if float(hpo_train_fraction) < 0.999 else ""
     else:
         eff_suffix = str(study_suffix).strip().lstrip("_")
     return f"{base}_{eff_suffix}" if eff_suffix else base
@@ -286,6 +318,22 @@ def configure_sqlite_wal(db_path: Union[str, Path], *, timeout_s: float = 60.0) 
     finally:
         conn.close()
     return f"sqlite:///{resolved}?timeout={int(timeout_s)}"
+
+
+def create_optuna_journal_storage(journal_path: Union[str, Path]) -> Any:
+    """Build a process-safe Optuna ``JournalStorage`` backed by ``JournalFileBackend``."""
+    from optuna.storages import JournalStorage
+
+    resolved = Path(journal_path).resolve()
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        from optuna.storages.journal import JournalFileBackend
+
+        return JournalStorage(JournalFileBackend(str(resolved)))
+    except ImportError:
+        from optuna.storages import JournalFileStorage  # type: ignore[attr-defined]
+
+        return JournalStorage(JournalFileStorage(str(resolved)))
 
 
 def _create_optuna_wal_storage(db_path: Path, *, timeout_s: float = 60.0) -> Any:
@@ -666,13 +714,24 @@ def _load_or_create_study(
     min_epochs: int,
     max_epochs: int,
     reduction_factor: int,
+    journal_path: Optional[Path] = None,
+    n_startup_trials: int = 4,
 ) -> Tuple[Any, bool]:
-    """Load or create an Optuna study (or pure-SQLite WAL fallback when Optuna is absent)."""
+    """Load or create an Optuna JournalStorage study (or pure-SQLite WAL fallback when Optuna is absent)."""
     try:
         import optuna
 
-        storage = _create_optuna_wal_storage(db_path, timeout_s=60.0)
-        sampler = optuna.samplers.TPESampler(seed=int(seed), multivariate=True)
+        eff_journal = (
+            Path(journal_path)
+            if journal_path is not None
+            else (db_path if str(db_path).endswith(".log") else db_path.with_suffix(".log"))
+        )
+        storage = create_optuna_journal_storage(eff_journal)
+        sampler = optuna.samplers.TPESampler(
+            seed=int(seed),
+            n_startup_trials=int(n_startup_trials),
+            multivariate=True,
+        )
         pruner = optuna.pruners.HyperbandPruner(
             min_resource=int(min_epochs),
             max_resource=int(max_epochs),
@@ -794,6 +853,44 @@ def _save_hpo_matplotlib_plots(
     return out_paths
 
 
+def _export_trials_table_csv(study: Any, out_csv: Path) -> Path:
+    """Export all study trials (state, objective, attrs, params) to ``trials_table.csv``."""
+    trials = list(study.trials)
+    param_keys = sorted({str(k) for t in trials for k in (getattr(t, "params", None) or {}).keys()})
+    fieldnames = [
+        "trial_number",
+        "state",
+        "j_hpo",
+        "best_epoch",
+        "n_params",
+        "device",
+        "trial_wall_s",
+        *param_keys,
+    ]
+    out_csv.parent.mkdir(parents=True, exist_ok=True)
+    tmp_csv = out_csv.with_name(f".{out_csv.name}.tmp.{os.getpid()}")
+    with tmp_csv.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=fieldnames)
+        writer.writeheader()
+        for t in trials:
+            ua = getattr(t, "user_attrs", None) or {}
+            params = getattr(t, "params", None) or {}
+            row: Dict[str, Any] = {
+                "trial_number": int(t.number),
+                "state": _trial_state_name(t),
+                "j_hpo": "" if t.value is None else float(t.value),
+                "best_epoch": ua.get("best_epoch", ""),
+                "n_params": ua.get("n_params", ""),
+                "device": ua.get("device", ""),
+                "trial_wall_s": ua.get("trial_wall_s", ""),
+            }
+            for pk in param_keys:
+                row[pk] = params.get(pk, "")
+            writer.writerow(row)
+    os.replace(tmp_csv, out_csv)
+    return out_csv
+
+
 def _export_best_hparams_summary(
     *,
     study: Any,
@@ -807,6 +904,10 @@ def _export_best_hparams_summary(
     watchdog_paused: bool,
     using_optuna: bool,
     save_plots: bool = True,
+    storage_path: Optional[Path] = None,
+    eos_loss_mode: str = DEFAULT_EOS_LOSS_MODE,
+    eos_rel_tol: float = DEFAULT_EOS_REL_TOL,
+    worker_warnings: Optional[Sequence[str]] = None,
 ) -> Optional[Dict[str, Any]]:
     complete_trials = [
         t
@@ -815,6 +916,7 @@ def _export_best_hparams_summary(
         and t.value is not None
         and np.isfinite(float(t.value))
     ]
+    trials_csv_path = _export_trials_table_csv(study, runs_dir / "trials_table.csv")
     if not complete_trials:
         return None
 
@@ -826,6 +928,14 @@ def _export_best_hparams_summary(
     best_hp.setdefault("w1", float(FIXED_HPO_PARAMS["w1"]))
     best_hp.setdefault("w4", float(FIXED_HPO_PARAMS["w4"]))
     best_hp.setdefault("w5", float(FIXED_HPO_PARAMS["w5"]))
+    best_hp["eos_loss_mode"] = str(eos_loss_mode)
+    best_hp["eos_rel_tol"] = float(eos_rel_tol)
+    best_hp.setdefault("hist_flow_drop_prob", float(DEFAULT_HIST_FLOW_DROP_PROB))
+    best_hp.setdefault("hist_dp_jitter_std", float(DEFAULT_HIST_DP_JITTER_STD))
+    best_hp.setdefault("barotropic_mass_skip", bool(DEFAULT_BAROTROPIC_MASS_SKIP))
+    best_hp.setdefault("drift_debias_boundary", bool(DEFAULT_DRIFT_DEBIAS_BOUNDARY))
+    best_hp.setdefault("l_grad_mask_mode", DEFAULT_L_GRAD_MASK_MODE)
+    best_hp.setdefault("l_grad_flow_tol_kg_s", float(DEFAULT_L_GRAD_FLOW_TOL_KG_S))
 
     plot_paths = (
         _save_hpo_matplotlib_plots(study, runs_dir, arch, using_optuna)
@@ -833,13 +943,25 @@ def _export_best_hparams_summary(
         else {"optimization_history": None, "param_importances": None}
     )
 
+    eff_storage = Path(storage_path) if storage_path is not None else Path(db_path)
+    warn_list = [str(w) for w in (worker_warnings or ())]
+
     payload: Dict[str, Any] = {
-        "schema_version": "sml-optuna-best-hparams-v1.0",
-        "spec_id": "SPEC-KAGGLE-TRAIN-V1.0",
-        "backend": "optuna" if using_optuna else "sqlite_wal_fallback",
+        "schema_version": "sml-optuna-best-hparams-v2.3",
+        "spec_id": "SPEC-PIPETWIN-V2.3-FINAL",
+        "backend": "optuna_journal" if using_optuna else "sqlite_wal_fallback",
         "arch": arch,
         "study_name": study_name,
-        "storage_db": str(db_path),
+        "storage_path": str(eff_storage),
+        "storage_db": str(eff_storage),
+        "eos_loss_mode": str(eos_loss_mode),
+        "eos_rel_tol": float(eos_rel_tol),
+        "hist_flow_drop_prob": float(best_hp["hist_flow_drop_prob"]),
+        "hist_dp_jitter_std": float(best_hp["hist_dp_jitter_std"]),
+        "barotropic_mass_skip": bool(best_hp["barotropic_mass_skip"]),
+        "drift_debias_boundary": bool(best_hp["drift_debias_boundary"]),
+        "l_grad_mask_mode": str(best_hp["l_grad_mask_mode"]),
+        "l_grad_flow_tol_kg_s": float(best_hp["l_grad_flow_tol_kg_s"]),
         "hpo_train_fraction": float(hpo_train_fraction),
         "best_trial_number": int(best_trial.number),
         "best_j_hpo": float(best_trial.value),
@@ -850,13 +972,17 @@ def _export_best_hparams_summary(
         "n_pruned": int(sum(1 for t in study.trials if _trial_state_name(t) == "PRUNED")),
         "watchdog_paused": bool(watchdog_paused),
         "budget_stopped": bool(watchdog_paused),
+        "worker_warnings": warn_list,
         "elapsed_session_h": round(float(watchdog.elapsed_hours()), 4),
         "hparams": best_hp,
         "plots": plot_paths,
+        "trials_table_csv": str(trials_csv_path),
         "updated_utc": datetime.now(timezone.utc).isoformat(),
     }
     best_path = save_json_atomic(runs_dir / "best_hparams.json", payload)
+    summary_path = save_json_atomic(runs_dir / "hpo_summary.json", payload)
     payload["best_hparams_path"] = str(best_path)
+    payload["hpo_summary_path"] = str(summary_path)
     return payload
 
 
@@ -922,6 +1048,9 @@ def _run_worker_trials(
     locked_batch_size = int(config["BATCH_SIZE"])
     use_compile = bool(config.get("USE_TORCH_COMPILE", False))
     compile_mode = str(config.get("TORCH_COMPILE_MODE", "reduce-overhead"))
+    eos_loss_mode = str(config.get("EOS_LOSS_MODE", DEFAULT_EOS_LOSS_MODE))
+    eos_rel_tol = float(config.get("EOS_REL_TOL", DEFAULT_EOS_REL_TOL))
+    journal_path = Path(config.get("JOURNAL_PATH") or (runs_dir / f"optuna_{arch}.log"))
 
     if device_index is not None and torch.cuda.is_available():
         torch.cuda.set_device(int(device_index))
@@ -954,10 +1083,18 @@ def _run_worker_trials(
     study, using_optuna = _load_or_create_study(
         study_name=study_name,
         db_path=db_path,
+        journal_path=journal_path,
         seed=seed + int(worker_id) * 101,
         min_epochs=min_epochs,
         max_epochs=max_epochs,
         reduction_factor=reduction_factor,
+    )
+    n_c0, n_p0, n_r0 = _count_trials_by_state(study)
+    print(
+        f"[HPO worker {worker_id} | {gpu_tag}] Ready | target={n_trials_target} | "
+        f"done={n_c0} complete + {n_p0} pruned | running={n_r0} | "
+        f"elapsed={watchdog.elapsed_hours():.2f}h",
+        flush=True,
     )
 
     def _raise_pruned(msg: str) -> None:
@@ -972,9 +1109,20 @@ def _run_worker_trials(
         seed_everything(seed + int(trial.number))
         model = None
         criterion = None
+        trial_t0 = time.perf_counter()
         try:
             base_model = build_model(arch, hp, eff_norm, eff_dsti, pvt_table=eff_pvt).to(device)
             n_params = int(count_parameters(base_model))
+            hp_brief = ", ".join(
+                f"{k}={v:.2e}" if k == "learning_rate" else (f"{k}={v:.3f}" if isinstance(v, float) else f"{k}={v}")
+                for k, v in hp.items()
+                if k not in ("arch", "batch_size", "weight_decay", "w1", "w4", "w5")
+            )
+            print(
+                f"[Trial {trial.number:02d} | {gpu_tag}] START | arch={arch} | "
+                f"params={n_params:,} | {hp_brief}",
+                flush=True,
+            )
             model = maybe_compile_model(
                 base_model, enabled=use_compile, mode=compile_mode, device=device
             )
@@ -988,8 +1136,12 @@ def _run_worker_trials(
                 w5=float(hp.get("w5", FIXED_HPO_PARAMS["w5"])),
                 e_start=hpo_e_start,
                 e_ramp=hpo_e_ramp,
+                eos_loss_mode=eos_loss_mode,
+                eos_rel_tol=eos_rel_tol,
                 grad_every_n_steps=grad_every_n,
                 max_grad_samples=max_grad_samples,
+                l_grad_mask_mode=str(hp.get("l_grad_mask_mode", DEFAULT_L_GRAD_MASK_MODE)),
+                l_grad_flow_tol_kg_s=float(hp.get("l_grad_flow_tol_kg_s", DEFAULT_L_GRAD_FLOW_TOL_KG_S)),
             )
             trial_res = fit_model(
                 model=model,
@@ -1023,6 +1175,7 @@ def _run_worker_trials(
             trial.set_user_attr("train_fraction", hpo_train_fraction)
             trial.set_user_attr("batch_size", locked_batch_size)
             trial.set_user_attr("device", gpu_tag)
+            trial.set_user_attr("trial_wall_s", round(time.perf_counter() - trial_t0, 2))
             best_j = float(trial_res["best_j_hpo"])
             if not np.isfinite(best_j):
                 _raise_pruned(f"Non-finite best_j_hpo on trial {trial.number}: {best_j}")
@@ -1056,6 +1209,7 @@ def _run_worker_trials(
                 arch=arch,
                 study_name=study_name,
                 db_path=db_path,
+                storage_path=journal_path if using_optuna else db_path,
                 runs_dir=runs_dir,
                 hpo_train_fraction=hpo_train_fraction,
                 locked_batch_size=locked_batch_size,
@@ -1063,9 +1217,26 @@ def _run_worker_trials(
                 watchdog_paused=False,
                 using_optuna=using_optuna,
                 save_plots=False,
+                eos_loss_mode=eos_loss_mode,
+                eos_rel_tol=eos_rel_tol,
             )
             if mirror is not None:
                 mirror.sync(reason=f"hpo_trial_{int(finished_trial.number):02d}")
+            t_state = _trial_state_name(finished_trial)
+            t_val_s = (
+                f"{float(finished_trial.value):.4f}"
+                if finished_trial.value is not None and np.isfinite(float(finished_trial.value))
+                else "n/a"
+            )
+            best_s = f"{best_val:.4f}" if best_val is not None and np.isfinite(best_val) else "n/a"
+            t_wall = finished_trial.user_attrs.get("trial_wall_s")
+            wall_s = f" | wall={float(t_wall):.1f}s" if t_wall is not None else ""
+            print(
+                f"[Trial {int(finished_trial.number):02d} | {gpu_tag}] {t_state} | "
+                f"J_HPO={t_val_s} | best={best_s} | progress={n_fin}/{n_trials_target} "
+                f"({n_comp} complete, {n_prun} pruned){wall_s} | elapsed={watchdog.elapsed_hours():.2f}h",
+                flush=True,
+            )
             if telemetry is not None:
                 telemetry.send_hpo_heartbeat(
                     arch=arch,
@@ -1074,10 +1245,28 @@ def _run_worker_trials(
                     n_target=n_trials_target,
                     trial_j_hpo=finished_trial.value,
                     best_j_hpo=best_val,
-                    state=_trial_state_name(finished_trial),
+                    state=t_state,
                     elapsed_h=watchdog.elapsed_hours(),
                     gpu_id=gpu_tag,
                 )
+            worker_logger = StructuredRunLogger(
+                runs_dir,
+                kernel=str(config.get("KERNEL_SLUG", f"pipetwin-v4-1-hpo-{arch_to_slug(arch)}")),
+                arch=arch,
+            )
+            worker_logger.log_event(
+                "stage_a_trial",
+                {
+                    "trial_number": int(finished_trial.number),
+                    "state": t_state,
+                    "j_hpo": finished_trial.value,
+                    "best_j_hpo": best_val,
+                    "n_finished": int(n_fin),
+                    "n_target": int(n_trials_target),
+                    "gpu_id": gpu_tag,
+                },
+                wall_s=float(t_wall) if t_wall is not None else None,
+            )
 
         if coord_lock is not None:
             with coord_lock:
@@ -1119,12 +1308,16 @@ def _run_worker_trials(
 
 def _parallel_gpu_hpo_worker_entry(
     worker_id: int,
-    device_index: int,
+    device_index: Optional[int],
     payload: Dict[str, Any],
     coord_lock: Any,
     watchdog_event: Any,
 ) -> None:
     """Spawned subprocess entry point for one GPU worker (`cuda:0` or `cuda:1`)."""
+    _configure_live_stdio()
+    stagger_s = float(payload.get("worker_stagger_s", 3.0))
+    if int(worker_id) > 0 and stagger_s > 0.0:
+        time.sleep(float(worker_id) * stagger_s)
     arch = str(payload["arch"])
     work_dir = Path(payload["work_dir"])
     runs_dir = Path(payload["runs_dir"])
@@ -1159,7 +1352,7 @@ def _parallel_gpu_hpo_worker_entry(
         watchdog_event=watchdog_event,
         max_train_steps=payload.get("max_train_steps"),
         max_val_batches=payload.get("max_val_batches"),
-        allow_cpu_fallback=False,
+        allow_cpu_fallback=bool(payload.get("allow_cpu_fallback", False)),
     )
 
 
@@ -1186,23 +1379,28 @@ def run_optuna_hpo(
     allow_cpu_fallback: bool = True,
     exit_on_watchdog: bool = True,
 ) -> Dict[str, Any]:
-    """Run resumable SQLite-WAL Stage-A HPO (2x parallel GPU workers on 2x T4, else single)."""
+    """Run resumable JournalStorage Stage-A HPO (2x parallel GPU workers on 2x T4, else single)."""
+    _configure_live_stdio()
     arch_norm = normalize_arch(arch)
     work_path = Path(work_dir)
     runs_dir = resolve_runs_dir(work_path)
     runs_dir.mkdir(parents=True, exist_ok=True)
     db_path = (runs_dir / f"optuna_{arch_norm}.db").resolve()
+    journal_path = (runs_dir / f"optuna_{arch_norm}.log").resolve()
 
     eff_cfg: Dict[str, Any] = {
         "ACTIVE_ARCH": arch_norm,
         "PROJECTION_TAG": "proj_1h_lh13_lf168_modal_scada",
         "N_TRIALS": 12,
-        "HPO_MIN_EPOCHS": 4,
+        "HPO_MIN_EPOCHS": 6,
         "HPO_MAX_EPOCHS": 18,
         "HPO_REDUCTION_FACTOR": 3,
         "HPO_TRAIN_FRACTION": 0.50,
         "HPO_E_START": 3,
         "HPO_E_RAMP": 5,
+        "EOS_LOSS_MODE": DEFAULT_EOS_LOSS_MODE,
+        "EOS_REL_TOL": DEFAULT_EOS_REL_TOL,
+        "WORKER_STAGGER_S": 3.0,
         "EARLY_STOP_PATIENCE": 12,
         "GRAD_EVERY_N_STEPS": 4,
         "MAX_GRAD_SAMPLES": 32,
@@ -1221,6 +1419,9 @@ def run_optuna_hpo(
     if config:
         eff_cfg.update(dict(config))
     eff_cfg["ACTIVE_ARCH"] = arch_norm
+    eff_cfg["JOURNAL_PATH"] = str(journal_path)
+    eos_loss_mode = str(eff_cfg.get("EOS_LOSS_MODE", DEFAULT_EOS_LOSS_MODE))
+    eos_rel_tol = float(eff_cfg.get("EOS_REL_TOL", DEFAULT_EOS_REL_TOL))
 
     eff_watchdog = (
         watchdog
@@ -1235,10 +1436,11 @@ def run_optuna_hpo(
         study_suffix=eff_cfg.get("OPTUNA_STUDY_SUFFIX"),
     )
 
-    # Initialize WAL DB + study in parent process and seed default trials once
+    # Parent-only storage initialization & seeded trial enqueue prior to spawning workers
     study, using_optuna = _load_or_create_study(
         study_name=study_name,
         db_path=db_path,
+        journal_path=journal_path,
         seed=int(eff_cfg["SEED"]),
         min_epochs=int(eff_cfg["HPO_MIN_EPOCHS"]),
         max_epochs=int(eff_cfg["HPO_MAX_EPOCHS"]),
@@ -1256,33 +1458,71 @@ def run_optuna_hpo(
     n_cuda = int(torch.cuda.device_count()) if torch.cuda.is_available() else 0
     if num_gpu_workers is None:
         eff_workers = min(2, n_cuda) if n_cuda >= 2 else 1
+    elif n_cuda > 0:
+        eff_workers = max(1, min(int(num_gpu_workers), n_cuda))
+    elif allow_cpu_fallback:
+        eff_workers = max(1, int(num_gpu_workers))
     else:
-        eff_workers = max(1, min(int(num_gpu_workers), max(1, n_cuda)))
-    use_parallel = eff_workers >= 2 and n_cuda >= 2 and n_remaining >= 2
+        eff_workers = 1
+    use_parallel = eff_workers >= 2 and n_remaining >= 2 and (n_cuda >= 2 or allow_cpu_fallback)
+    active_storage_path = journal_path if using_optuna else db_path
 
-    print("=" * 78)
+    print("=" * 78, flush=True)
     print(
-        f" STAGE-A HPO ({arch_norm}) | backend={'optuna' if using_optuna else 'sqlite_wal_fallback'} | "
-        f"storage={db_path} (WAL)"
+        f" STAGE-A HPO ({arch_norm}) | backend={'optuna_journal' if using_optuna else 'sqlite_wal_fallback'} | "
+        f"storage={active_storage_path}",
+        flush=True,
     )
     print(
         f" Study={study_name} | target={n_trials_target} | done={n_finished_init} | "
         f"remaining={n_remaining} | workers={eff_workers} "
-        f"({'cuda:0+cuda:1' if use_parallel else ('cuda:0' if n_cuda > 0 else 'cpu')})"
+        f"({'cuda:0+cuda:1' if (use_parallel and n_cuda >= 2) else ('cpu_parallel' if use_parallel else ('cuda:0' if n_cuda > 0 else 'cpu'))})",
+        flush=True,
     )
     print(
         f" Multi-Fidelity: train_frac={eff_cfg['HPO_TRAIN_FRACTION']:.2f} (val=1.00) | "
         f"Hyperband(min={eff_cfg['HPO_MIN_EPOCHS']}, max={eff_cfg['HPO_MAX_EPOCHS']}, "
         f"rf={eff_cfg['HPO_REDUCTION_FACTOR']}) | "
-        f"warmup(e_start={eff_cfg['HPO_E_START']}, e_ramp={eff_cfg['HPO_E_RAMP']})"
+        f"warmup(e_start={eff_cfg['HPO_E_START']}, e_ramp={eff_cfg['HPO_E_RAMP']}) | "
+        f"eos={eos_loss_mode} (tol={eos_rel_tol})",
+        flush=True,
     )
-    print("=" * 78)
+    print("=" * 78, flush=True)
+
+    struct_logger = StructuredRunLogger(
+        runs_dir,
+        kernel=str(eff_cfg.get("KERNEL_SLUG", f"pipetwin-v4-1-hpo-{arch_to_slug(arch_norm)}")),
+        arch=arch_norm,
+    )
+    struct_logger.write_run_manifest(
+        eff_cfg,
+        dataset_sha256=assets.get("expected_norm_sha256"),
+        extra={
+            "stage": "Stage-A",
+            "study_name": study_name,
+            "backend": "optuna_journal" if using_optuna else "sqlite_wal_fallback",
+            "barotropic_mass_skip": bool(DEFAULT_BAROTROPIC_MASS_SKIP),
+            "hist_flow_drop_prob": float(DEFAULT_HIST_FLOW_DROP_PROB),
+            "hist_dp_jitter_std": float(DEFAULT_HIST_DP_JITTER_STD),
+        },
+    )
 
     watchdog_paused = False
+    bad_workers: List[Tuple[str, Any]] = []
     if n_remaining > 0:
         if eff_watchdog.should_stop():
             watchdog_paused = True
         elif use_parallel:
+            pkg_parent_raw = Path(__file__).parent.parent
+            pkg_parent = str(
+                pkg_parent_raw
+                if (pkg_parent_raw / "pipetwin_train" / "__init__.py").is_file()
+                else Path(__file__).resolve().parent.parent
+            )
+            cur_pp = os.environ.get("PYTHONPATH", "")
+            pp_parts = [p for p in cur_pp.split(os.pathsep) if p]
+            if pkg_parent not in pp_parts:
+                os.environ["PYTHONPATH"] = os.pathsep.join([pkg_parent, *pp_parts]) if pp_parts else pkg_parent
             ctx = mp.get_context("spawn")
             coord_lock = ctx.Lock()
             watchdog_event = ctx.Event()
@@ -1293,6 +1533,7 @@ def run_optuna_hpo(
                 "arch": arch_norm,
                 "study_name": study_name,
                 "db_path": str(db_path),
+                "journal_path": str(journal_path),
                 "work_dir": str(work_path),
                 "runs_dir": str(runs_dir),
                 "assets": serializable_assets,
@@ -1303,11 +1544,13 @@ def run_optuna_hpo(
                 "enable_telemetry": bool(telemetry.enabled) if telemetry is not None else False,
                 "max_train_steps": max_train_steps,
                 "max_val_batches": max_val_batches,
+                "worker_stagger_s": float(eff_cfg.get("WORKER_STAGGER_S", 3.0)),
+                "allow_cpu_fallback": bool(allow_cpu_fallback and n_cuda == 0),
             }
             procs = [
                 ctx.Process(
                     target=_parallel_gpu_hpo_worker_entry,
-                    args=(wid, wid, worker_payload, coord_lock, watchdog_event),
+                    args=(wid, wid if n_cuda >= 2 else None, worker_payload, coord_lock, watchdog_event),
                     name=f"hpo_{arch_norm}_gpu{wid}",
                 )
                 for wid in range(eff_workers)
@@ -1316,11 +1559,7 @@ def run_optuna_hpo(
                 p.start()
             for p in procs:
                 p.join()
-            bad_codes = [p.exitcode for p in procs if p.exitcode not in (0, None)]
-            if bad_codes:
-                raise RuntimeError(
-                    f"Parallel HPO GPU worker(s) exited with non-zero status: {bad_codes}"
-                )
+            bad_workers = [(p.name, p.exitcode) for p in procs if p.exitcode not in (0, None)]
             watchdog_paused = bool(watchdog_event.is_set() or eff_watchdog.should_stop())
         else:
             watchdog_paused = _run_worker_trials(
@@ -1344,23 +1583,40 @@ def run_optuna_hpo(
                 allow_cpu_fallback=allow_cpu_fallback,
             )
     else:
-        print(f"[HPO RESUME] All {n_trials_target} target trials already finished; reusing study.")
+        print(f"[HPO RESUME] All {n_trials_target} target trials already finished; reusing study.", flush=True)
 
-    # Reload latest study state from WAL DB
+    # Reload latest study state from JournalStorage (or fallback DB)
     study_final, using_optuna = _load_or_create_study(
         study_name=study_name,
         db_path=db_path,
+        journal_path=journal_path,
         seed=int(eff_cfg["SEED"]),
         min_epochs=int(eff_cfg["HPO_MIN_EPOCHS"]),
         max_epochs=int(eff_cfg["HPO_MAX_EPOCHS"]),
         reduction_factor=int(eff_cfg["HPO_REDUCTION_FACTOR"]),
     )
+    n_comp_end, n_prun_end, _ = _count_trials_by_state(study_final)
+
+    worker_warnings: List[str] = []
+    if bad_workers:
+        if n_comp_end >= 1:
+            worker_warnings = [f"{name}:exitcode={code}" for name, code in bad_workers]
+            print(
+                f"[WARN] Parallel HPO GPU worker(s) exited with non-zero status: {bad_workers} "
+                f"— recovering {n_comp_end} complete + {n_prun_end} pruned trial(s) and exporting outputs cleanly.",
+                flush=True,
+            )
+        else:
+            raise RuntimeError(
+                f"Parallel HPO GPU worker(s) exited with non-zero status ({bad_workers}) and 0 completed trials."
+            )
 
     summary = _export_best_hparams_summary(
         study=study_final,
         arch=arch_norm,
         study_name=study_name,
         db_path=db_path,
+        storage_path=journal_path if using_optuna else db_path,
         runs_dir=runs_dir,
         hpo_train_fraction=float(eff_cfg["HPO_TRAIN_FRACTION"]),
         locked_batch_size=int(eff_cfg["BATCH_SIZE"]),
@@ -1368,10 +1624,25 @@ def run_optuna_hpo(
         watchdog_paused=watchdog_paused,
         using_optuna=using_optuna,
         save_plots=True,
+        eos_loss_mode=eos_loss_mode,
+        eos_rel_tol=eos_rel_tol,
+        worker_warnings=worker_warnings,
     )
 
     if watchdog_paused:
-        n_comp_end, n_prun_end, _ = _count_trials_by_state(study_final)
+        struct_logger.log_event(
+            "stage_a_watchdog_paused",
+            {
+                "n_complete": int(n_comp_end),
+                "n_pruned": int(n_prun_end),
+                "n_target": int(n_trials_target),
+                "best_j_hpo": summary.get("best_j_hpo") if summary is not None else None,
+            },
+            wall_s=round(float(eff_watchdog.elapsed_hours()) * 3600.0, 2),
+        )
+        write_sha256_manifest(
+            runs_dir, manifest_path=struct_logger.logs_dir / "sha256_manifest.txt"
+        )
         eff_watchdog.check_and_pause(
             arch=arch_norm,
             stage="Stage-A",
@@ -1385,7 +1656,10 @@ def run_optuna_hpo(
         return {
             "arch": arch_norm,
             "study_name": study_name,
-            "storage_db": str(db_path),
+            "storage_path": str(active_storage_path),
+            "storage_db": str(active_storage_path),
+            "eos_loss_mode": eos_loss_mode,
+            "eos_rel_tol": eos_rel_tol,
             "watchdog_paused": True,
             "n_complete": n_comp_end,
             "n_pruned": n_prun_end,
@@ -1396,11 +1670,39 @@ def run_optuna_hpo(
             f"Study '{study_name}' has 0 completed trials; cannot export best_hparams.json."
         )
 
+    if worker_warnings:
+        if mirror is not None:
+            mirror.sync(reason="hpo_completed_with_warn")
+        if telemetry is not None:
+            telemetry.send_completed(
+                arch=arch_norm,
+                stage="Stage-A",
+                status="COMPLETED_WITH_WARN",
+                best_j_hpo=summary.get("best_j_hpo"),
+                elapsed_h=eff_watchdog.elapsed_hours(),
+                extra=f"trials={summary.get('n_complete', 0)}/{n_trials_target}; warn={','.join(worker_warnings)}",
+            )
+
     print(
         f"[HPO PASS] Best trial #{summary['best_trial_number']} | "
         f"J_HPO={summary['best_j_hpo']:.4f} | "
         f"complete={summary['n_complete']}/{n_trials_target} | "
-        f"saved -> {summary['best_hparams_path']}"
+        f"saved -> {summary['best_hparams_path']}",
+        flush=True,
+    )
+    struct_logger.log_event(
+        "stage_a_summary",
+        {
+            "best_trial_number": summary.get("best_trial_number"),
+            "best_j_hpo": summary.get("best_j_hpo"),
+            "n_complete": summary.get("n_complete"),
+            "n_pruned": summary.get("n_pruned"),
+            "watchdog_paused": bool(watchdog_paused),
+        },
+        wall_s=round(float(eff_watchdog.elapsed_hours()) * 3600.0, 2),
+    )
+    write_sha256_manifest(
+        runs_dir, manifest_path=struct_logger.logs_dir / "sha256_manifest.txt"
     )
     return summary
 
@@ -1516,11 +1818,12 @@ def run_hpo_kernel(
         )
         hpo_cfg: Dict[str, Any] = {
             "ACTIVE_ARCH": arch_norm,
+            "KERNEL_SLUG": eff_slug,
             "PROJECTION_TAG": eff_proj_tag,
             "N_TRIALS": eff_n_trials,
             "HPO_MIN_EPOCHS": int(hpo_min_epochs)
             if hpo_min_epochs is not None
-            else _env_int("PIPETWIN_HPO_MIN_EPOCHS", 4),
+            else _env_int("PIPETWIN_HPO_MIN_EPOCHS", 6),
             "HPO_MAX_EPOCHS": int(hpo_max_epochs)
             if hpo_max_epochs is not None
             else _env_int("PIPETWIN_HPO_MAX_EPOCHS", 18),
@@ -1559,9 +1862,31 @@ def run_hpo_kernel(
         )
 
         # Inspect resumed trial count for Session Start telemetry
+        journal_path = runs_dir / f"optuna_{arch_norm}.log"
         db_path = runs_dir / f"optuna_{arch_norm}.db"
         resumed_str = "fresh"
-        if db_path.is_file():
+        if journal_path.is_file() and journal_path.stat().st_size > 0:
+            try:
+                st_name = resolve_optuna_study_name(
+                    arch_norm,
+                    projection_tag=eff_proj_tag,
+                    hpo_train_fraction=float(hpo_cfg["HPO_TRAIN_FRACTION"]),
+                )
+                st_probe, _ = _load_or_create_study(
+                    study_name=st_name,
+                    db_path=db_path,
+                    journal_path=journal_path,
+                    seed=int(hpo_cfg["SEED"]),
+                    min_epochs=int(hpo_cfg["HPO_MIN_EPOCHS"]),
+                    max_epochs=int(hpo_cfg["HPO_MAX_EPOCHS"]),
+                    reduction_factor=int(hpo_cfg["HPO_REDUCTION_FACTOR"]),
+                )
+                n_c_p, n_p_p, _ = _count_trials_by_state(st_probe)
+                if (n_c_p + n_p_p) > 0:
+                    resumed_str = f"resumed {n_c_p + n_p_p}/{eff_n_trials} trials (journal)"
+            except Exception:
+                resumed_str = "resumed journal"
+        elif db_path.is_file():
             try:
                 conn = sqlite3.connect(str(db_path), timeout=10.0)
                 try:
@@ -1599,7 +1924,7 @@ def run_hpo_kernel(
             exit_on_watchdog=exit_on_watchdog,
         )
 
-        if not summary.get("watchdog_paused"):
+        if not summary.get("watchdog_paused") and not summary.get("worker_warnings"):
             mirror.sync(reason="hpo_completed")
             telemetry.send_completed(
                 arch=arch_norm,
@@ -1628,6 +1953,7 @@ __all__ = [
     "SEEDED_DEFAULT_TRIALS",
     "SHARED_PHYSICS_WEIGHT_SPACE",
     "configure_sqlite_wal",
+    "create_optuna_journal_storage",
     "resolve_optuna_study_name",
     "run_hpo_kernel",
     "run_optuna_hpo",

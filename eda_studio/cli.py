@@ -44,6 +44,30 @@ def _resolve_env_value(
     return fallback
 
 
+def _repo_root() -> Path:
+    """Return the repository root directory (parent of ``eda_studio/``)."""
+    return Path(__file__).resolve().parent.parent
+
+
+def default_streamlit_python(repo_root: Optional[Path] = None) -> str:
+    """Return ``<repo_root>/venv/bin/python`` when it has Streamlit installed, else ``sys.executable``.
+
+    Prevents accidental launch under an incompatible system/conda interpreter
+    (such as PyArrow 19 raising ``Repetition level histogram size mismatch`` on
+    PyArrow 25.x Physics Pool Parquet files, or older Streamlit lacking
+    ``st.grid`` / ``st.menu_button`` / ``st.tabs(on_change=...)``).
+    """
+    root = Path(repo_root) if repo_root is not None else _repo_root()
+    candidates = (
+        (root / "venv" / "bin" / "python", root / "venv" / "bin" / "streamlit"),
+        (root / "venv" / "Scripts" / "python.exe", root / "venv" / "Scripts" / "streamlit.exe"),
+    )
+    for py_path, st_path in candidates:
+        if py_path.is_file() and os.access(py_path, os.X_OK) and st_path.is_file():
+            return str(py_path)
+    return str(sys.executable)
+
+
 def default_app_path() -> Path:
     """Return the absolute path to `eda_studio/app.py`."""
     return Path(__file__).resolve().parent / "app.py"
@@ -135,7 +159,8 @@ def build_streamlit_command(
     args : argparse.Namespace
         Parsed arguments from :func:`build_parser`.
     python_executable : str, optional
-        Python interpreter used to run ``-m streamlit`` (defaults to ``sys.executable``).
+        Python interpreter used to run ``-m streamlit`` (defaults to
+        :func:`default_streamlit_python`, preferring ``<repo_root>/venv/bin/python``).
     app_path : Path, optional
         Path to ``eda_studio/app.py``.
 
@@ -146,7 +171,7 @@ def build_streamlit_command(
     env_overrides : dict[str, str]
         Environment variables carrying resolved studio context paths.
     """
-    py_exe = str(python_executable or sys.executable)
+    py_exe = str(python_executable or default_streamlit_python())
     target_app = Path(app_path) if app_path is not None else default_app_path()
 
     port = int(args.port)
@@ -256,6 +281,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             file=sys.stderr,
         )
         return 2
+
+    if Path(cmd[0]).resolve(strict=False) != Path(sys.executable).resolve(strict=False):
+        print(
+            f"[{__title__}] Using repository venv interpreter: {cmd[0]} "
+            f"(invoked via {sys.executable})",
+            file=sys.stderr,
+        )
 
     env = dict(os.environ)
     env.update(env_overrides)

@@ -1,6 +1,6 @@
 {
   "id": "<KAGGLE_USERNAME>/pipetwin-v4-1-train-transformer",
-  "title": "PipeTwin-450 v4.1 Train Transformer",
+  "title": "PipeTwin v4.1 Train Transformer",
   "code_file": "run.py",
   "language": "python",
   "kernel_type": "script",

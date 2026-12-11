@@ -13,13 +13,18 @@ are logged and never abort training.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+import hashlib
 import json
 import math
+import os
+from pathlib import Path
+import subprocess
 import threading
-from typing import Any, Callable, Dict, List, Mapping, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional, Union
 import urllib.request
 
-from .persistence import get_secret, normalize_arch
+from .persistence import get_secret, normalize_arch, save_json_atomic
 
 
 ARCH_DISPLAY_NAMES: Dict[str, str] = {
@@ -163,7 +168,7 @@ def format_terminal_event(
     st = str(status).strip().upper()
     parts = [f"[{label} {stage} | {st}]"]
 
-    if st == "COMPLETED":
+    if st in ("COMPLETED", "COMPLETED_WITH_WARN"):
         if test_rmse_bar is not None:
             w_s = (
                 f" (Weymouth={_fmt_num(test_weymouth_rmse_bar, 3)})"
@@ -201,7 +206,7 @@ def format_terminal_event(
 
     if st != "WATCHDOG_PAUSED" and elapsed_h is not None and math.isfinite(float(elapsed_h)):
         parts.append(f"elapsed={float(elapsed_h):.2f}h")
-    if extra and st in ("COMPLETED", "WATCHDOG_PAUSED", "ERROR"):
+    if extra and st in ("COMPLETED", "COMPLETED_WITH_WARN", "WATCHDOG_PAUSED", "ERROR"):
         parts.append(str(extra))
 
     return " | ".join(parts)
@@ -341,7 +346,7 @@ class TelemetryNotifier:
         blocking: bool = True,
     ) -> Dict[str, Any]:
         """Log ``message`` to stdout and dispatch to configured webhooks without raising."""
-        print(f"[TELEMETRY] {message}")
+        print(f"[TELEMETRY] {message}", flush=True)
         if not self.enabled or (not self.ntfy_enabled and not self.telegram_enabled):
             rec = {
                 "event_type": event_type,
@@ -501,12 +506,14 @@ class TelemetryNotifier:
         best_j_hpo: Optional[float] = None,
         elapsed_h: Optional[float] = None,
         extra: Optional[str] = None,
+        status: str = "COMPLETED",
     ) -> Dict[str, Any]:
         self.wait_pending(timeout_s=3.0)
+        eff_status = str(status or "COMPLETED").strip().upper()
         msg = format_terminal_event(
             arch,
             stage,
-            "COMPLETED",
+            eff_status,
             test_rmse_bar=test_rmse_bar,
             test_weymouth_rmse_bar=test_weymouth_rmse_bar,
             ood_corner_rmse_bar=ood_corner_rmse_bar,
@@ -517,10 +524,10 @@ class TelemetryNotifier:
         )
         return self.send(
             msg,
-            event_type="COMPLETED",
-            title=f"PipeTwin-450 {display_arch_name(arch)} {stage} COMPLETED",
+            event_type=eff_status,
+            title=f"PipeTwin-450 {display_arch_name(arch)} {stage} {eff_status}",
             priority="high",
-            tags="white_check_mark",
+            tags="warning" if "WARN" in eff_status else "white_check_mark",
             blocking=True,
         )
 
@@ -593,8 +600,244 @@ def describe_hardware() -> str:
     return "CPU"
 
 
+# ---------------------------------------------------------------------------
+# Structured JSONL / Run-Manifest / SHA-256 Manifest Logging (v2.3 / v2.4.0)
+# ---------------------------------------------------------------------------
+
+
+def _json_sanitize(obj: Any) -> Any:
+    """Recursively convert scalars/arrays/Paths into RFC-8259 strict JSON values."""
+    if obj is None or isinstance(obj, (bool, str)):
+        return obj
+    if isinstance(obj, int):
+        return int(obj)
+    if isinstance(obj, float):
+        return float(obj) if math.isfinite(obj) else None
+    if isinstance(obj, Path):
+        return str(obj)
+    if isinstance(obj, Mapping):
+        return {str(k): _json_sanitize(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_json_sanitize(v) for v in obj]
+    # Handle NumPy / PyTorch scalar or array types cleanly without importing numpy hard
+    if hasattr(obj, "item") and callable(obj.item) and getattr(obj, "ndim", 1) == 0:
+        try:
+            return _json_sanitize(obj.item())
+        except Exception:
+            pass
+    if hasattr(obj, "tolist") and callable(obj.tolist):
+        try:
+            return _json_sanitize(obj.tolist())
+        except Exception:
+            pass
+    return str(obj)
+
+
+def _resolve_git_commit_sha() -> str:
+    """Best-effort short/full git commit SHA, returning ``'unknown'`` outside git repos."""
+    try:
+        out = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"],
+            cwd=str(Path(__file__).resolve().parent),
+            stderr=subprocess.DEVNULL,
+            timeout=3.0,
+        )
+        sha = out.decode("utf-8", errors="replace").strip()
+        return sha if sha else "unknown"
+    except Exception:
+        return "unknown"
+
+
+def _sha256_file_digest(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(1048576)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def write_sha256_manifest(
+    artifact_root: Union[str, Path],
+    manifest_path: Optional[Union[str, Path]] = None,
+) -> Path:
+    """Write ``<sha256>  <relpath>`` lines for all files under ``artifact_root``."""
+    root = Path(artifact_root).resolve()
+    if manifest_path is not None:
+        dest = Path(manifest_path)
+    elif (root / "structured_logs").is_dir():
+        dest = root / "structured_logs" / "sha256_manifest.txt"
+    else:
+        dest = root / "sha256_manifest.txt"
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest_resolved = dest.resolve()
+
+    lines: List[str] = []
+    if root.is_dir():
+        for fp in sorted(root.rglob("*")):
+            if not fp.is_file():
+                continue
+            if fp.resolve() == dest_resolved or fp.name == "sha256_manifest.txt":
+                continue
+            if fp.name.startswith(".") and ".tmp." in fp.name:
+                continue
+            rel = fp.relative_to(root).as_posix()
+            lines.append(f"{_sha256_file_digest(fp)}  {rel}")
+
+    content = ("\n".join(lines) + "\n") if lines else ""
+    tmp_path = dest.with_name(f".{dest.name}.tmp.{os.getpid()}")
+    try:
+        with tmp_path.open("w", encoding="utf-8") as fh:
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, dest)
+    except Exception:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+        raise
+    return dest
+
+
+class StructuredRunLogger:
+    """Machine-parseable JSONL event, run-manifest, and SHA-256 logger under ``<run_dir>/structured_logs/``."""
+
+    def __init__(
+        self,
+        run_dir: Union[str, Path],
+        *,
+        kernel: str = "",
+        arch: str = "",
+        logs_dirname: str = "structured_logs",
+    ) -> None:
+        self.run_dir = Path(run_dir)
+        self.logs_dir = self.run_dir / str(logs_dirname)
+        self.logs_dir.mkdir(parents=True, exist_ok=True)
+        self.events_path = self.logs_dir / "events.jsonl"
+        self.manifest_path = self.logs_dir / "run_manifest.json"
+        self.kernel = str(kernel)
+        self.arch = str(arch)
+        self._lock = threading.Lock()
+
+    def log_event(
+        self,
+        stage: str,
+        metrics: Optional[Mapping[str, Any]] = None,
+        *,
+        epoch: Optional[int] = None,
+        origin: Optional[Union[int, float, str]] = None,
+        wall_s: Optional[float] = None,
+        gpu_mem_mb: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Append one compact JSON record to ``events.jsonl``."""
+        eff_gpu_mem: Optional[float] = None
+        if gpu_mem_mb is not None:
+            try:
+                v = float(gpu_mem_mb)
+                if math.isfinite(v):
+                    eff_gpu_mem = round(v, 3)
+            except (TypeError, ValueError):
+                eff_gpu_mem = None
+        else:
+            try:
+                import torch
+
+                if torch.cuda.is_available():
+                    eff_gpu_mem = round(
+                        float(torch.cuda.max_memory_allocated()) / 1048576.0, 3
+                    )
+            except Exception:
+                eff_gpu_mem = None
+
+        eff_wall_s: Optional[float] = None
+        if wall_s is not None:
+            try:
+                w = float(wall_s)
+                if math.isfinite(w):
+                    eff_wall_s = round(w, 4)
+            except (TypeError, ValueError):
+                eff_wall_s = None
+
+        record: Dict[str, Any] = {
+            "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+            "kernel": self.kernel,
+            "arch": self.arch,
+            "stage": str(stage),
+            "epoch": None if epoch is None else int(epoch),
+            "origin": _json_sanitize(origin),
+            "metrics": _json_sanitize(dict(metrics or {})),
+            "gpu_mem_mb": eff_gpu_mem,
+            "wall_s": eff_wall_s,
+        }
+        line = json.dumps(record, separators=(",", ":"), allow_nan=False, default=str) + "\n"
+        with self._lock:
+            self.logs_dir.mkdir(parents=True, exist_ok=True)
+            with self.events_path.open("a", encoding="utf-8") as fh:
+                fh.write(line)
+                fh.flush()
+        return record
+
+    def write_run_manifest(
+        self,
+        hparams: Optional[Mapping[str, Any]] = None,
+        dataset_sha256: Optional[Any] = None,
+        extra: Optional[Mapping[str, Any]] = None,
+    ) -> Path:
+        """Atomically write ``run_manifest.json`` with git, library, GPU, and hyperparameter metadata."""
+        pkg_ver = "2.4.0"
+        try:
+            from . import __version__ as resolved_ver
+
+            pkg_ver = str(resolved_ver)
+        except Exception:
+            pass
+
+        torch_ver = "unknown"
+        cuda_ver: Optional[str] = None
+        gpu_name = "CPU"
+        gpu_count = 0
+        try:
+            import torch
+
+            torch_ver = str(torch.__version__)
+            cuda_ver = getattr(torch.version, "cuda", None)
+            if torch.cuda.is_available():
+                gpu_count = int(torch.cuda.device_count())
+                gpu_name = str(torch.cuda.get_device_name(0)) if gpu_count > 0 else "CUDA"
+        except Exception:
+            pass
+
+        payload: Dict[str, Any] = {
+            "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+            "kernel": self.kernel,
+            "arch": self.arch,
+            "git_commit_sha": _resolve_git_commit_sha(),
+            "pipetwin_train_version": pkg_ver,
+            "dataset_sha256": _json_sanitize(dataset_sha256),
+            "torch_version": torch_ver,
+            "cuda_version": cuda_ver,
+            "gpu_name": gpu_name,
+            "gpu_count": gpu_count,
+            "hparams": _json_sanitize(dict(hparams or {})),
+        }
+        if extra is not None:
+            payload["extra"] = _json_sanitize(dict(extra))
+        return save_json_atomic(self.manifest_path, payload)
+
+    def write_sha256_manifest(self) -> Path:
+        """Write ``structured_logs/sha256_manifest.txt`` covering all files under ``self.run_dir``."""
+        return write_sha256_manifest(self.run_dir, manifest_path=self.logs_dir / "sha256_manifest.txt")
+
+
 __all__ = [
     "ARCH_DISPLAY_NAMES",
+    "StructuredRunLogger",
     "TelemetryNotifier",
     "describe_hardware",
     "display_arch_name",
@@ -602,4 +845,5 @@ __all__ = [
     "format_session_start",
     "format_stage_b_heartbeat",
     "format_terminal_event",
+    "write_sha256_manifest",
 ]

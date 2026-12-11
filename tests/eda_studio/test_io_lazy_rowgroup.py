@@ -498,3 +498,27 @@ def test_full_trajectory_cache_eviction_and_rss_ceiling() -> None:
     assert payload["rss_mib"] < 250.0, (
         f"Isolated full 32-entry trajectory cache RSS {payload['rss_mib']:.2f} MiB >= 250 MiB ceiling"
     )
+
+
+def test_parquet_histogram_mismatch_error_is_enriched(tmp_path: Path) -> None:
+    """Verify PyArrow `<20` histogram mismatch errors include writer & venv remediation context."""
+    from types import SimpleNamespace
+    from eda_studio.io_layer import _read_parquet_table, _wrap_parquet_read_error
+
+    fake_pf = SimpleNamespace(
+        metadata=SimpleNamespace(created_by="parquet-cpp-arrow version 25.0.1"),
+        read=lambda **kwargs: (_ for _ in ()).throw(OSError("Repetition level histogram size mismatch")),
+    )
+    target = tmp_path / "manifest.parquet"
+    with pytest.raises(OSError) as exc_info:
+        _read_parquet_table(fake_pf, target)  # type: ignore[arg-type]
+
+    msg = str(exc_info.value)
+    assert "Repetition level histogram size mismatch" in msg
+    assert "parquet-cpp-arrow version 25.0.1" in msg
+    assert "pyarrow>=20.0.0" in msg
+    assert "./venv/bin/python -m eda_studio.cli" in msg
+
+    # Unrelated OSErrors pass through untouched
+    other = OSError("Permission denied")
+    assert _wrap_parquet_read_error(other, target, None) is other

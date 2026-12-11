@@ -1,11 +1,12 @@
 {
   "title": "PipeTwin-450 v4.1 PyTorch Training Library",
   "id": "<KAGGLE_USERNAME>/pipetwin-train-lib",
+  "subtitle": "Modular PyTorch physics, surrogates, HPO, and MHE lib for PipeTwin-450",
+  "description": "Modular PyTorch data loaders, differentiable GERG-2008 physics, multi-architecture surrogates, parallel HPO, and MHE library for PipeTwin-450 v4.1.",
   "licenses": [
     {
       "name": "other"
     }
   ],
-  "isPrivate": true,
-  "subtitle": "Modular PyTorch data loaders, differentiable GERG-2008 physics, multi-architecture surrogates, parallel HPO, and MHE library for PipeTwin-450 v4.1."
+  "isPrivate": true
 }

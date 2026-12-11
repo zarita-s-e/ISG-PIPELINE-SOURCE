@@ -248,3 +248,21 @@ def test_env_context_override_and_bounded_cache_caps(monkeypatch: pytest.MonkeyP
     assert "max_entries=CACHE_MAX_WINDOW_SLICES" in init_src
 
     assert _snapshot_config_digests() == before_digests
+
+
+def test_manifest_oserror_renders_clean_error_alert() -> None:
+    """Verify Parquet OSError during manifest load surfaces an on-page st.error instead of crashing."""
+    from unittest.mock import patch
+
+    clear_all_caches()
+    with patch(
+        "eda_studio.pages_impl.load_view_manifests",
+        side_effect=OSError("Repetition level histogram size mismatch while reading manifest.parquet"),
+    ):
+        at = AppTest.from_file(str(APP_PATH), default_timeout=30)
+        at.run()
+
+    assert len(at.exception) == 0, f"Expected clean st.error, got uncaught exception: {at.exception}"
+    assert len(at.error) >= 1
+    assert "Repetition level histogram size mismatch" in at.error[0].value
+    clear_all_caches()

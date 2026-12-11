@@ -1,0 +1,20 @@
+{
+  "id": "<KAGGLE_USERNAME>/pipetwin-v4-1-bench-calibration-pi-gru",
+  "title": "PipeTwin v4.1 Bench Calibration PI-GRU",
+  "code_file": "script.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "dataset_sources": [
+    "<KAGGLE_USERNAME>/pipetwin-v4-1-prod8k-scada",
+    "<KAGGLE_USERNAME>/pipetwin-train-lib"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [
+    "<KAGGLE_USERNAME>/pipetwin-v4-1-train-pi-gru"
+  ],
+  "model_sources": []
+}

@@ -24,6 +24,8 @@ data_out/
 scratch/
 data_generation/event_showcase/
 logs_*.txt
+bibliography_pdfs/
+.licenses/
 
 # IDEs, Local Agent Tooling & OS / Editor junk
 .agents/

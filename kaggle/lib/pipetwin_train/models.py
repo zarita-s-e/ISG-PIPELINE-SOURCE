@@ -20,6 +20,7 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, Optional, Type
 
+import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -28,9 +29,18 @@ from .data_loader import (
     FORECAST_L_F,
     N_INTERIOR_MODES,
     N_SEGMENTS,
+    PCHIP_F_SHAPE_40,
+    PIPELINE_DIAMETER_M,
+    PIPELINE_LENGTH_M,
     PipelineNormalizer,
 )
 from .physics import DSTIReconstructor, TorchPVTTable
+
+
+DEFAULT_BAROTROPIC_MASS_SKIP: bool = True
+DEFAULT_HIST_FLOW_DROP_PROB: float = 0.45
+DEFAULT_HIST_DP_JITTER_STD: float = 0.05
+DEFAULT_DRIFT_DEBIAS_BOUNDARY: bool = True
 
 
 class FiLMModulator(nn.Module):
@@ -93,6 +103,10 @@ class BasePipelineSurrogate(nn.Module):
         feat_dim: int = 128,
         dropout: float = 0.0,
         forecast_len: int = FORECAST_L_F,
+        hist_flow_drop_prob: float = DEFAULT_HIST_FLOW_DROP_PROB,
+        hist_dp_jitter_std: float = DEFAULT_HIST_DP_JITTER_STD,
+        barotropic_mass_skip: bool = DEFAULT_BAROTROPIC_MASS_SKIP,
+        drift_debias_boundary: bool = DEFAULT_DRIFT_DEBIAS_BOUNDARY,
     ) -> None:
         super().__init__()
         self.normalizer = normalizer
@@ -100,6 +114,25 @@ class BasePipelineSurrogate(nn.Module):
         self.pvt_table = pvt_table
         self.feat_dim = int(feat_dim)
         self.forecast_len = int(forecast_len)
+        drop_p = float(hist_flow_drop_prob)
+        if not (0.0 <= drop_p <= 1.0):
+            raise ValueError(f"hist_flow_drop_prob must be in [0.0, 1.0], got {hist_flow_drop_prob}")
+        self.hist_flow_drop_prob = drop_p
+        dp_jit_std = float(hist_dp_jitter_std)
+        if (not math.isfinite(dp_jit_std)) or dp_jit_std < 0.0:
+            raise ValueError(f"hist_dp_jitter_std must be >= 0.0, got {hist_dp_jitter_std}")
+        self.hist_dp_jitter_std = dp_jit_std
+        self.barotropic_mass_skip = bool(barotropic_mass_skip)
+        self.drift_debias_boundary = bool(drift_debias_boundary)
+
+        # Precompute nominal trunkline volume V0 [m^3] and PCHIP mean temperature weight f_mean
+        if pvt_table is not None and hasattr(pvt_table, "v_unit"):
+            self._v0_nominal = float(sum(pvt_table.v_unit.detach().cpu().tolist()))
+        else:
+            self._v0_nominal = float(
+                math.pi * (PIPELINE_DIAMETER_M ** 2) / 4.0 * PIPELINE_LENGTH_M
+            )
+        self._f_mean = float(np.mean(PCHIP_F_SHAPE_40))
 
         # Precomputed lead-time features (1, L_F, 3) avoid per-step GPU allocation
         tau = torch.arange(1, self.forecast_len + 1, dtype=torch.float32)
@@ -158,18 +191,249 @@ class BasePipelineSurrogate(nn.Module):
         device: torch.device,
         dtype: torch.dtype,
     ) -> torch.Tensor:
-        if seq_len == self.forecast_len and self._lead_base.device == device:
-            return self._lead_base.to(dtype=dtype).expand(batch_size, -1, -1)
+        if seq_len <= self.forecast_len:
+            base = self._lead_base[:, :seq_len, :]
+            if base.device != device or base.dtype != dtype:
+                base = base.to(device=device, dtype=dtype)
+            return base.expand(batch_size, -1, -1)
         return self._lead_features(batch_size, seq_len, device, dtype)
+
+    @property
+    def can_cache_history_across_theta(self) -> bool:
+        """True only when ``X_hist`` encoding is independent of ``theta`` (legacy v2.1 mode)."""
+        return not self.drift_debias_boundary
+
+    def _eps_drift_phys(self, theta: torch.Tensor) -> torch.Tensor:
+        """Convert normalized ``theta[..., 2]`` into physical ``eps_drift`` [kg/s] in float32."""
+        with torch.amp.autocast(device_type=theta.device.type, enabled=False):
+            th_mean = self.normalizer.theta_mean[2].to(device=theta.device, dtype=torch.float32)
+            th_std = self.normalizer.theta_std[2].to(device=theta.device, dtype=torch.float32)
+            return theta[..., 2].float() * th_std + th_mean
+
+    def _debias_x_hist(
+        self,
+        X_hist: torch.Tensor,
+        theta: Optional[torch.Tensor],
+    ) -> torch.Tensor:
+        """Fix 1: Subtract physical ``eps_drift`` from normalized ``X_hist[..., 1]`` (``m_in_obs``)."""
+        if (not self.drift_debias_boundary) or theta is None:
+            return X_hist
+        orig_dtype = X_hist.dtype
+        with torch.amp.autocast(device_type=X_hist.device.type, enabled=False):
+            eps_phys = self._eps_drift_phys(theta)  # (B,)
+            sig_x_in = self.normalizer.x_hist_std[1].to(device=X_hist.device, dtype=torch.float32)
+            delta_x_in = (eps_phys / sig_x_in).unsqueeze(-1).unsqueeze(-1)  # (B, 1, 1)
+            m_in_corr = (X_hist[..., 1:2].float() - delta_x_in).to(dtype=orig_dtype)
+        return torch.cat([X_hist[..., :1], m_in_corr, X_hist[..., 2:]], dim=-1)
+
+    def _debias_u_fut(
+        self,
+        U_fut: torch.Tensor,
+        theta: torch.Tensor,
+    ) -> torch.Tensor:
+        """Fix 1: Subtract physical ``eps_drift`` from normalized ``U_fut[..., 0]`` (``m_in_sched_fut``)."""
+        if not self.drift_debias_boundary:
+            return U_fut
+        orig_dtype = U_fut.dtype
+        with torch.amp.autocast(device_type=U_fut.device.type, enabled=False):
+            eps_phys = self._eps_drift_phys(theta)  # (B,)
+            sig_u_in = self.normalizer.u_fut_std[0].to(device=U_fut.device, dtype=torch.float32)
+            delta_u_in = (eps_phys / sig_u_in).unsqueeze(-1).unsqueeze(-1)  # (B, 1, 1)
+            m_in_corr = (U_fut[..., 0:1].float() - delta_u_in).to(dtype=orig_dtype)
+        return torch.cat([m_in_corr, U_fut[..., 1:]], dim=-1)
+
+    def _mask_theta_for_film(self, theta: torch.Tensor) -> torch.Tensor:
+        """Fix 1: Zero out the ``eps_drift`` slot (index 2) so FiLM reads strictly ``(alpha_eps, k_c)``."""
+        if not self.drift_debias_boundary:
+            return theta
+        zero_drift = torch.zeros_like(theta[..., 2:3])
+        return torch.cat([theta[..., :2], zero_drift], dim=-1)
+
+    def _apply_hist_flow_dropout(self, X_hist: torch.Tensor) -> torch.Tensor:
+        """Fix 2: Training-only per-sample masking of ``X_hist`` flow channels ``(1, 4)`` to ``0.0``."""
+        if (not self.training) or self.hist_flow_drop_prob <= 0.0:
+            return X_hist
+        bsz = int(X_hist.shape[0])
+        if bsz == 0:
+            return X_hist
+        keep = (
+            torch.rand((bsz, 1, 1), device=X_hist.device, dtype=torch.float32)
+            >= float(self.hist_flow_drop_prob)
+        ).to(dtype=X_hist.dtype)
+        return torch.cat(
+            [
+                X_hist[..., 0:1],
+                X_hist[..., 1:2] * keep,
+                X_hist[..., 2:4],
+                X_hist[..., 4:5] * keep,
+                X_hist[..., 5:6],
+            ],
+            dim=-1,
+        )
+
+    def _apply_hist_dp_jitter(self, X_hist: torch.Tensor) -> torch.Tensor:
+        """Upgrade 2: Training-only differential-pressure jitter on ``X_hist`` channels ``(0, 3)``."""
+        if (not self.training) or self.hist_dp_jitter_std <= 0.0:
+            return X_hist
+        bsz = int(X_hist.shape[0])
+        if bsz == 0:
+            return X_hist
+        orig_dtype = X_hist.dtype
+        with torch.amp.autocast(device_type=X_hist.device.type, enabled=False):
+            xi = torch.clamp(
+                torch.randn((bsz, 1), device=X_hist.device, dtype=torch.float32)
+                * float(self.hist_dp_jitter_std),
+                -0.25,
+                0.25,
+            )
+            m0 = self.normalizer.x_hist_mean[0].to(device=X_hist.device, dtype=torch.float32)
+            s0 = self.normalizer.x_hist_std[0].to(device=X_hist.device, dtype=torch.float32)
+            m3 = self.normalizer.x_hist_mean[3].to(device=X_hist.device, dtype=torch.float32)
+            s3 = self.normalizer.x_hist_std[3].to(device=X_hist.device, dtype=torch.float32)
+            dp = (X_hist[..., 0].float() * s0 + m0) - (X_hist[..., 3].float() * s3 + m3)
+            x0_jit = (X_hist[..., 0].float() + (0.5 * xi * dp) / s0).to(dtype=orig_dtype)
+            x3_jit = (X_hist[..., 3].float() - (0.5 * xi * dp) / s3).to(dtype=orig_dtype)
+        return torch.cat(
+            [
+                x0_jit.unsqueeze(-1),
+                X_hist[..., 1:3],
+                x3_jit.unsqueeze(-1),
+                X_hist[..., 4:6],
+            ],
+            dim=-1,
+        )
+
+    def _prepare_x_hist(
+        self,
+        X_hist: torch.Tensor,
+        theta: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
+        """Apply Fix 1 boundary de-biasing, Fix 2 flow-channel dropout, and Upgrade 2 dP jitter."""
+        return self._apply_hist_dp_jitter(
+            self._apply_hist_flow_dropout(self._debias_x_hist(X_hist, theta))
+        )
+
+    def _compute_barotropic_skip(
+        self,
+        P_0_ends: torch.Tensor,
+        U_fut: torch.Tensor,
+        theta: torch.Tensor,
+    ) -> torch.Tensor:
+        """Upgrade 1: Exact float32 cumulative barotropic mass-balance skip ``dP_baro`` [bar] of shape ``(B, W, 1)``."""
+        with torch.amp.autocast(device_type=U_fut.device.type, enabled=False):
+            u_f = U_fut.float()
+            th_f = theta.float()
+            p0_f = P_0_ends.float()
+
+            if self.drift_debias_boundary:
+                u_corr = self._debias_u_fut(u_f, th_f)
+            else:
+                eps_phys = self._eps_drift_phys(th_f)
+                sig_u_in = self.normalizer.u_fut_std[0].to(device=u_f.device, dtype=torch.float32)
+                delta_u_in = (eps_phys / sig_u_in).unsqueeze(-1).unsqueeze(-1)
+                u_corr = torch.cat([u_f[..., 0:1] - delta_u_in, u_f[..., 1:]], dim=-1)
+
+            u_mean = self.normalizer.u_fut_mean.to(device=u_f.device, dtype=torch.float32)
+            u_std = self.normalizer.u_fut_std.to(device=u_f.device, dtype=torch.float32)
+
+            # Avoid mantissa loss on ~113 kg/s mean flow offsets by subtracting means first
+            dm_net = (
+                u_corr[..., 0] * u_std[0]
+                - u_corr[..., 2] * u_std[2]
+                + (u_mean[0] - u_mean[2])
+            )  # (B, W) [kg/s]
+            dM_cum = torch.cumsum(dm_net * 3600.0, dim=1)  # (B, W) [kg]
+
+            p0_mean_bar = 0.5 * (p0_f[..., 0] + p0_f[..., 1]).unsqueeze(1)  # (B, 1)
+            t_in = u_corr[..., 1] * u_std[1] + u_mean[1]
+            t_out = u_corr[..., 3] * u_std[3] + u_mean[3]
+            t_mean = t_in + float(self._f_mean) * (t_out - t_in)
+
+            if self.pvt_table is not None:
+                rho_plus, _ = self.pvt_table.lookup(
+                    (p0_mean_bar + 0.25).expand_as(t_mean) * 1.0e5, t_mean
+                )
+                rho_minus, _ = self.pvt_table.lookup(
+                    (p0_mean_bar - 0.25).expand_as(t_mean) * 1.0e5, t_mean
+                )
+                drho_dp_bar = torch.clamp((rho_plus - rho_minus) / 0.50, min=1.0e-3)
+            else:
+                drho_dp_bar = torch.full_like(t_mean, 0.78)
+
+            th_mean_1 = self.normalizer.theta_mean[1].to(device=th_f.device, dtype=torch.float32)
+            th_std_1 = self.normalizer.theta_std[1].to(device=th_f.device, dtype=torch.float32)
+            k_c = torch.clamp(th_f[..., 1] * th_std_1 + th_mean_1, min=0.1)
+
+            v0 = float(self._v0_nominal)
+            d_p_baro = dM_cum / (k_c.unsqueeze(1) * v0 * drho_dp_bar)
+            return d_p_baro.unsqueeze(-1)
+
+    def decode_p_ends(
+        self,
+        feat: torch.Tensor,
+        P_0_ends: torch.Tensor,
+        theta: torch.Tensor,
+        *,
+        d_p_baro: Optional[torch.Tensor] = None,
+        return_delta: bool = False,
+    ) -> torch.Tensor:
+        """Decode only endpoint pressures ``(B, W, 2)`` (or residuals ``dP_ends``) strictly in float32."""
+        th_film = self._mask_theta_for_film(theta)
+        h = self.out_drop(self.out_norm(self.out_film(feat, th_film)))
+        d_p_ends = self.head_p_ends(h).float()
+        with torch.amp.autocast(device_type=feat.device.type, enabled=False):
+            d_p_total = d_p_ends if d_p_baro is None else (d_p_ends + d_p_baro.float())
+            if return_delta:
+                return d_p_total
+            return P_0_ends.float().unsqueeze(1) + d_p_total
+
+    def forward_p_ends(
+        self,
+        X_hist: torch.Tensor,
+        P_0_ends: torch.Tensor,
+        U_fut: torch.Tensor,
+        theta: torch.Tensor,
+        *,
+        window_steps: Optional[int] = None,
+        encoded_hist: Any = None,
+        return_delta: bool = False,
+    ) -> torch.Tensor:
+        """Fast float32 endpoint-pressure forward supporting causal prefix truncation ``W <= L_F``."""
+        seq_in = int(U_fut.shape[1])
+        w_eff = seq_in if window_steps is None else max(1, min(int(window_steps), seq_in))
+        is_causal = getattr(self, "arch_name", "") in ("pi_gru", "pi_lstm", "transformer")
+        u_use = U_fut[:, :w_eff, :] if (is_causal and w_eff < seq_in) else U_fut
+        use_cached_hist = (
+            encoded_hist is not None
+            and hasattr(self, "rollout_from_encoded")
+            and self.can_cache_history_across_theta
+        )
+        if use_cached_hist:
+            feat = self.rollout_from_encoded(encoded_hist, P_0_ends, u_use, theta)
+        else:
+            feat = self.encode_and_rollout(X_hist, P_0_ends, u_use, theta)
+        if not is_causal and w_eff < int(feat.shape[1]):
+            feat = feat[:, :w_eff, :]
+        d_p_baro = (
+            self._compute_barotropic_skip(P_0_ends, U_fut[:, :w_eff, :], theta)
+            if self.barotropic_mass_skip
+            else None
+        )
+        return self.decode_p_ends(
+            feat, P_0_ends, theta, d_p_baro=d_p_baro, return_delta=return_delta
+        )
 
     def _decode_outputs(
         self,
         feat: torch.Tensor,
         P_0_ends: torch.Tensor,
         theta: torch.Tensor,
+        *,
+        d_p_baro: Optional[torch.Tensor] = None,
     ) -> Dict[str, torch.Tensor]:
         """Decode latent horizon features `(B, L_F, F)` into physical-unit float32 outputs."""
-        h = self.out_drop(self.out_norm(self.out_film(feat, theta)))
+        th_film = self._mask_theta_for_film(theta)
+        h = self.out_drop(self.out_norm(self.out_film(feat, th_film)))
 
         d_p_ends = self.head_p_ends(h).float()  # (B, L_F, 2) bar residual
         mode_psi_n = self.head_mode_psi(h).float()
@@ -177,7 +441,8 @@ class BasePipelineSurrogate(nn.Module):
         lp_n = self.head_linepack(h).float()
 
         with torch.amp.autocast(device_type=feat.device.type, enabled=False):
-            p_ends_fut = P_0_ends.float().unsqueeze(1) + d_p_ends
+            d_p_total = d_p_ends if d_p_baro is None else (d_p_ends + d_p_baro.float())
+            p_ends_fut = P_0_ends.float().unsqueeze(1) + d_p_total
             mode_dp_bar = p_ends_fut[..., 0:1] - p_ends_fut[..., 1:2]
             mode_psi = self.normalizer.denorm_mode_psi(mode_psi_n)
             delta_f_seg = self.normalizer.denorm_delta_f(delta_f_n)
@@ -210,7 +475,12 @@ class BasePipelineSurrogate(nn.Module):
         theta: torch.Tensor,
     ) -> Dict[str, torch.Tensor]:
         feat = self.encode_and_rollout(X_hist, P_0_ends, U_fut, theta)
-        return self._decode_outputs(feat, P_0_ends, theta)
+        d_p_baro = (
+            self._compute_barotropic_skip(P_0_ends, U_fut, theta)
+            if self.barotropic_mass_skip
+            else None
+        )
+        return self._decode_outputs(feat, P_0_ends, theta, d_p_baro=d_p_baro)
 
 
 class PIGRU(BasePipelineSurrogate):
@@ -227,10 +497,22 @@ class PIGRU(BasePipelineSurrogate):
         hidden_dim: int = 256,
         num_layers: int = 2,
         dropout: float = 0.05,
+        hist_flow_drop_prob: float = DEFAULT_HIST_FLOW_DROP_PROB,
+        hist_dp_jitter_std: float = DEFAULT_HIST_DP_JITTER_STD,
+        barotropic_mass_skip: bool = DEFAULT_BAROTROPIC_MASS_SKIP,
+        drift_debias_boundary: bool = DEFAULT_DRIFT_DEBIAS_BOUNDARY,
         **_unused: Any,
     ) -> None:
         super().__init__(
-            normalizer, dsti, pvt_table, feat_dim=int(hidden_dim), dropout=float(dropout)
+            normalizer,
+            dsti,
+            pvt_table,
+            feat_dim=int(hidden_dim),
+            dropout=float(dropout),
+            hist_flow_drop_prob=float(hist_flow_drop_prob),
+            hist_dp_jitter_std=float(hist_dp_jitter_std),
+            barotropic_mass_skip=bool(barotropic_mass_skip),
+            drift_debias_boundary=bool(drift_debias_boundary),
         )
         self.hidden_dim = int(hidden_dim)
         self.num_layers = int(num_layers)
@@ -257,6 +539,45 @@ class PIGRU(BasePipelineSurrogate):
             dropout=rnn_drop,
         )
 
+    def encode_history(
+        self,
+        X_hist: torch.Tensor,
+        theta: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
+        """Encode lookback history (de-biased by ``theta[..., 2]`` when Fix 1 is active) into ``(num_layers, B, H)``."""
+        x_in = self._prepare_x_hist(X_hist, theta)
+        _, h_enc = self.encoder(x_in)
+        return h_enc
+
+    def rollout_from_encoded(
+        self,
+        h_enc: torch.Tensor,
+        P_0_ends: torch.Tensor,
+        U_fut: torch.Tensor,
+        theta: torch.Tensor,
+    ) -> torch.Tensor:
+        """Run FiLM-conditioned decoder over ``U_fut`` (any prefix ``W <= L_F``) from encoded ``h_enc``."""
+        B, L_F, _ = U_fut.shape
+        u_corr = self._debias_u_fut(U_fut, theta)
+        th_film = self._mask_theta_for_film(theta)
+        h_enc_b = h_enc.expand(-1, B, -1) if (h_enc.shape[1] == 1 and B > 1) else h_enc
+        h0 = torch.stack(
+            [self.h0_films[layer](h_enc_b[layer], th_film) for layer in range(self.num_layers)],
+            dim=0,
+        )
+
+        p0_n = self.normalizer.norm_p0_ends(P_0_ends).to(dtype=u_corr.dtype)
+        lead = self._get_lead_features(B, L_F, u_corr.device, u_corr.dtype)
+        th_seq = th_film.to(dtype=u_corr.dtype).unsqueeze(1).expand(-1, L_F, -1)
+        dec_raw = torch.cat(
+            [u_corr, p0_n.unsqueeze(1).expand(-1, L_F, -1), lead, th_seq],
+            dim=-1,
+        )
+        dec_in = self.dec_in_film(F.gelu(self.dec_in_proj(dec_raw)), th_film)
+        # Single fused cuDNN GRU call over all L_F forecast steps
+        dec_out, _ = self.decoder(dec_in, h0.to(dtype=dec_in.dtype).contiguous())
+        return dec_out
+
     def encode_and_rollout(
         self,
         X_hist: torch.Tensor,
@@ -264,24 +585,8 @@ class PIGRU(BasePipelineSurrogate):
         U_fut: torch.Tensor,
         theta: torch.Tensor,
     ) -> torch.Tensor:
-        B, L_F, _ = U_fut.shape
-        _, h_enc = self.encoder(X_hist)  # (num_layers, B, H)
-        h0 = torch.stack(
-            [self.h0_films[layer](h_enc[layer], theta) for layer in range(self.num_layers)],
-            dim=0,
-        )
-
-        p0_n = self.normalizer.norm_p0_ends(P_0_ends).to(dtype=U_fut.dtype)
-        lead = self._get_lead_features(B, L_F, U_fut.device, U_fut.dtype)
-        th_seq = theta.to(dtype=U_fut.dtype).unsqueeze(1).expand(-1, L_F, -1)
-        dec_raw = torch.cat(
-            [U_fut, p0_n.unsqueeze(1).expand(-1, L_F, -1), lead, th_seq],
-            dim=-1,
-        )
-        dec_in = self.dec_in_film(F.gelu(self.dec_in_proj(dec_raw)), theta)
-        # Single fused cuDNN GRU call over all 168 forecast steps
-        dec_out, _ = self.decoder(dec_in, h0.to(dtype=dec_in.dtype).contiguous())
-        return dec_out
+        h_enc = self.encode_history(X_hist, theta)
+        return self.rollout_from_encoded(h_enc, P_0_ends, U_fut, theta)
 
 
 class PILSTM(BasePipelineSurrogate):
@@ -298,10 +603,22 @@ class PILSTM(BasePipelineSurrogate):
         hidden_dim: int = 256,
         num_layers: int = 2,
         dropout: float = 0.05,
+        hist_flow_drop_prob: float = DEFAULT_HIST_FLOW_DROP_PROB,
+        hist_dp_jitter_std: float = DEFAULT_HIST_DP_JITTER_STD,
+        barotropic_mass_skip: bool = DEFAULT_BAROTROPIC_MASS_SKIP,
+        drift_debias_boundary: bool = DEFAULT_DRIFT_DEBIAS_BOUNDARY,
         **_unused: Any,
     ) -> None:
         super().__init__(
-            normalizer, dsti, pvt_table, feat_dim=int(hidden_dim), dropout=float(dropout)
+            normalizer,
+            dsti,
+            pvt_table,
+            feat_dim=int(hidden_dim),
+            dropout=float(dropout),
+            hist_flow_drop_prob=float(hist_flow_drop_prob),
+            hist_dp_jitter_std=float(hist_dp_jitter_std),
+            barotropic_mass_skip=bool(barotropic_mass_skip),
+            drift_debias_boundary=bool(drift_debias_boundary),
         )
         self.hidden_dim = int(hidden_dim)
         self.num_layers = int(num_layers)
@@ -330,6 +647,54 @@ class PILSTM(BasePipelineSurrogate):
             dropout=rnn_drop,
         )
 
+    def encode_history(
+        self,
+        X_hist: torch.Tensor,
+        theta: Optional[torch.Tensor] = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Encode lookback history (de-biased by ``theta[..., 2]`` when Fix 1 is active) into ``(h_enc, c_enc)``."""
+        x_in = self._prepare_x_hist(X_hist, theta)
+        _, (h_enc, c_enc) = self.encoder(x_in)
+        return (h_enc, c_enc)
+
+    def rollout_from_encoded(
+        self,
+        encoded: tuple[torch.Tensor, torch.Tensor],
+        P_0_ends: torch.Tensor,
+        U_fut: torch.Tensor,
+        theta: torch.Tensor,
+    ) -> torch.Tensor:
+        """Run FiLM-conditioned LSTM decoder over ``U_fut`` (any prefix ``W <= L_F``) from encoded state."""
+        B, L_F, _ = U_fut.shape
+        u_corr = self._debias_u_fut(U_fut, theta)
+        th_film = self._mask_theta_for_film(theta)
+        h_enc, c_enc = encoded
+        h_enc_b = h_enc.expand(-1, B, -1) if (h_enc.shape[1] == 1 and B > 1) else h_enc
+        c_enc_b = c_enc.expand(-1, B, -1) if (c_enc.shape[1] == 1 and B > 1) else c_enc
+        h0 = torch.stack(
+            [self.h0_films[layer](h_enc_b[layer], th_film) for layer in range(self.num_layers)],
+            dim=0,
+        )
+        c0 = torch.stack(
+            [self.c0_films[layer](c_enc_b[layer], th_film) for layer in range(self.num_layers)],
+            dim=0,
+        )
+
+        p0_n = self.normalizer.norm_p0_ends(P_0_ends).to(dtype=u_corr.dtype)
+        lead = self._get_lead_features(B, L_F, u_corr.device, u_corr.dtype)
+        th_seq = th_film.to(dtype=u_corr.dtype).unsqueeze(1).expand(-1, L_F, -1)
+        dec_raw = torch.cat(
+            [u_corr, p0_n.unsqueeze(1).expand(-1, L_F, -1), lead, th_seq],
+            dim=-1,
+        )
+        dec_in = self.dec_in_film(F.gelu(self.dec_in_proj(dec_raw)), th_film)
+        # Single fused cuDNN LSTM call over all L_F forecast steps
+        dec_out, _ = self.decoder(
+            dec_in,
+            (h0.to(dtype=dec_in.dtype).contiguous(), c0.to(dtype=dec_in.dtype).contiguous()),
+        )
+        return dec_out
+
     def encode_and_rollout(
         self,
         X_hist: torch.Tensor,
@@ -337,31 +702,8 @@ class PILSTM(BasePipelineSurrogate):
         U_fut: torch.Tensor,
         theta: torch.Tensor,
     ) -> torch.Tensor:
-        B, L_F, _ = U_fut.shape
-        _, (h_enc, c_enc) = self.encoder(X_hist)
-        h0 = torch.stack(
-            [self.h0_films[layer](h_enc[layer], theta) for layer in range(self.num_layers)],
-            dim=0,
-        )
-        c0 = torch.stack(
-            [self.c0_films[layer](c_enc[layer], theta) for layer in range(self.num_layers)],
-            dim=0,
-        )
-
-        p0_n = self.normalizer.norm_p0_ends(P_0_ends).to(dtype=U_fut.dtype)
-        lead = self._get_lead_features(B, L_F, U_fut.device, U_fut.dtype)
-        th_seq = theta.to(dtype=U_fut.dtype).unsqueeze(1).expand(-1, L_F, -1)
-        dec_raw = torch.cat(
-            [U_fut, p0_n.unsqueeze(1).expand(-1, L_F, -1), lead, th_seq],
-            dim=-1,
-        )
-        dec_in = self.dec_in_film(F.gelu(self.dec_in_proj(dec_raw)), theta)
-        # Single fused cuDNN LSTM call over all 168 forecast steps
-        dec_out, _ = self.decoder(
-            dec_in,
-            (h0.to(dtype=dec_in.dtype).contiguous(), c0.to(dtype=dec_in.dtype).contiguous()),
-        )
-        return dec_out
+        encoded = self.encode_history(X_hist, theta)
+        return self.rollout_from_encoded(encoded, P_0_ends, U_fut, theta)
 
 
 class _SpectralConv1d(nn.Module):
@@ -425,10 +767,24 @@ class FNOFiLM(BasePipelineSurrogate):
         num_layers: int = 4,
         fourier_modes: int = 24,
         dropout: float = 0.05,
+        hist_flow_drop_prob: float = DEFAULT_HIST_FLOW_DROP_PROB,
+        hist_dp_jitter_std: float = DEFAULT_HIST_DP_JITTER_STD,
+        barotropic_mass_skip: bool = DEFAULT_BAROTROPIC_MASS_SKIP,
+        drift_debias_boundary: bool = DEFAULT_DRIFT_DEBIAS_BOUNDARY,
         **_unused: Any,
     ) -> None:
         c_width = int(width if width is not None else (hidden_dim if hidden_dim is not None else 128))
-        super().__init__(normalizer, dsti, pvt_table, feat_dim=c_width, dropout=float(dropout))
+        super().__init__(
+            normalizer,
+            dsti,
+            pvt_table,
+            feat_dim=c_width,
+            dropout=float(dropout),
+            hist_flow_drop_prob=float(hist_flow_drop_prob),
+            hist_dp_jitter_std=float(hist_dp_jitter_std),
+            barotropic_mass_skip=bool(barotropic_mass_skip),
+            drift_debias_boundary=bool(drift_debias_boundary),
+        )
         self.width = c_width
         self.num_layers = int(num_layers)
         self.fourier_modes = int(fourier_modes)
@@ -465,19 +821,23 @@ class FNOFiLM(BasePipelineSurrogate):
         theta: torch.Tensor,
     ) -> torch.Tensor:
         B, L_F, _ = U_fut.shape
-        h_seq = self.hist_conv(X_hist.transpose(1, 2))  # (B, C, L_H)
+        x_in = self._prepare_x_hist(X_hist, theta)
+        u_corr = self._debias_u_fut(U_fut, theta)
+        th_film = self._mask_theta_for_film(theta)
+
+        h_seq = self.hist_conv(x_in.transpose(1, 2))  # (B, C, L_H)
         h_summary = self.hist_proj(torch.cat([h_seq[:, :, -1], h_seq.mean(dim=-1)], dim=-1))  # (B, C)
 
-        p0_n = self.normalizer.norm_p0_ends(P_0_ends).to(dtype=U_fut.dtype)
-        lead = self._get_lead_features(B, L_F, U_fut.device, U_fut.dtype)
-        th_seq = theta.to(dtype=U_fut.dtype).unsqueeze(1).expand(-1, L_F, -1)
+        p0_n = self.normalizer.norm_p0_ends(P_0_ends).to(dtype=u_corr.dtype)
+        lead = self._get_lead_features(B, L_F, u_corr.device, u_corr.dtype)
+        th_seq = th_film.to(dtype=u_corr.dtype).unsqueeze(1).expand(-1, L_F, -1)
         lift_in = torch.cat(
             [
-                U_fut,
+                u_corr,
                 p0_n.unsqueeze(1).expand(-1, L_F, -1),
                 lead,
                 th_seq,
-                h_summary.to(dtype=U_fut.dtype).unsqueeze(1).expand(-1, L_F, -1),
+                h_summary.to(dtype=u_corr.dtype).unsqueeze(1).expand(-1, L_F, -1),
             ],
             dim=-1,
         )
@@ -488,7 +848,7 @@ class FNOFiLM(BasePipelineSurrogate):
         ):
             xc = x.transpose(1, 2)  # (B, C, L_F)
             y = (spec(xc) + pw(xc)).transpose(1, 2)  # (B, L_F, C)
-            y = film(norm(y), theta)
+            y = film(norm(y), th_film)
             x = x + self.block_drop(F.gelu(y))
         return x
 
@@ -525,13 +885,27 @@ class PipelineTransformer(BasePipelineSurrogate):
         num_layers: int = 3,
         n_heads: int = 4,
         dropout: float = 0.10,
+        hist_flow_drop_prob: float = DEFAULT_HIST_FLOW_DROP_PROB,
+        hist_dp_jitter_std: float = DEFAULT_HIST_DP_JITTER_STD,
+        barotropic_mass_skip: bool = DEFAULT_BAROTROPIC_MASS_SKIP,
+        drift_debias_boundary: bool = DEFAULT_DRIFT_DEBIAS_BOUNDARY,
         **_unused: Any,
     ) -> None:
         dm = int(d_model if d_model is not None else (hidden_dim if hidden_dim is not None else 192))
         nh = int(n_heads)
         if dm % nh != 0:
             nh = 4 if dm % 4 == 0 else 1
-        super().__init__(normalizer, dsti, pvt_table, feat_dim=dm, dropout=float(dropout))
+        super().__init__(
+            normalizer,
+            dsti,
+            pvt_table,
+            feat_dim=dm,
+            dropout=float(dropout),
+            hist_flow_drop_prob=float(hist_flow_drop_prob),
+            hist_dp_jitter_std=float(hist_dp_jitter_std),
+            barotropic_mass_skip=bool(barotropic_mass_skip),
+            drift_debias_boundary=bool(drift_debias_boundary),
+        )
         self.d_model = dm
         self.num_layers = int(num_layers)
         self.n_heads = nh
@@ -584,24 +958,28 @@ class PipelineTransformer(BasePipelineSurrogate):
         theta: torch.Tensor,
     ) -> torch.Tensor:
         B, L_F, _ = U_fut.shape
-        hist_toks = self.pos_enc_hist(self.hist_in(X_hist))  # (B, 13, D)
-        th_token = self.theta_tok(theta.to(dtype=X_hist.dtype)).unsqueeze(1).to(dtype=hist_toks.dtype)
+        x_in = self._prepare_x_hist(X_hist, theta)
+        u_corr = self._debias_u_fut(U_fut, theta)
+        th_film = self._mask_theta_for_film(theta)
+
+        hist_toks = self.pos_enc_hist(self.hist_in(x_in))  # (B, 13, D)
+        th_token = self.theta_tok(th_film.to(dtype=x_in.dtype)).unsqueeze(1).to(dtype=hist_toks.dtype)
         mem = self.encoder(torch.cat([th_token, hist_toks], dim=1))  # (B, 14, D)
 
-        p0_n = self.normalizer.norm_p0_ends(P_0_ends).to(dtype=U_fut.dtype)
-        lead = self._get_lead_features(B, L_F, U_fut.device, U_fut.dtype)
-        th_seq = theta.to(dtype=U_fut.dtype).unsqueeze(1).expand(-1, L_F, -1)
+        p0_n = self.normalizer.norm_p0_ends(P_0_ends).to(dtype=u_corr.dtype)
+        lead = self._get_lead_features(B, L_F, u_corr.device, u_corr.dtype)
+        th_seq = th_film.to(dtype=u_corr.dtype).unsqueeze(1).expand(-1, L_F, -1)
         fut_raw = torch.cat(
-            [U_fut, p0_n.unsqueeze(1).expand(-1, L_F, -1), lead, th_seq],
+            [u_corr, p0_n.unsqueeze(1).expand(-1, L_F, -1), lead, th_seq],
             dim=-1,
         )
-        tgt = self.pos_enc_fut(self.fut_film(self.fut_in(fut_raw), theta))
+        tgt = self.pos_enc_fut(self.fut_film(self.fut_in(fut_raw), th_film))
 
-        if L_F <= self.forecast_len and self._causal_mask.device == U_fut.device:
+        if L_F <= self.forecast_len and self._causal_mask.device == u_corr.device:
             causal_mask = self._causal_mask[:L_F, :L_F]
         else:
             causal_mask = torch.triu(
-                torch.ones((L_F, L_F), device=U_fut.device, dtype=torch.bool),
+                torch.ones((L_F, L_F), device=u_corr.device, dtype=torch.bool),
                 diagonal=1,
             )
         return self.decoder(tgt, mem, tgt_mask=causal_mask)
@@ -622,6 +1000,10 @@ DEFAULT_HPARAMS: Dict[str, Dict[str, Any]] = {
         "hidden_dim": 256,
         "num_layers": 2,
         "dropout": 0.05,
+        "hist_flow_drop_prob": DEFAULT_HIST_FLOW_DROP_PROB,
+        "hist_dp_jitter_std": DEFAULT_HIST_DP_JITTER_STD,
+        "barotropic_mass_skip": DEFAULT_BAROTROPIC_MASS_SKIP,
+        "drift_debias_boundary": DEFAULT_DRIFT_DEBIAS_BOUNDARY,
         "learning_rate": 1.0e-3,
         "weight_decay": 1.0e-4,
         "batch_size": DEFAULT_BATCH_SIZE,
@@ -634,6 +1016,10 @@ DEFAULT_HPARAMS: Dict[str, Dict[str, Any]] = {
         "hidden_dim": 256,
         "num_layers": 2,
         "dropout": 0.05,
+        "hist_flow_drop_prob": DEFAULT_HIST_FLOW_DROP_PROB,
+        "hist_dp_jitter_std": DEFAULT_HIST_DP_JITTER_STD,
+        "barotropic_mass_skip": DEFAULT_BAROTROPIC_MASS_SKIP,
+        "drift_debias_boundary": DEFAULT_DRIFT_DEBIAS_BOUNDARY,
         "learning_rate": 1.0e-3,
         "weight_decay": 1.0e-4,
         "batch_size": DEFAULT_BATCH_SIZE,
@@ -647,6 +1033,10 @@ DEFAULT_HPARAMS: Dict[str, Dict[str, Any]] = {
         "num_layers": 4,
         "fourier_modes": 24,
         "dropout": 0.05,
+        "hist_flow_drop_prob": DEFAULT_HIST_FLOW_DROP_PROB,
+        "hist_dp_jitter_std": DEFAULT_HIST_DP_JITTER_STD,
+        "barotropic_mass_skip": DEFAULT_BAROTROPIC_MASS_SKIP,
+        "drift_debias_boundary": DEFAULT_DRIFT_DEBIAS_BOUNDARY,
         "learning_rate": 1.5e-3,
         "weight_decay": 1.0e-4,
         "batch_size": DEFAULT_BATCH_SIZE,
@@ -660,6 +1050,10 @@ DEFAULT_HPARAMS: Dict[str, Dict[str, Any]] = {
         "num_layers": 3,
         "n_heads": 4,
         "dropout": 0.10,
+        "hist_flow_drop_prob": DEFAULT_HIST_FLOW_DROP_PROB,
+        "hist_dp_jitter_std": DEFAULT_HIST_DP_JITTER_STD,
+        "barotropic_mass_skip": DEFAULT_BAROTROPIC_MASS_SKIP,
+        "drift_debias_boundary": DEFAULT_DRIFT_DEBIAS_BOUNDARY,
         "learning_rate": 5.0e-4,
         "weight_decay": 1.0e-4,
         "batch_size": DEFAULT_BATCH_SIZE,
@@ -750,7 +1144,11 @@ __all__ = [
     "FNOFiLM",
     "PipelineTransformer",
     "MODEL_REGISTRY",
+    "DEFAULT_BAROTROPIC_MASS_SKIP",
     "DEFAULT_BATCH_SIZE",
+    "DEFAULT_DRIFT_DEBIAS_BOUNDARY",
+    "DEFAULT_HIST_DP_JITTER_STD",
+    "DEFAULT_HIST_FLOW_DROP_PROB",
     "DEFAULT_HPARAMS",
     "normalize_arch_name",
     "unwrap_model",

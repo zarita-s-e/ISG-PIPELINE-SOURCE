@@ -19,7 +19,8 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 import copy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import gc
 import json
 import math
 import os
@@ -44,6 +45,10 @@ from .data_loader import (
     set_dataloader_epoch,
 )
 from .models import (
+    DEFAULT_BAROTROPIC_MASS_SKIP,
+    DEFAULT_DRIFT_DEBIAS_BOUNDARY,
+    DEFAULT_HIST_DP_JITTER_STD,
+    DEFAULT_HIST_FLOW_DROP_PROB,
     DEFAULT_HPARAMS,
     build_model,
     count_parameters,
@@ -52,17 +57,27 @@ from .models import (
 )
 from .persistence import (
     ArtifactMirror,
+    clear_stale_training_state,
     normalize_arch,
     resolve_runs_dir,
     save_checkpoint_atomic,
     save_json_atomic,
 )
-from .physics import DSTIReconstructor, PhysicsInformedLoss, TorchPVTTable
-from .telemetry import TelemetryNotifier
+from .physics import (
+    DEFAULT_EOS_LOSS_MODE,
+    DEFAULT_EOS_REL_TOL,
+    DEFAULT_L_GRAD_FLOW_TOL_KG_S,
+    DEFAULT_L_GRAD_MASK_MODE,
+    DSTIReconstructor,
+    PhysicsInformedLoss,
+    TorchPVTTable,
+)
+from .telemetry import StructuredRunLogger, TelemetryNotifier, write_sha256_manifest
 
 
 DEFAULT_MAX_SESSION_HOURS: float = 10.5
 DEFAULT_SEED: int = 20261205
+DDP_PROCESS_GROUP_TIMEOUT_MINUTES: int = 5
 
 
 # ---------------------------------------------------------------------------
@@ -167,14 +182,16 @@ def extract_loss_weights(
     hparams: Mapping[str, Any],
     config: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, float]:
-    """Resolve 5-term PhysicsInformedLoss weights ``(w1..w5)``."""
+    """Resolve 5-term PhysicsInformedLoss weights ``(w1..w5)`` (supporting ``w_modal``/``w_grad`` aliases)."""
     cfg_w = dict((config or {}).get("LOSS_WEIGHTS") or {})
+    w4_val = hparams.get("w4", hparams.get("w_modal", cfg_w.get("w4", 1.00)))
+    w5_val = hparams.get("w5", hparams.get("w_grad", cfg_w.get("w5", 0.10)))
     return {
         "w1": float(hparams.get("w1", cfg_w.get("w1", 1.0))),
         "w2": float(hparams.get("w2", cfg_w.get("w2", 0.25))),
-        "w3": float(hparams.get("w3", cfg_w.get("w3", 0.50))),
-        "w4": float(hparams.get("w4", cfg_w.get("w4", 1.00))),
-        "w5": float(hparams.get("w5", cfg_w.get("w5", 0.10))),
+        "w3": float(hparams.get("w3", cfg_w.get("w3", 0.08))),
+        "w4": float(w4_val),
+        "w5": float(w5_val),
     }
 
 
@@ -397,6 +414,18 @@ def compute_hpo_objective(val_metrics: Mapping[str, Any]) -> float:
 # ---------------------------------------------------------------------------
 
 
+def _configure_live_stdio() -> None:
+    """Force line-buffered stdout/stderr so Kaggle batch logs stream live from spawned workers."""
+    os.environ.setdefault("PYTHONUNBUFFERED", "1")
+    for stream in (sys.stdout, sys.stderr):
+        reconf = getattr(stream, "reconfigure", None)
+        if callable(reconf):
+            try:
+                reconf(line_buffering=True)
+            except Exception:
+                pass
+
+
 def train_one_epoch(
     model: nn.Module,
     loader: Any,
@@ -410,10 +439,14 @@ def train_one_epoch(
     grad_clip_norm: float = 1.0,
     max_steps: Optional[int] = None,
     distributed: bool = False,
+    log_prefix: str = "",
+    expected_steps: Optional[int] = None,
+    log_interval_s: float = 30.0,
 ) -> Dict[str, Any]:
     """Execute one training epoch with FP16 AMP, float32 physics loss, and grad clipping."""
     model.train()
     t0 = time.perf_counter()
+    last_log_t = t0
 
     loss_keys = ("total", "L_data", "L_modal", "L_eos", "L_mass", "L_grad")
     weighted_sums = {k: 0.0 for k in loss_keys}
@@ -423,6 +456,8 @@ def train_one_epoch(
     n_windows = 0
 
     scaler_active = scaler is not None and bool(scaler.is_enabled())
+    is_ddp = bool(distributed and dist.is_available() and dist.is_initialized())
+    raw_model = unwrap_model(model)
     is_compiled_cuda = device.type == "cuda" and hasattr(model, "_orig_mod")
     mark_cg_step = (
         getattr(getattr(torch, "compiler", None), "cudagraph_mark_step_begin", None)
@@ -430,90 +465,141 @@ def train_one_epoch(
         else None
     )
 
-    for batch in loader:
-        if max_steps is not None and n_steps >= int(max_steps):
-            break
+    train_iter = iter(loader)
+    try:
+        while True:
+            if max_steps is not None and n_steps >= int(max_steps):
+                break
 
-        batch_dev = _move_batch_to_device(batch, device)
-        bsz = int(batch_dev["X_hist"].shape[0])
-        if bsz <= 0:
-            continue
+            # Lockstep iterator draw: skip zero-row batches before synchronizing has_batch
+            batch = None
+            has_batch = 0
+            while True:
+                try:
+                    cand = next(train_iter)
+                except StopIteration:
+                    batch = None
+                    has_batch = 0
+                    break
+                if int(cand["X_hist"].shape[0]) > 0:
+                    batch = cand
+                    has_batch = 1
+                    break
 
-        x_hist_norm = normalizer.norm_x_hist(batch_dev["X_hist"])
-        p0_ends_phys = batch_dev["P_0_ends"]
-        u_fut_norm = normalizer.norm_u_fut(batch_dev["U_fut"])
-        theta_norm = normalizer.norm_theta(batch_dev["theta"])
+            # Patch 1 (SPEC-KAGGLE-DDP-V2.1): ALLREDUCE(MIN) lockstep guard prevents
+            # uneven-batch DDP deadlocks across streaming Parquet shards.
+            if is_ddp:
+                has_batch_flag = torch.tensor([has_batch], device=device, dtype=torch.int32)
+                dist.all_reduce(has_batch_flag, op=dist.ReduceOp.MIN)
+                if int(has_batch_flag.item()) == 0:
+                    break
+            elif has_batch == 0:
+                break
 
-        optimizer.zero_grad(set_to_none=True)
-        if mark_cg_step is not None:
-            mark_cg_step()
+            batch_dev = _move_batch_to_device(batch, device)
+            bsz = int(batch_dev["X_hist"].shape[0])
 
-        with make_amp_autocast(device, amp_dtype):
-            preds = model(x_hist_norm, p0_ends_phys, u_fut_norm, theta_norm)
+            x_hist_norm = normalizer.norm_x_hist(batch_dev["X_hist"])
+            p0_ends_phys = batch_dev["P_0_ends"]
+            u_fut_norm = normalizer.norm_u_fut(batch_dev["U_fut"])
+            theta_norm = normalizer.norm_theta(batch_dev["theta"])
 
-        # PhysicsInformedLoss runs strictly in float32 internally (autocast disabled),
-        # with L_grad subsampled every GRAD_EVERY_N_STEPS optimizer steps.
-        loss_dict = criterion(
-            preds,
-            batch_dev,
-            epoch=int(epoch),
-            model=model,
-            compute_grad_penalty=True,
-            step_idx=n_steps,
-        )
-        total_loss = loss_dict["total"]
+            optimizer.zero_grad(set_to_none=True)
+            if mark_cg_step is not None:
+                mark_cg_step()
 
-        if scaler_active and scaler is not None:
-            scaler.scale(total_loss).backward()
-            scaler.unscale_(optimizer)
-            gnorm_t = torch.nn.utils.clip_grad_norm_(
-                model.parameters(), max_norm=float(grad_clip_norm)
+            with make_amp_autocast(device, amp_dtype):
+                preds = model(x_hist_norm, p0_ends_phys, u_fut_norm, theta_norm)
+
+            # PhysicsInformedLoss runs strictly in float32 internally (autocast disabled),
+            # with L_grad subsampled every GRAD_EVERY_N_STEPS optimizer steps on unwrapped
+            # raw_model (Patch 2: never invokes DDP wrapper conditionally).
+            loss_dict = criterion(
+                preds,
+                batch_dev,
+                epoch=int(epoch),
+                model=raw_model,
+                compute_grad_penalty=True,
+                step_idx=n_steps,
             )
-            scaler.step(optimizer)
-            scaler.update()
-        else:
-            total_loss.backward()
-            gnorm_t = torch.nn.utils.clip_grad_norm_(
-                model.parameters(), max_norm=float(grad_clip_norm)
+            total_loss = loss_dict["total"]
+
+            if scaler_active and scaler is not None:
+                scaler.scale(total_loss).backward()
+                scaler.unscale_(optimizer)
+                gnorm_t = torch.nn.utils.clip_grad_norm_(
+                    model.parameters(), max_norm=float(grad_clip_norm)
+                )
+                scaler.step(optimizer)
+                scaler.update()
+            else:
+                total_loss.backward()
+                gnorm_t = torch.nn.utils.clip_grad_norm_(
+                    model.parameters(), max_norm=float(grad_clip_norm)
+                )
+                optimizer.step()
+
+            stat_tensors = [
+                loss_dict[k].detach().float()
+                if isinstance(loss_dict.get(k), torch.Tensor)
+                else torch.tensor(
+                    float(loss_dict.get(k) or 0.0), device=device, dtype=torch.float32
+                )
+                for k in loss_keys
+            ]
+            aw_obj = loss_dict.get("alpha_warm", 0.0)
+            stat_tensors.append(
+                aw_obj.detach().float()
+                if isinstance(aw_obj, torch.Tensor)
+                else torch.tensor(float(aw_obj), device=device, dtype=torch.float32)
             )
-            optimizer.step()
-
-        stat_tensors = [
-            loss_dict[k].detach().float()
-            if isinstance(loss_dict.get(k), torch.Tensor)
-            else torch.tensor(
-                float(loss_dict.get(k) or 0.0), device=device, dtype=torch.float32
+            stat_tensors.append(
+                gnorm_t.detach().float()
+                if isinstance(gnorm_t, torch.Tensor)
+                else torch.tensor(float(gnorm_t), device=device, dtype=torch.float32)
             )
-            for k in loss_keys
-        ]
-        aw_obj = loss_dict.get("alpha_warm", 0.0)
-        stat_tensors.append(
-            aw_obj.detach().float()
-            if isinstance(aw_obj, torch.Tensor)
-            else torch.tensor(float(aw_obj), device=device, dtype=torch.float32)
-        )
-        stat_tensors.append(
-            gnorm_t.detach().float()
-            if isinstance(gnorm_t, torch.Tensor)
-            else torch.tensor(float(gnorm_t), device=device, dtype=torch.float32)
-        )
-        stat_vals = torch.stack(stat_tensors).cpu().tolist()
+            stat_vals = torch.stack(stat_tensors).cpu().tolist()
 
-        if not math.isfinite(stat_vals[0]):
-            diag_terms = {k: float(stat_vals[i]) for i, k in enumerate(loss_keys)}
-            raise RuntimeError(
-                f"Non-finite training loss at epoch={epoch}, step={n_steps}: {diag_terms}"
-            )
+            if not math.isfinite(stat_vals[0]):
+                diag_terms = {k: float(stat_vals[i]) for i, k in enumerate(loss_keys)}
+                raise RuntimeError(
+                    f"Non-finite training loss at epoch={epoch}, step={n_steps}: {diag_terms}"
+                )
 
-        for i, k in enumerate(loss_keys):
-            weighted_sums[k] += float(stat_vals[i]) * bsz
-        alpha_warm_last = float(stat_vals[len(loss_keys)])
-        gnorm = float(stat_vals[len(loss_keys) + 1])
-        grad_norm_sum += gnorm if math.isfinite(gnorm) else 0.0
-        n_steps += 1
-        n_windows += bsz
+            for i, k in enumerate(loss_keys):
+                weighted_sums[k] += float(stat_vals[i]) * bsz
+            alpha_warm_last = float(stat_vals[len(loss_keys)])
+            gnorm = float(stat_vals[len(loss_keys) + 1])
+            grad_norm_sum += gnorm if math.isfinite(gnorm) else 0.0
+            n_steps += 1
+            n_windows += bsz
 
-    if distributed and dist.is_available() and dist.is_initialized():
+            if log_prefix:
+                now_t = time.perf_counter()
+                is_first_step_ep1 = (int(epoch) == 1 and n_steps == 1)
+                is_heartbeat = (log_interval_s > 0.0 and (now_t - last_log_t) >= float(log_interval_s))
+                if is_first_step_ep1 or is_heartbeat:
+                    step_tot = f"/{int(expected_steps)}" if expected_steps and expected_steps > 0 else ""
+                    print(
+                        f"{log_prefix}ep {int(epoch):03d} step {n_steps:03d}{step_tot} | "
+                        f"loss={stat_vals[0]:.4f} (data={stat_vals[1]:.4f}, mod={stat_vals[2]:.4f}, "
+                        f"eos={stat_vals[3]:.4f}, mass={stat_vals[4]:.4f}, grad={stat_vals[5]:.4f}, "
+                        f"aw={alpha_warm_last:.2f}) | {now_t - t0:.1f}s",
+                        flush=True,
+                    )
+                    last_log_t = now_t
+    finally:
+        # Release non-persistent DataLoader workers cleanly if a rank exited early
+        if train_iter is not None and not bool(getattr(loader, "persistent_workers", False)):
+            shutdown_fn = getattr(train_iter, "_shutdown_workers", None)
+            if callable(shutdown_fn):
+                try:
+                    shutdown_fn()
+                except Exception:
+                    pass
+        train_iter = None
+
+    if is_ddp:
         agg = torch.tensor(
             [*(weighted_sums[k] for k in loss_keys), grad_norm_sum, float(n_steps), float(n_windows)],
             device=device,
@@ -541,6 +627,7 @@ def train_one_epoch(
             "alpha_warm": float(alpha_warm_last),
             "grad_norm_mean": float(grad_norm_sum / max(n_steps_global, 1)),
             "n_steps": int(n_steps),
+            "steps_synced": int(n_steps),
             "n_windows": int(n_windows),
             "wall_s": round(wall_s, 3),
         }
@@ -668,6 +755,37 @@ def evaluate_split(
 # ---------------------------------------------------------------------------
 
 
+def _normalize_loaded_hparams(
+    base: Mapping[str, Any],
+    raw: Mapping[str, Any],
+    *,
+    arch_norm: str,
+    batch_size: int,
+    preserve_explicit_batch: bool = False,
+) -> Dict[str, Any]:
+    merged = {**dict(base), **dict(raw), "arch": arch_norm}
+    if "w4" not in raw and "w_modal" in raw:
+        merged["w4"] = float(raw["w_modal"])
+    if "w5" not in raw and "w_grad" in raw:
+        merged["w5"] = float(raw["w_grad"])
+    if preserve_explicit_batch:
+        if "batch_size" not in raw and "batch_size_per_gpu" in raw:
+            merged["batch_size"] = int(raw["batch_size_per_gpu"])
+        elif "batch_size" not in raw:
+            merged["batch_size"] = int(batch_size)
+    else:
+        merged["batch_size"] = int(batch_size)
+    merged.setdefault("eos_loss_mode", DEFAULT_EOS_LOSS_MODE)
+    merged.setdefault("eos_rel_tol", float(DEFAULT_EOS_REL_TOL))
+    merged.setdefault("hist_flow_drop_prob", float(DEFAULT_HIST_FLOW_DROP_PROB))
+    merged.setdefault("hist_dp_jitter_std", float(DEFAULT_HIST_DP_JITTER_STD))
+    merged.setdefault("barotropic_mass_skip", bool(DEFAULT_BAROTROPIC_MASS_SKIP))
+    merged.setdefault("drift_debias_boundary", bool(DEFAULT_DRIFT_DEBIAS_BOUNDARY))
+    merged.setdefault("l_grad_mask_mode", DEFAULT_L_GRAD_MASK_MODE)
+    merged.setdefault("l_grad_flow_tol_kg_s", float(DEFAULT_L_GRAD_FLOW_TOL_KG_S))
+    return merged
+
+
 def load_stage_b_hparams(
     arch: str,
     runs_dir: Union[str, Path],
@@ -675,35 +793,71 @@ def load_stage_b_hparams(
     batch_size: int = 256,
     loss_weights: Optional[Mapping[str, float]] = None,
     hparams_override: Optional[Mapping[str, Any]] = None,
+    fallback_hparams_path: Optional[Union[str, Path]] = None,
 ) -> Tuple[Dict[str, Any], str]:
-    """Resolve Stage-B hyperparameters: explicit override > ``best_hparams.json`` > ``DEFAULT_HPARAMS``."""
+    """Resolve Stage-B hyperparameters: explicit override > v2 ``best_hparams.json`` > locked fallback > ``DEFAULT_HPARAMS``."""
     arch_norm = normalize_arch(arch)
     base = copy.deepcopy(DEFAULT_HPARAMS[arch_norm])
     cfg_w = dict(loss_weights or {})
-    for wk, default_w in (("w1", 1.0), ("w2", 0.25), ("w3", 0.50), ("w4", 1.0), ("w5", 0.10)):
+    for wk, default_w in (("w1", 1.0), ("w2", 0.25), ("w3", 0.08), ("w4", 1.0), ("w5", 0.10)):
         base.setdefault(wk, float(cfg_w.get(wk, default_w)))
     base["batch_size"] = int(batch_size)
     base["arch"] = arch_norm
+    base["eos_loss_mode"] = DEFAULT_EOS_LOSS_MODE
+    base["eos_rel_tol"] = float(DEFAULT_EOS_REL_TOL)
 
     if hparams_override is not None:
-        merged = {**base, **dict(hparams_override), "arch": arch_norm}
-        if "batch_size" not in hparams_override:
-            merged["batch_size"] = int(batch_size)
+        merged = _normalize_loaded_hparams(
+            base,
+            hparams_override,
+            arch_norm=arch_norm,
+            batch_size=batch_size,
+            preserve_explicit_batch=True,
+        )
         return merged, "explicit_override"
+
+    # Discover optional locked v2 fallback file (explicit path or packaged config)
+    locked_candidates: List[Path] = []
+    if fallback_hparams_path is not None:
+        locked_candidates.append(Path(fallback_hparams_path))
+    locked_candidates.append(Path(__file__).resolve().parent / "configs" / f"best_hparams_{arch_norm}.json")
+    locked_path = next((p for p in locked_candidates if p.is_file()), None)
 
     best_hp_path = Path(runs_dir) / "best_hparams.json"
     if best_hp_path.is_file():
         doc = json.loads(best_hp_path.read_text(encoding="utf-8"))
         doc_arch = str(doc.get("arch", "")).strip().lower().replace("-", "_")
-        if not doc_arch or doc_arch == arch_norm:
+        doc_eos_mode = str(
+            doc.get("eos_loss_mode")
+            or (doc.get("hparams") or {}).get("eos_loss_mode")
+            or ""
+        ).strip().lower()
+        if doc_arch and doc_arch != arch_norm:
+            print(
+                f"[STAGE-B WARN] Ignoring {best_hp_path} (arch={doc_arch!r} != {arch_norm!r}); "
+                "checking locked fallback / DEFAULT_HPARAMS.",
+                flush=True,
+            )
+        elif locked_path is not None and doc_eos_mode != DEFAULT_EOS_LOSS_MODE:
+            print(
+                f"[STAGE-B INFO] Upstream {best_hp_path} is legacy v1 (eos_loss_mode={doc_eos_mode or 'legacy'!r}); "
+                f"using locked Option A v2 config {locked_path}.",
+                flush=True,
+            )
+        else:
             loaded_hp = doc.get("hparams", doc) if isinstance(doc, Mapping) else {}
-            merged = {**base, **dict(loaded_hp), "arch": arch_norm}
-            merged["batch_size"] = int(batch_size)
+            merged = _normalize_loaded_hparams(
+                base, loaded_hp, arch_norm=arch_norm, batch_size=batch_size
+            )
             return merged, str(best_hp_path)
-        print(
-            f"[STAGE-B WARN] Ignoring {best_hp_path} (arch={doc_arch!r} != {arch_norm!r}); "
-            "falling back to DEFAULT_HPARAMS."
+
+    if locked_path is not None:
+        doc = json.loads(locked_path.read_text(encoding="utf-8"))
+        loaded_hp = doc.get("hparams", doc) if isinstance(doc, Mapping) else {}
+        merged = _normalize_loaded_hparams(
+            base, loaded_hp, arch_norm=arch_norm, batch_size=batch_size
         )
+        return merged, str(locked_path)
 
     return base, "DEFAULT_HPARAMS"
 
@@ -823,10 +977,79 @@ def plot_stage_b_training_curves(
 # ---------------------------------------------------------------------------
 
 
-def _ddp_broadcast_flags(flags: List[bool], distributed: bool) -> List[bool]:
+def _ddp_broadcast_control_flags(
+    should_stop_early: bool,
+    should_stop_watchdog: bool,
+    *,
+    device: torch.device,
+    distributed: bool,
+) -> Tuple[bool, bool]:
+    """Broadcast ``[should_stop_early, should_stop_watchdog]`` as an ``int32`` tensor from rank 0."""
     if distributed and dist.is_available() and dist.is_initialized():
-        dist.broadcast_object_list(flags, src=0)
-    return flags
+        control_flags = torch.tensor(
+            [1 if should_stop_early else 0, 1 if should_stop_watchdog else 0],
+            device=device,
+            dtype=torch.int32,
+        )
+        dist.broadcast(control_flags, src=0)
+        return (
+            bool(int(control_flags[0].item()) != 0),
+            bool(int(control_flags[1].item()) != 0),
+        )
+    return bool(should_stop_early), bool(should_stop_watchdog)
+
+
+def _validate_resume_checkpoint(
+    ckpt: Any,
+    *,
+    expected_arch: str,
+    expected_eos_mode: str = DEFAULT_EOS_LOSS_MODE,
+    expected_barotropic_mass_skip: Optional[bool] = None,
+) -> Tuple[bool, str]:
+    """Verify checkpoint integrity prior to resuming (SPEC-KAGGLE-DDP-V2.1 Patch 3 + v2.3 skip guard)."""
+    if not isinstance(ckpt, Mapping):
+        return False, "checkpoint payload is not a mapping"
+    for req_key in ("model_state_dict", "optimizer_state_dict", "scheduler_state_dict"):
+        if req_key not in ckpt or not isinstance(ckpt[req_key], Mapping):
+            return False, f"missing required key {req_key!r}"
+    try:
+        ep = int(ckpt.get("epoch", 0))
+    except (TypeError, ValueError):
+        return False, "invalid epoch field"
+    if ep < 1:
+        return False, f"epoch={ep} < 1"
+    raw_best_j = ckpt.get("best_val_j", ckpt.get("best_j_hpo", float("nan")))
+    try:
+        best_j_val = float(raw_best_j)
+    except (TypeError, ValueError):
+        return False, f"non-numeric best_val_j={raw_best_j!r}"
+    if not math.isfinite(best_j_val):
+        return False, f"non-finite best_val_j={best_j_val!r}"
+    ckpt_arch = str(ckpt.get("arch", "")).strip().lower().replace("-", "_")
+    exp_arch = str(expected_arch).strip().lower().replace("-", "_")
+    if ckpt_arch != exp_arch:
+        return False, f"arch mismatch ({ckpt_arch!r} != {exp_arch!r})"
+    ckpt_eos = str(ckpt.get("eos_loss_mode", "")).strip().lower()
+    exp_eos = str(expected_eos_mode).strip().lower()
+    if ckpt_eos != exp_eos:
+        return False, f"eos_loss_mode mismatch ({ckpt_eos or 'missing'!r} != {exp_eos!r})"
+    schema_ver = str(ckpt.get("schema_version") or "").strip()
+    if schema_ver and schema_ver not in ("sml-surrogate-ckpt-v2.2", "sml-surrogate-ckpt-v2.3"):
+        return False, f"unsupported schema_version ({schema_ver!r})"
+    if expected_barotropic_mass_skip is not None:
+        hp_map = ckpt.get("hparams") if isinstance(ckpt.get("hparams"), Mapping) else {}
+        if "barotropic_mass_skip" in ckpt:
+            ckpt_skip = bool(ckpt["barotropic_mass_skip"])
+        elif "barotropic_mass_skip" in hp_map:
+            ckpt_skip = bool(hp_map["barotropic_mass_skip"])
+        else:
+            ckpt_skip = False
+        if ckpt_skip != bool(expected_barotropic_mass_skip):
+            return (
+                False,
+                f"barotropic_mass_skip mismatch ({ckpt_skip} != {bool(expected_barotropic_mass_skip)})",
+            )
+    return True, "ok"
 
 
 def fit_model(
@@ -843,6 +1066,7 @@ def fit_model(
     max_epochs: int,
     patience: int = 12,
     resume: bool = True,
+    fresh_start: bool = False,
     trial: Optional[Any] = None,
     max_train_steps: Optional[int] = None,
     max_val_batches: Optional[int] = None,
@@ -859,9 +1083,16 @@ def fit_model(
     stage_label: str = "Stage-B",
 ) -> Dict[str, Any]:
     """Train a surrogate with AdamW, CosineAnnealingLR, FP16 AMP, DDP, auto-resume & watchdog."""
+    _configure_live_stdio()
     proj_dir = Path(projection_dir)
     run_path = Path(run_dir)
     is_main = int(rank) == 0
+    dev_tag = (
+        f"cuda:{device.index}"
+        if (device.type == "cuda" and device.index is not None)
+        else str(device)
+    )
+    prefix = f"[Trial {trial.number:02d} | {dev_tag}] " if trial is not None else f"[{stage_label} | {dev_tag}] "
     persist_to_disk = trial is None and is_main
     if persist_to_disk:
         run_path.mkdir(parents=True, exist_ok=True)
@@ -881,6 +1112,87 @@ def fit_model(
     grad_clip_norm = float(config.get("GRAD_CLIP_NORM", 1.0))
     seed = int(config.get("SEED", DEFAULT_SEED))
     pin_memory = bool(device.type == "cuda")
+
+    loss_weights = extract_loss_weights(hparams, config)
+    eos_loss_mode = str(
+        getattr(
+            criterion,
+            "eos_loss_mode",
+            hparams.get("eos_loss_mode", config.get("EOS_LOSS_MODE", DEFAULT_EOS_LOSS_MODE)),
+        )
+    )
+    eos_rel_tol = float(
+        getattr(
+            criterion,
+            "eos_rel_tol",
+            hparams.get("eos_rel_tol", config.get("EOS_REL_TOL", DEFAULT_EOS_REL_TOL)),
+        )
+    )
+    l_grad_mask_mode = str(
+        getattr(
+            criterion,
+            "l_grad_mask_mode",
+            hparams.get("l_grad_mask_mode", config.get("L_GRAD_MASK_MODE", DEFAULT_L_GRAD_MASK_MODE)),
+        )
+    )
+    l_grad_flow_tol_kg_s = float(
+        getattr(
+            criterion,
+            "l_grad_flow_tol_kg_s",
+            hparams.get(
+                "l_grad_flow_tol_kg_s",
+                config.get("L_GRAD_FLOW_TOL_KG_S", DEFAULT_L_GRAD_FLOW_TOL_KG_S),
+            ),
+        )
+    )
+    hist_flow_drop_prob = float(
+        getattr(
+            raw_model,
+            "hist_flow_drop_prob",
+            hparams.get("hist_flow_drop_prob", DEFAULT_HIST_FLOW_DROP_PROB),
+        )
+    )
+    hist_dp_jitter_std = float(
+        getattr(
+            raw_model,
+            "hist_dp_jitter_std",
+            hparams.get("hist_dp_jitter_std", DEFAULT_HIST_DP_JITTER_STD),
+        )
+    )
+    barotropic_mass_skip = bool(
+        getattr(
+            raw_model,
+            "barotropic_mass_skip",
+            hparams.get("barotropic_mass_skip", DEFAULT_BAROTROPIC_MASS_SKIP),
+        )
+    )
+    drift_debias_boundary = bool(
+        getattr(
+            raw_model,
+            "drift_debias_boundary",
+            hparams.get("drift_debias_boundary", DEFAULT_DRIFT_DEBIAS_BOUNDARY),
+        )
+    )
+
+    struct_logger: Optional[StructuredRunLogger] = None
+    if persist_to_disk:
+        kernel_label = str(
+            config.get("KERNEL_SLUG", f"pipetwin-v4-1-train-{arch_name.replace('_', '-')}")
+        )
+        struct_logger = StructuredRunLogger(run_path, kernel=kernel_label, arch=arch_name)
+        struct_logger.write_run_manifest(
+            hparams,
+            dataset_sha256=getattr(normalizer, "norm_sha256", None) or None,
+            extra={
+                "stage": stage_label,
+                "eos_loss_mode": eos_loss_mode,
+                "eos_rel_tol": eos_rel_tol,
+                "barotropic_mass_skip": barotropic_mass_skip,
+                "hist_flow_drop_prob": hist_flow_drop_prob,
+                "hist_dp_jitter_std": hist_dp_jitter_std,
+                "drift_debias_boundary": drift_debias_boundary,
+            },
+        )
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
@@ -902,41 +1214,78 @@ def fit_model(
     history: List[Dict[str, Any]] = []
     best_state_cpu: Optional[Dict[str, torch.Tensor]] = None
 
-    # Automatic resume (all DDP ranks load checkpoint_last.pt identically when present)
-    if resume and trial is None and last_ckpt_path.is_file():
-        ckpt = torch.load(last_ckpt_path, map_location=device, weights_only=False)
-        ckpt_arch = str(ckpt.get("arch", ""))
-        if ckpt_arch and ckpt_arch != arch_name:
-            raise RuntimeError(
-                f"Resume checkpoint architecture mismatch in {last_ckpt_path}: "
-                f"checkpoint={ckpt_arch!r} vs active={arch_name!r}."
-            )
-        raw_model.load_state_dict(ckpt["model_state_dict"])
-        optimizer.load_state_dict(ckpt["optimizer_state_dict"])
-        scheduler.load_state_dict(ckpt["scheduler_state_dict"])
-        if scaler.is_enabled() and ckpt.get("scaler_state_dict"):
-            scaler.load_state_dict(ckpt["scaler_state_dict"])
-        start_epoch = int(ckpt.get("epoch", 0)) + 1
-        best_j_hpo = float(ckpt.get("best_val_j", ckpt.get("best_j_hpo", float("inf"))))
-        best_epoch = int(ckpt.get("best_epoch", 0))
-        best_val_metrics = dict(ckpt.get("best_val_metrics") or {})
-        epochs_no_improve = int(ckpt.get("epochs_no_improve", 0))
-        history = list(ckpt.get("history") or [])
-        if is_main:
+    # Patch 3 (SPEC-KAGGLE-DDP-V2.1): explicit fresh_start control vs verified resume
+    if fresh_start and trial is None:
+        if persist_to_disk:
+            for stale_fp in (last_ckpt_path, best_ckpt_path, history_path):
+                if stale_fp.is_file():
+                    try:
+                        stale_fp.unlink()
+                    except OSError:
+                        pass
             print(
-                f"[RESUME] Loaded {last_ckpt_path.name} "
-                f"(completed ep {start_epoch - 1}/{max_epochs}, "
-                f"best_j_hpo={best_j_hpo:.4f} @ ep {best_epoch})"
+                f"[STATE] fresh_start=True (starting cleanly at epoch 001/{int(max_epochs):03d})",
+                flush=True,
             )
+    elif resume and trial is None and last_ckpt_path.is_file():
+        ckpt = None
+        load_err: Optional[str] = None
+        try:
+            ckpt = torch.load(last_ckpt_path, map_location=device, weights_only=False)
+        except Exception as exc:
+            load_err = f"{type(exc).__name__}: {exc}"
+
+        if load_err is not None:
+            if is_main:
+                print(
+                    f"[RESUME WARN] Failed to read {last_ckpt_path.name} ({load_err}); "
+                    f"starting cleanly at epoch 001/{int(max_epochs):03d}.",
+                    flush=True,
+                )
+        else:
+            ckpt_ok, ckpt_reason = _validate_resume_checkpoint(
+                ckpt,
+                expected_arch=arch_name,
+                expected_eos_mode=eos_loss_mode,
+                expected_barotropic_mass_skip=barotropic_mass_skip,
+            )
+            if not ckpt_ok:
+                if is_main:
+                    print(
+                        f"[RESUME WARN] Ignoring {last_ckpt_path.name} ({ckpt_reason}); "
+                        f"starting cleanly at epoch 001/{int(max_epochs):03d}.",
+                        flush=True,
+                    )
+            else:
+                raw_model.load_state_dict(ckpt["model_state_dict"])
+                optimizer.load_state_dict(ckpt["optimizer_state_dict"])
+                scheduler.load_state_dict(ckpt["scheduler_state_dict"])
+                if scaler.is_enabled() and ckpt.get("scaler_state_dict"):
+                    scaler.load_state_dict(ckpt["scaler_state_dict"])
+                start_epoch = int(ckpt.get("epoch", 0)) + 1
+                best_j_hpo = float(ckpt.get("best_val_j", ckpt.get("best_j_hpo", float("inf"))))
+                best_epoch = int(ckpt.get("best_epoch", 0))
+                best_val_metrics = dict(ckpt.get("best_val_metrics") or {})
+                epochs_no_improve = int(ckpt.get("epochs_no_improve", 0))
+                history = list(ckpt.get("history") or [])
+                if is_main:
+                    print(
+                        f"[RESUME] Loaded {last_ckpt_path.name} "
+                        f"(completed ep {start_epoch - 1}/{max_epochs}, "
+                        f"best_j_hpo={best_j_hpo:.4f} @ ep {best_epoch})",
+                        flush=True,
+                    )
 
     early_stopped = bool(epochs_no_improve >= int(patience))
+    early_stopped, _ = _ddp_broadcast_control_flags(
+        early_stopped, False, device=device, distributed=distributed
+    )
     watchdog_paused = False
     last_completed_epoch = start_epoch - 1
-    loss_weights = extract_loss_weights(hparams, config)
 
     def _build_ckpt_payload(epoch_num: int) -> Dict[str, Any]:
         return {
-            "schema_version": "sml-surrogate-ckpt-v1.0",
+            "schema_version": "sml-surrogate-ckpt-v2.3",
             "arch": arch_name,
             "epoch": int(epoch_num),
             "best_epoch": int(best_epoch),
@@ -946,6 +1295,14 @@ def fit_model(
             "epochs_no_improve": int(epochs_no_improve),
             "hparams": dict(hparams),
             "loss_weights": loss_weights,
+            "eos_loss_mode": eos_loss_mode,
+            "eos_rel_tol": eos_rel_tol,
+            "hist_flow_drop_prob": hist_flow_drop_prob,
+            "hist_dp_jitter_std": hist_dp_jitter_std,
+            "barotropic_mass_skip": barotropic_mass_skip,
+            "drift_debias_boundary": drift_debias_boundary,
+            "l_grad_mask_mode": l_grad_mask_mode,
+            "l_grad_flow_tol_kg_s": l_grad_flow_tol_kg_s,
             "normalizer_metadata": normalizer.to_metadata(),
             "model_state_dict": raw_model.state_dict(),
             "optimizer_state_dict": optimizer.state_dict(),
@@ -963,16 +1320,36 @@ def fit_model(
         save_json_atomic(
             history_path,
             {
+                "schema_version": "sml-surrogate-ckpt-v2.3",
                 "arch": arch_name,
                 "best_epoch": int(best_epoch),
                 "best_j_hpo": float(best_j_hpo),
                 "best_val_metrics": best_val_metrics,
                 "hparams": dict(hparams),
                 "loss_weights": loss_weights,
+                "eos_loss_mode": eos_loss_mode,
+                "eos_rel_tol": eos_rel_tol,
+                "hist_flow_drop_prob": hist_flow_drop_prob,
+                "hist_dp_jitter_std": hist_dp_jitter_std,
+                "barotropic_mass_skip": barotropic_mass_skip,
+                "drift_debias_boundary": drift_debias_boundary,
+                "l_grad_mask_mode": l_grad_mask_mode,
+                "l_grad_flow_tol_kg_s": l_grad_flow_tol_kg_s,
                 "epochs": history,
                 "updated_utc": datetime.now(timezone.utc).isoformat(),
             },
         )
+        if struct_logger is not None:
+            struct_logger.log_event(
+                "stage_b_watchdog_paused",
+                {
+                    "epoch_completed": int(epoch_num),
+                    "best_epoch": int(best_epoch),
+                    "best_j_hpo": float(best_j_hpo),
+                },
+                epoch=int(epoch_num) if epoch_num > 0 else None,
+            )
+            struct_logger.write_sha256_manifest()
 
     if early_stopped and is_main:
         print(
@@ -984,6 +1361,7 @@ def fit_model(
     val_loader = None
     try:
         if not early_stopped and start_epoch <= int(max_epochs):
+            dl_t0 = time.perf_counter()
             train_loader = make_dataloader(
                 proj_dir,
                 "train",
@@ -1019,12 +1397,30 @@ def fit_model(
                     rank=0,
                     world_size=1,
                 )
+                n_tr_win = len(train_loader.dataset)
+                n_val_win = len(val_loader.dataset)
+                est_tr_steps = max(1, (n_tr_win + batch_size - 1) // batch_size)
+                est_val_steps = max(1, (n_val_win + eval_batch_size - 1) // eval_batch_size)
+                print(
+                    f"{prefix}Data ready in {time.perf_counter() - dl_t0:.1f}s | "
+                    f"train={n_tr_win:,} win (~{est_tr_steps} steps) | "
+                    f"val={n_val_win:,} win (~{est_val_steps} steps) | "
+                    f"bs={batch_size} | workers={num_workers} | preload_ram={preload_ram}",
+                    flush=True,
+                )
+            else:
+                n_tr_win = len(train_loader.dataset)
+                est_tr_steps = max(1, (n_tr_win + batch_size - 1) // batch_size)
+        else:
+            est_tr_steps = None
 
         for epoch in range(start_epoch, int(max_epochs) + 1):
-            # Watchdog check BEFORE every epoch (SPEC-KAGGLE-TRAIN-V1.0)
+            # Watchdog check BEFORE every epoch (SPEC-KAGGLE-TRAIN-V1.0 + Patch 4 int32 broadcast)
             if trial is None and watchdog is not None:
-                stop_now = watchdog.should_stop() if is_main else False
-                stop_now = _ddp_broadcast_flags([stop_now], distributed)[0]
+                stop_now_local = bool(watchdog.should_stop()) if is_main else False
+                _, stop_now = _ddp_broadcast_control_flags(
+                    False, stop_now_local, device=device, distributed=distributed
+                )
                 if stop_now:
                     watchdog_paused = True
                     if is_main:
@@ -1055,6 +1451,9 @@ def fit_model(
                 grad_clip_norm=grad_clip_norm,
                 max_steps=max_train_steps,
                 distributed=distributed,
+                log_prefix=prefix if is_main else "",
+                expected_steps=est_tr_steps if max_train_steps is None else int(max_train_steps),
+                log_interval_s=30.0,
             )
 
             current_lr = float(optimizer.param_groups[0]["lr"])
@@ -1106,9 +1505,9 @@ def fit_model(
                 ov_rmse = v_ov.get("rmse_bar")
                 hv_rmse = v_hv.get("rmse_bar")
                 lp_t = v_ov.get("linepack_rmse_t")
-                prefix = f"[Trial {trial.number:02d}] " if trial is not None else ""
                 print(
                     f"{prefix}ep {epoch:03d}/{int(max_epochs):03d} | "
+                    f"steps_synced={int(train_stats.get('steps_synced', train_stats['n_steps']))} | "
                     f"loss={train_stats['total']:.4f} (data={train_stats['L_data']:.4f}, "
                     f"mod={train_stats['L_modal']:.4f}, eos={train_stats['L_eos']:.4f}, "
                     f"mass={train_stats['L_mass']:.4f}, grad={train_stats['L_grad']:.4f}, "
@@ -1116,8 +1515,10 @@ def fit_model(
                     f"val_rmse={ov_rmse if ov_rmse is not None else float('nan'):.4f} bar "
                     f"(heavy={hv_rmse if hv_rmse is not None else float('nan'):.4f}, "
                     f"lp={lp_t if lp_t is not None else float('nan'):.1f} t) | "
-                    f"J_HPO={j_hpo:.4f} | lr={current_lr:.2e} | {ep_wall_s:.1f}s"
-                    + (" *" if improved else "")
+                    f"J_HPO={j_hpo:.4f} | lr={current_lr:.2e} | "
+                    f"{ep_wall_s:.1f}s (tr={train_stats['wall_s']:.1f}s)"
+                    + (" *" if improved else ""),
+                    flush=True,
                 )
 
                 if persist_to_disk:
@@ -1128,16 +1529,46 @@ def fit_model(
                     save_json_atomic(
                         history_path,
                         {
+                            "schema_version": "sml-surrogate-ckpt-v2.3",
                             "arch": arch_name,
                             "best_epoch": int(best_epoch),
                             "best_j_hpo": float(best_j_hpo),
                             "best_val_metrics": best_val_metrics,
                             "hparams": dict(hparams),
                             "loss_weights": loss_weights,
+                            "eos_loss_mode": eos_loss_mode,
+                            "eos_rel_tol": eos_rel_tol,
+                            "hist_flow_drop_prob": hist_flow_drop_prob,
+                            "hist_dp_jitter_std": hist_dp_jitter_std,
+                            "barotropic_mass_skip": barotropic_mass_skip,
+                            "drift_debias_boundary": drift_debias_boundary,
+                            "l_grad_mask_mode": l_grad_mask_mode,
+                            "l_grad_flow_tol_kg_s": l_grad_flow_tol_kg_s,
                             "epochs": history,
                             "updated_utc": datetime.now(timezone.utc).isoformat(),
                         },
                     )
+                    if struct_logger is not None:
+                        struct_logger.log_event(
+                            "stage_b_epoch",
+                            {
+                                "lr": current_lr,
+                                "train_loss_total": train_stats.get("total"),
+                                "train_loss_data": train_stats.get("L_data"),
+                                "train_loss_modal": train_stats.get("L_modal"),
+                                "train_loss_eos": train_stats.get("L_eos"),
+                                "train_loss_mass": train_stats.get("L_mass"),
+                                "train_loss_grad": train_stats.get("L_grad"),
+                                "val_overall_rmse_bar": ov_rmse,
+                                "val_heavy_rmse_bar": hv_rmse,
+                                "val_linepack_rmse_t": lp_t,
+                                "j_hpo": float(j_hpo),
+                                "best_j_hpo": float(best_j_hpo),
+                                "improved": bool(improved),
+                            },
+                            epoch=epoch,
+                            wall_s=ep_wall_s,
+                        )
 
                     # Periodic telemetry heartbeat & ArtifactMirror sync every 5 epochs
                     if telemetry is not None and telemetry_every_n_epochs > 0:
@@ -1171,6 +1602,11 @@ def fit_model(
                             )
                     trial.report(float(j_hpo), step=int(epoch))
                     if trial.should_prune():
+                        print(
+                            f"{prefix}[PRUNED] ep {epoch:03d}/{int(max_epochs):03d} | "
+                            f"J_HPO={j_hpo:.4f} (best={best_j_hpo:.4f} @ ep {best_epoch})",
+                            flush=True,
+                        )
                         try:
                             import optuna
 
@@ -1186,30 +1622,44 @@ def fit_model(
                     early_stopped = True
                     print(
                         f"{prefix}[EARLY STOP] No J_HPO improvement for {patience} epochs "
-                        f"(best={best_j_hpo:.4f} @ ep {best_epoch})."
+                        f"(best={best_j_hpo:.4f} @ ep {best_epoch}).",
+                        flush=True,
                     )
 
-            early_stopped = _ddp_broadcast_flags([early_stopped], distributed)[0]
+            # Patch 4 (SPEC-KAGGLE-DDP-V2.1): unified int32 broadcast of [should_stop_early, should_stop_watchdog]
+            should_stop_early_local = bool(early_stopped) if is_main else False
+            should_stop_watchdog_local = (
+                bool(
+                    trial is None
+                    and watchdog is not None
+                    and epoch < int(max_epochs)
+                    and not should_stop_early_local
+                    and watchdog.should_stop()
+                )
+                if is_main
+                else False
+            )
+            early_stopped, stop_after = _ddp_broadcast_control_flags(
+                should_stop_early_local,
+                should_stop_watchdog_local,
+                device=device,
+                distributed=distributed,
+            )
             if early_stopped:
                 break
-
-            # Also check watchdog right after epoch flush (before starting next epoch)
-            if trial is None and watchdog is not None and epoch < int(max_epochs):
-                stop_after = watchdog.should_stop() if is_main else False
-                stop_after = _ddp_broadcast_flags([stop_after], distributed)[0]
-                if stop_after:
-                    watchdog_paused = True
-                    if is_main:
-                        watchdog.check_and_pause(
-                            arch=arch_name,
-                            stage=stage_label,
-                            mirror=mirror,
-                            telemetry=telemetry,
-                            on_pause=lambda ep=epoch: _flush_on_watchdog(ep),
-                            resume_hint=f"next=ep {epoch + 1:03d}/{int(max_epochs):03d}",
-                            exit_process=bool(exit_on_watchdog and not distributed),
-                        )
-                    break
+            if stop_after:
+                watchdog_paused = True
+                if is_main:
+                    watchdog.check_and_pause(
+                        arch=arch_name,
+                        stage=stage_label,
+                        mirror=mirror,
+                        telemetry=telemetry,
+                        on_pause=lambda ep=epoch: _flush_on_watchdog(ep),
+                        resume_hint=f"next=ep {epoch + 1:03d}/{int(max_epochs):03d}",
+                        exit_process=bool(exit_on_watchdog and not distributed),
+                    )
+                break
     finally:
         _shutdown_dataloader_workers(train_loader)
         _shutdown_dataloader_workers(val_loader)
@@ -1222,6 +1672,19 @@ def fit_model(
         elif best_state_cpu is not None:
             raw_model.load_state_dict({k: v.to(device) for k, v in best_state_cpu.items()})
         raw_model.eval()
+        if struct_logger is not None:
+            struct_logger.log_event(
+                "stage_b_fit_complete",
+                {
+                    "best_epoch": int(best_epoch),
+                    "best_j_hpo": float(best_j_hpo),
+                    "epochs_completed": int(last_completed_epoch),
+                    "early_stopped": bool(early_stopped),
+                    "watchdog_paused": bool(watchdog_paused),
+                },
+                epoch=int(last_completed_epoch) if last_completed_epoch > 0 else None,
+            )
+            struct_logger.write_sha256_manifest()
 
     return {
         "arch": arch_name,
@@ -1260,15 +1723,28 @@ def _ddp_stage_b_worker(
     master_port: int,
     payload: Dict[str, Any],
 ) -> None:
-    """``torch.multiprocessing.spawn`` worker for 2x Tesla T4 DDP Stage-B training."""
+    """``torch.multiprocessing.spawn`` worker for 2x Tesla T4 (or CPU gloo) DDP Stage-B training."""
+    _configure_live_stdio()
     os.environ["MASTER_ADDR"] = "127.0.0.1"
     os.environ["MASTER_PORT"] = str(master_port)
     os.environ["RANK"] = str(rank)
     os.environ["WORLD_SIZE"] = str(world_size)
     os.environ["LOCAL_RANK"] = str(rank)
 
-    torch.cuda.set_device(rank)
-    dist.init_process_group(backend="nccl", rank=rank, world_size=world_size)
+    backend = str(payload.get("ddp_backend") or ("nccl" if torch.cuda.is_available() else "gloo"))
+    use_cuda = backend == "nccl" and torch.cuda.is_available()
+    if use_cuda:
+        torch.cuda.set_device(rank)
+
+    timeout_min = int(payload.get("ddp_timeout_minutes", DDP_PROCESS_GROUP_TIMEOUT_MINUTES))
+    dist.init_process_group(
+        backend=backend,
+        rank=rank,
+        world_size=world_size,
+        timeout=timedelta(minutes=max(1, timeout_min)),
+    )
+    ddp_model: Optional[nn.Module] = None
+    base_model: Optional[nn.Module] = None
     try:
         arch = str(payload["arch"])
         config = dict(payload["config"])
@@ -1280,11 +1756,14 @@ def _ddp_stage_b_worker(
         pvt_path = Path(payload["pvt_path"])
 
         seed_everything(int(config.get("SEED", DEFAULT_SEED)))
-        device, amp_dtype, use_scaler = detect_device_and_amp(
-            allow_cpu_fallback=False,
-            device_index=rank,
-            prefer_fp16=True,
-        )
+        if use_cuda:
+            device, amp_dtype, use_scaler = detect_device_and_amp(
+                allow_cpu_fallback=False,
+                device_index=rank,
+                prefer_fp16=True,
+            )
+        else:
+            device, amp_dtype, use_scaler = torch.device("cpu"), None, False
 
         normalizer = PipelineNormalizer.from_json(
             norm_path,
@@ -1294,12 +1773,21 @@ def _ddp_stage_b_worker(
         pvt_table = TorchPVTTable(pvt_path).to(device)
 
         base_model = build_model(arch, hparams, normalizer, dsti, pvt_table=pvt_table).to(device)
-        ddp_model = DDP(
-            base_model,
-            device_ids=[rank],
-            output_device=rank,
-            find_unused_parameters=False,
-        )
+        # Patch 2 (SPEC-KAGGLE-DDP-V2.1): disable redundant static buffer broadcasts
+        if use_cuda:
+            ddp_model = DDP(
+                base_model,
+                device_ids=[rank],
+                output_device=rank,
+                broadcast_buffers=False,
+                find_unused_parameters=False,
+            )
+        else:
+            ddp_model = DDP(
+                base_model,
+                broadcast_buffers=False,
+                find_unused_parameters=False,
+            )
 
         loss_w = extract_loss_weights(hparams, config)
         criterion = PhysicsInformedLoss(
@@ -1310,10 +1798,21 @@ def _ddp_stage_b_worker(
             w3=loss_w["w3"],
             w4=loss_w["w4"],
             w5=loss_w["w5"],
-            e_start=int(config.get("E_START", 5)),
-            e_ramp=int(config.get("E_RAMP", 10)),
-            grad_every_n_steps=int(config.get("GRAD_EVERY_N_STEPS", 4)),
-            max_grad_samples=int(config.get("MAX_GRAD_SAMPLES", 32)),
+            e_start=int(config.get("E_START", hparams.get("warmup_e_start", 5))),
+            e_ramp=int(config.get("E_RAMP", hparams.get("warmup_e_ramp", 10))),
+            eos_loss_mode=str(hparams.get("eos_loss_mode", config.get("EOS_LOSS_MODE", DEFAULT_EOS_LOSS_MODE))),
+            eos_rel_tol=float(hparams.get("eos_rel_tol", config.get("EOS_REL_TOL", DEFAULT_EOS_REL_TOL))),
+            grad_every_n_steps=int(config.get("GRAD_EVERY_N_STEPS", hparams.get("grad_every_n_steps", 4))),
+            max_grad_samples=int(config.get("MAX_GRAD_SAMPLES", hparams.get("max_grad_samples", 32))),
+            l_grad_mask_mode=str(
+                hparams.get("l_grad_mask_mode", config.get("L_GRAD_MASK_MODE", DEFAULT_L_GRAD_MASK_MODE))
+            ),
+            l_grad_flow_tol_kg_s=float(
+                hparams.get(
+                    "l_grad_flow_tol_kg_s",
+                    config.get("L_GRAD_FLOW_TOL_KG_S", DEFAULT_L_GRAD_FLOW_TOL_KG_S),
+                )
+            ),
         )
 
         watchdog = WatchdogTimer(
@@ -1349,6 +1848,7 @@ def _ddp_stage_b_worker(
             max_epochs=int(config.get("STAGE_B_EPOCHS", 80)),
             patience=int(config.get("EARLY_STOP_PATIENCE", 12)),
             resume=True,
+            fresh_start=bool(payload.get("fresh_start", False)),
             trial=None,
             max_train_steps=payload.get("max_train_steps"),
             max_val_batches=payload.get("max_val_batches"),
@@ -1371,8 +1871,19 @@ def _ddp_stage_b_worker(
             save_json_atomic(runs_dir / "_ddp_stage_b_result.json", fit_res)
         dist.barrier()
     finally:
+        ddp_model = None
+        base_model = None
+        gc.collect()
+        if use_cuda:
+            try:
+                torch.cuda.empty_cache()
+            except Exception:
+                pass
         if dist.is_initialized():
-            dist.destroy_process_group()
+            try:
+                dist.destroy_process_group()
+            except Exception:
+                pass
 
 
 def run_stage_b_training(
@@ -1389,6 +1900,8 @@ def run_stage_b_training(
     amp_dtype: Optional[torch.dtype] = None,
     use_scaler: Optional[bool] = None,
     use_ddp: Optional[bool] = None,
+    ddp_world_size: Optional[int] = None,
+    fresh_start: Optional[bool] = None,
     watchdog: Optional[WatchdogTimer] = None,
     mirror: Optional[ArtifactMirror] = None,
     telemetry: Optional[TelemetryNotifier] = None,
@@ -1423,10 +1936,14 @@ def run_stage_b_training(
         "USE_TORCH_COMPILE": False,
         "TORCH_COMPILE_MODE": "reduce-overhead",
         "SEED": DEFAULT_SEED,
-        "LOSS_WEIGHTS": {"w1": 1.0, "w2": 0.25, "w3": 0.50, "w4": 1.0, "w5": 0.10},
+        "EOS_LOSS_MODE": DEFAULT_EOS_LOSS_MODE,
+        "EOS_REL_TOL": DEFAULT_EOS_REL_TOL,
+        "L_GRAD_MASK_MODE": DEFAULT_L_GRAD_MASK_MODE,
+        "L_GRAD_FLOW_TOL_KG_S": DEFAULT_L_GRAD_FLOW_TOL_KG_S,
+        "LOSS_WEIGHTS": {"w1": 1.0, "w2": 0.25, "w3": 0.08, "w4": 1.0, "w5": 0.10},
     }
-    if config:
-        eff_cfg.update(dict(config))
+    raw_cfg = dict(config) if config else {}
+    eff_cfg.update(raw_cfg)
     eff_cfg["ACTIVE_ARCH"] = arch_norm
 
     chosen_hp, hp_source = load_stage_b_hparams(
@@ -1435,10 +1952,63 @@ def run_stage_b_training(
         batch_size=int(eff_cfg["BATCH_SIZE"]),
         loss_weights=eff_cfg.get("LOSS_WEIGHTS"),
         hparams_override=hparams,
+        fallback_hparams_path=eff_cfg.get("FALLBACK_HPARAMS_PATH"),
     )
+    # Honor schedule/EOS/L_grad settings embedded in locked hparams unless explicitly overridden in config
+    if "E_START" not in raw_cfg and "warmup_e_start" in chosen_hp:
+        eff_cfg["E_START"] = int(chosen_hp["warmup_e_start"])
+    if "E_RAMP" not in raw_cfg and "warmup_e_ramp" in chosen_hp:
+        eff_cfg["E_RAMP"] = int(chosen_hp["warmup_e_ramp"])
+    if "GRAD_EVERY_N_STEPS" not in raw_cfg and "grad_every_n_steps" in chosen_hp:
+        eff_cfg["GRAD_EVERY_N_STEPS"] = int(chosen_hp["grad_every_n_steps"])
+    if "MAX_GRAD_SAMPLES" not in raw_cfg and "max_grad_samples" in chosen_hp:
+        eff_cfg["MAX_GRAD_SAMPLES"] = int(chosen_hp["max_grad_samples"])
+    if "EOS_LOSS_MODE" not in raw_cfg and "eos_loss_mode" in chosen_hp:
+        eff_cfg["EOS_LOSS_MODE"] = str(chosen_hp["eos_loss_mode"])
+    if "EOS_REL_TOL" not in raw_cfg and "eos_rel_tol" in chosen_hp:
+        eff_cfg["EOS_REL_TOL"] = float(chosen_hp["eos_rel_tol"])
+    if "L_GRAD_MASK_MODE" not in raw_cfg and "l_grad_mask_mode" in chosen_hp:
+        eff_cfg["L_GRAD_MASK_MODE"] = str(chosen_hp["l_grad_mask_mode"])
+    if "L_GRAD_FLOW_TOL_KG_S" not in raw_cfg and "l_grad_flow_tol_kg_s" in chosen_hp:
+        eff_cfg["L_GRAD_FLOW_TOL_KG_S"] = float(chosen_hp["l_grad_flow_tol_kg_s"])
+
+    # Resolve fresh_start: explicit arg > PIPETWIN_FRESH_START env > config > chosen_hp > False
+    env_fresh_raw = os.environ.get("PIPETWIN_FRESH_START", "").strip().lower()
+    if fresh_start is not None:
+        eff_fresh_start = bool(fresh_start)
+    elif env_fresh_raw:
+        eff_fresh_start = env_fresh_raw in ("1", "true", "yes", "on")
+    elif "FRESH_START" in raw_cfg:
+        eff_fresh_start = bool(raw_cfg["FRESH_START"])
+    else:
+        eff_fresh_start = bool(chosen_hp.get("fresh_start", False))
+
+    if eff_fresh_start:
+        clear_stale_training_state(arch_norm, work_path)
 
     n_cuda = int(torch.cuda.device_count()) if torch.cuda.is_available() else 0
-    ddp_requested = (n_cuda >= 2) if use_ddp is None else bool(use_ddp and n_cuda >= 2)
+    if use_ddp is None:
+        ddp_requested = n_cuda >= 2
+        eff_ddp_world = n_cuda if ddp_requested else 1
+        ddp_backend = "nccl"
+    elif bool(use_ddp):
+        if n_cuda >= 2:
+            ddp_requested = True
+            eff_ddp_world = int(ddp_world_size) if ddp_world_size is not None else n_cuda
+            ddp_backend = "nccl"
+        elif ddp_world_size is not None and int(ddp_world_size) >= 2 and allow_cpu_fallback:
+            ddp_requested = True
+            eff_ddp_world = int(ddp_world_size)
+            ddp_backend = "gloo"
+        else:
+            ddp_requested = False
+            eff_ddp_world = 1
+            ddp_backend = "gloo"
+    else:
+        ddp_requested = False
+        eff_ddp_world = 1
+        ddp_backend = "gloo"
+
     eff_watchdog = (
         watchdog
         if watchdog is not None
@@ -1481,21 +2051,40 @@ def run_stage_b_training(
     stage_b_epochs = int(eff_cfg["STAGE_B_EPOCHS"])
     patience = int(eff_cfg["EARLY_STOP_PATIENCE"])
     per_gpu_bsz = int(chosen_hp["batch_size"])
-    global_bsz = per_gpu_bsz * (n_cuda if ddp_requested else 1)
+    global_bsz = per_gpu_bsz * (eff_ddp_world if ddp_requested else 1)
 
-    print("=" * 78)
+    mode_str = (
+        f"DDP {eff_ddp_world}x {'GPU' if ddp_backend == 'nccl' else 'CPU/gloo'}"
+        if ddp_requested
+        else str(eff_device)
+    )
+    print("=" * 78, flush=True)
     print(
         f" STAGE-B FULL TRAINING ({arch_norm}) | 100% train | "
-        f"mode={'DDP ' + str(n_cuda) + 'x GPU' if ddp_requested else str(eff_device)} | "
+        f"mode={mode_str} | "
         f"epochs={stage_b_epochs} | patience={patience} | "
-        f"batch={per_gpu_bsz}/gpu (effective={global_bsz})"
+        f"batch={per_gpu_bsz}/gpu (effective={global_bsz}) | "
+        f"warmup(e_start={eff_cfg['E_START']}, e_ramp={eff_cfg['E_RAMP']}) | "
+        f"eos={eff_cfg['EOS_LOSS_MODE']} (tol={eff_cfg['EOS_REL_TOL']}) | "
+        f"fresh_start={eff_fresh_start}",
+        flush=True,
     )
-    print(f" HParams source: {hp_source}")
-    print(f" HParams       : {chosen_hp}")
-    print(f" Runs dir      : {runs_dir}")
-    print("=" * 78)
+    print(f" HParams source: {hp_source}", flush=True)
+    print(f" HParams       : {chosen_hp}", flush=True)
+    print(f" Runs dir      : {runs_dir}", flush=True)
+    print("=" * 78, flush=True)
 
     if ddp_requested:
+        pkg_parent_raw = Path(__file__).parent.parent
+        pkg_parent = str(
+            pkg_parent_raw
+            if (pkg_parent_raw / "pipetwin_train" / "__init__.py").is_file()
+            else Path(__file__).resolve().parent.parent
+        )
+        cur_pp = os.environ.get("PYTHONPATH", "")
+        pp_parts = [p for p in cur_pp.split(os.pathsep) if p]
+        if pkg_parent not in pp_parts:
+            os.environ["PYTHONPATH"] = os.pathsep.join([pkg_parent, *pp_parts]) if pp_parts else pkg_parent
         port = _find_free_port()
         ddp_payload = {
             "arch": arch_norm,
@@ -1516,11 +2105,14 @@ def run_stage_b_training(
             "mirror_every_n_epochs": int(mirror_every_n_epochs),
             "max_train_steps": max_train_steps,
             "max_val_batches": max_val_batches,
+            "fresh_start": bool(eff_fresh_start),
+            "ddp_backend": ddp_backend,
+            "ddp_timeout_minutes": DDP_PROCESS_GROUP_TIMEOUT_MINUTES,
         }
         mp.spawn(
             _ddp_stage_b_worker,
-            args=(n_cuda, port, ddp_payload),
-            nprocs=n_cuda,
+            args=(eff_ddp_world, port, ddp_payload),
+            nprocs=eff_ddp_world,
             join=True,
         )
         res_file = runs_dir / "_ddp_stage_b_result.json"
@@ -1569,8 +2161,14 @@ def run_stage_b_training(
             w5=loss_w["w5"],
             e_start=int(eff_cfg.get("E_START", 5)),
             e_ramp=int(eff_cfg.get("E_RAMP", 10)),
+            eos_loss_mode=str(eff_cfg.get("EOS_LOSS_MODE", DEFAULT_EOS_LOSS_MODE)),
+            eos_rel_tol=float(eff_cfg.get("EOS_REL_TOL", DEFAULT_EOS_REL_TOL)),
             grad_every_n_steps=int(eff_cfg.get("GRAD_EVERY_N_STEPS", 4)),
             max_grad_samples=int(eff_cfg.get("MAX_GRAD_SAMPLES", 32)),
+            l_grad_mask_mode=str(eff_cfg.get("L_GRAD_MASK_MODE", DEFAULT_L_GRAD_MASK_MODE)),
+            l_grad_flow_tol_kg_s=float(
+                eff_cfg.get("L_GRAD_FLOW_TOL_KG_S", DEFAULT_L_GRAD_FLOW_TOL_KG_S)
+            ),
         )
         fit_result = fit_model(
             model=model_run,
@@ -1586,6 +2184,7 @@ def run_stage_b_training(
             max_epochs=stage_b_epochs,
             patience=patience,
             resume=True,
+            fresh_start=eff_fresh_start,
             trial=None,
             max_train_steps=max_train_steps,
             max_val_batches=max_val_batches,
@@ -1608,13 +2207,17 @@ def run_stage_b_training(
         runs_dir / "stage_b_training_curves.png",
         arch=arch_norm,
     )
+    write_sha256_manifest(
+        runs_dir, manifest_path=runs_dir / "structured_logs" / "sha256_manifest.txt"
+    )
     fit_result.update(
         {
             "hparams": chosen_hp,
             "hparams_source": hp_source,
+            "fresh_start": bool(eff_fresh_start),
             "n_params": int(n_params),
             "ddp_enabled": bool(ddp_requested),
-            "ddp_world_size": int(n_cuda if ddp_requested else 1),
+            "ddp_world_size": int(eff_ddp_world if ddp_requested else 1),
             "training_curves_path": str(curves_path) if curves_path is not None else None,
         }
     )
@@ -1622,10 +2225,13 @@ def run_stage_b_training(
 
 
 __all__ = [
+    "DDP_PROCESS_GROUP_TIMEOUT_MINUTES",
     "DEFAULT_MAX_SESSION_HOURS",
     "DEFAULT_SEED",
     "WatchdogTimer",
     "_LocalTrialPruned",
+    "_ddp_broadcast_control_flags",
+    "_validate_resume_checkpoint",
     "compute_hpo_objective",
     "compute_stratified_metrics",
     "detect_device_and_amp",

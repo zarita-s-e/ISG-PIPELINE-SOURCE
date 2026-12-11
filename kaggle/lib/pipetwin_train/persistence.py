@@ -33,6 +33,13 @@ DEFAULT_ARTIFACTS_SLUG_PREFIX: str = "pipetwin-v4-1-artifacts"
 DEFAULT_KAGGLE_INPUT_ROOT: Path = Path("/kaggle/input")
 DEFAULT_KAGGLE_WORKING_DIR: Path = Path("/kaggle/working")
 
+# Training checkpoints/history skipped and cleared when ``fresh_start=True`` (SPEC-KAGGLE-DDP-V2.1)
+FRESH_START_SKIP_ARTIFACTS: Tuple[str, ...] = (
+    "checkpoint_last.pt",
+    "checkpoint_best.pt",
+    "metrics_history.json",
+)
+
 
 def normalize_arch(arch: str) -> str:
     """Normalize an architecture identifier (accepting underscores or hyphens)."""
@@ -102,8 +109,11 @@ def tracked_artifact_names(arch: str, *, include_eval: bool = True) -> Tuple[str
     """Return canonical artifact filenames tracked for ``arch``."""
     arch_norm = normalize_arch(arch)
     core: List[str] = [
+        f"optuna_{arch_norm}.log",
         f"optuna_{arch_norm}.db",
         "best_hparams.json",
+        "hpo_summary.json",
+        "trials_table.csv",
         "checkpoint_last.pt",
         "checkpoint_best.pt",
         "metrics_history.json",
@@ -111,6 +121,33 @@ def tracked_artifact_names(arch: str, *, include_eval: bool = True) -> Tuple[str
     if include_eval:
         core.extend(["eval_scorecard.json", "predictions_eval.parquet"])
     return tuple(core)
+
+
+def clear_stale_training_state(
+    arch: str,
+    work_dir: Union[str, Path],
+) -> List[str]:
+    """Remove stale checkpoints and training history under ``<work_dir>/runs/`` (and ``runs/<arch>/``).
+
+    Preserves upstream HPO artifacts (``best_hparams.json``, ``optuna_<arch>.log``) while
+    ensuring a clean fresh restart cannot accidentally resume partial or aborted state.
+    """
+    arch_norm = normalize_arch(arch)
+    runs_dir = resolve_runs_dir(work_dir)
+    stale_names = (*FRESH_START_SKIP_ARTIFACTS, "_ddp_stage_b_result.json")
+    removed: List[str] = []
+    for base_dir in (runs_dir, runs_dir / arch_norm):
+        if not base_dir.is_dir():
+            continue
+        for fname in stale_names:
+            target = base_dir / fname
+            if target.is_file():
+                try:
+                    target.unlink()
+                    removed.append(str(target))
+                except OSError:
+                    pass
+    return removed
 
 
 # ---------------------------------------------------------------------------
@@ -276,13 +313,18 @@ def _artifact_progress_score(path: Path) -> Optional[Tuple[float, ...]]:
             doc = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(doc, Mapping) and isinstance(doc.get("epochs"), list):
                 return (float(len(doc["epochs"])),)
-        elif name == "best_hparams.json":
+        elif name in ("best_hparams.json", "hpo_summary.json"):
             doc = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(doc, Mapping) and "n_trials_total" in doc:
                 return (
                     float(doc.get("n_complete", 0) or 0),
                     float(doc.get("n_trials_total", 0) or 0),
                 )
+        elif name.endswith(".log") and name.startswith("optuna_"):
+            # Optuna JournalFileBackend stores one JSON operation per line; monotonic line count tracks progress
+            with path.open("rb") as fh:
+                n_lines = sum(1 for ln in fh if ln.strip())
+            return (float(n_lines), float(path.stat().st_size))
         elif name in ("checkpoint_last.pt", "checkpoint_best.pt"):
             # Only inspect real PyTorch archives (> 64 bytes) so dummy test files use mtime
             if path.stat().st_size > 64:
@@ -410,17 +452,24 @@ def sync_from_kernel_inputs(
     source_slugs: Optional[Sequence[str]] = None,
     kernel_slug: Optional[str] = None,
     artifact_names: Optional[Sequence[str]] = None,
+    fresh_start: bool = False,
 ) -> Dict[str, Any]:
     """Layer-1 sync: restore newer artifacts from ``/kaggle/input/<slug>/`` to ``<work_dir>/runs/``.
 
     Checks ``<slug>/runs/<name>``, ``<slug>/runs/<arch>/<name>``, and ``<slug>/<name>``
     for each tracked artifact and atomically copies whichever candidate is freshest.
+    When ``fresh_start=True``, skips restoring ``checkpoint_last.pt``, ``checkpoint_best.pt``,
+    and ``metrics_history.json`` and clears any stale local copies.
     """
     arch_norm = normalize_arch(arch)
     runs_dir = resolve_runs_dir(work_dir)
     runs_dir.mkdir(parents=True, exist_ok=True)
     in_root = Path(input_root)
     names = tuple(artifact_names) if artifact_names is not None else tracked_artifact_names(arch_norm)
+
+    cleared: List[str] = []
+    if fresh_start:
+        cleared = clear_stale_training_state(arch_norm, work_dir)
 
     source_dirs = _discover_layer1_source_dirs(
         arch_norm,
@@ -431,8 +480,13 @@ def sync_from_kernel_inputs(
 
     restored: Dict[str, Dict[str, str]] = {}
     skipped: Dict[str, str] = {}
+    skip_set = set(FRESH_START_SKIP_ARTIFACTS) if fresh_start else set()
 
     for fname in names:
+        if fname in skip_set:
+            skipped[fname] = "fresh_start"
+            continue
+
         candidates: List[Path] = []
         for sdir in source_dirs:
             for rel in (
@@ -468,7 +522,8 @@ def sync_from_kernel_inputs(
     if restored:
         print(
             f"[PERSISTENCE L1] Restored {len(restored)} artifact(s) into {runs_dir}: "
-            + ", ".join(f"{k} ({v['reason']})" for k, v in restored.items())
+            + ", ".join(f"{k} ({v['reason']})" for k, v in restored.items()),
+            flush=True,
         )
     return {
         "layer": "kernel_sources",
@@ -477,6 +532,8 @@ def sync_from_kernel_inputs(
         "scanned_dirs": [str(p) for p in source_dirs],
         "restored": restored,
         "skipped": skipped,
+        "fresh_start": bool(fresh_start),
+        "cleared": cleared,
     }
 
 
@@ -571,10 +628,18 @@ class ArtifactMirror:
             staged_names.append(fp.name)
         return staged_names
 
-    def _merge_downloaded_dir(self, src_dir: Path) -> Dict[str, Dict[str, str]]:
+    def _merge_downloaded_dir(
+        self,
+        src_dir: Path,
+        *,
+        skip_names: Optional[Sequence[str]] = None,
+    ) -> Dict[str, Dict[str, str]]:
         """Merge newer tracked artifacts from a downloaded snapshot dir into ``self.runs_dir``."""
         restored: Dict[str, Dict[str, str]] = {}
+        skip_set = set(skip_names or ())
         for fname in tracked_artifact_names(self.arch, include_eval=True):
+            if fname in skip_set:
+                continue
             candidates = [
                 src_dir / fname,
                 src_dir / "runs" / fname,
@@ -595,7 +660,9 @@ class ArtifactMirror:
                 }
         return restored
 
-    def _restore_from_kaggle(self) -> Dict[str, Any]:
+    def _restore_from_kaggle(
+        self, *, skip_names: Optional[Sequence[str]] = None
+    ) -> Dict[str, Any]:
         if not self.kaggle_enabled or not self.kaggle_dataset_id:
             return {"status": "disabled"}
         kaggle_bin = shutil.which("kaggle")
@@ -629,7 +696,7 @@ class ArtifactMirror:
                         "returncode": int(proc.returncode),
                         "detail": msg[:300],
                     }
-                restored = self._merge_downloaded_dir(td_path)
+                restored = self._merge_downloaded_dir(td_path, skip_names=skip_names)
                 return {
                     "status": "ok",
                     "dataset_id": self.kaggle_dataset_id,
@@ -715,7 +782,9 @@ class ArtifactMirror:
         except Exception as exc:
             return {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
 
-    def _restore_from_hf(self) -> Dict[str, Any]:
+    def _restore_from_hf(
+        self, *, skip_names: Optional[Sequence[str]] = None
+    ) -> Dict[str, Any]:
         if not self.hf_enabled or not self.hf_repo_id or not self.hf_token:
             return {"status": "disabled"}
         try:
@@ -733,7 +802,7 @@ class ArtifactMirror:
                     local_dir=str(td_path),
                     allow_patterns=[f"runs/{self.arch}/*", "*"],
                 )
-                restored = self._merge_downloaded_dir(td_path)
+                restored = self._merge_downloaded_dir(td_path, skip_names=skip_names)
                 return {
                     "status": "ok",
                     "repo_id": self.hf_repo_id,
@@ -770,8 +839,9 @@ class ArtifactMirror:
         except Exception as exc:
             return {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
 
-    def restore(self) -> Dict[str, Any]:
+    def restore(self, *, fresh_start: bool = False) -> Dict[str, Any]:
         """Pull latest external snapshot if newer than local/Layer-1 files."""
+        skip_names = FRESH_START_SKIP_ARTIFACTS if fresh_start else None
         if not self.enabled or (not self.kaggle_enabled and not self.hf_enabled):
             return {
                 "status": "noop",
@@ -779,19 +849,20 @@ class ArtifactMirror:
                 "runs_dir": str(self.runs_dir),
                 "restored": {},
                 "backends": {},
+                "fresh_start": bool(fresh_start),
             }
 
         backends: Dict[str, Any] = {}
         restored_all: Dict[str, Any] = {}
 
         if self.kaggle_enabled:
-            res_k = self._restore_from_kaggle()
+            res_k = self._restore_from_kaggle(skip_names=skip_names)
             backends["kaggle_dataset"] = res_k
             if isinstance(res_k.get("restored"), Mapping):
                 restored_all.update(res_k["restored"])
 
         if self.hf_enabled:
-            res_h = self._restore_from_hf()
+            res_h = self._restore_from_hf(skip_names=skip_names)
             backends["huggingface_hub"] = res_h
             if isinstance(res_h.get("restored"), Mapping):
                 restored_all.update(res_h["restored"])
@@ -799,7 +870,8 @@ class ArtifactMirror:
         if restored_all:
             print(
                 f"[MIRROR L2] Restored {len(restored_all)} artifact(s) into {self.runs_dir}: "
-                + ", ".join(sorted(restored_all.keys()))
+                + ", ".join(sorted(restored_all.keys())),
+                flush=True,
             )
 
         return {
@@ -808,6 +880,7 @@ class ArtifactMirror:
             "runs_dir": str(self.runs_dir),
             "restored": restored_all,
             "backends": backends,
+            "fresh_start": bool(fresh_start),
         }
 
     def sync(self, reason: str = "checkpoint") -> Dict[str, Any]:
@@ -883,6 +956,7 @@ def restore_dual_layer(
     source_slugs: Optional[Sequence[str]] = None,
     mirror: Optional[ArtifactMirror] = None,
     enable_mirror: bool = True,
+    fresh_start: bool = False,
 ) -> Dict[str, Any]:
     """Execute Layer-1 (kernel_sources) then Layer-2 (ArtifactMirror) restore."""
     l1 = sync_from_kernel_inputs(
@@ -891,18 +965,32 @@ def restore_dual_layer(
         input_root=input_root,
         source_slugs=source_slugs,
         kernel_slug=kernel_slug,
+        fresh_start=fresh_start,
     )
     eff_mirror = (
         mirror
         if mirror is not None
         else ArtifactMirror(arch=arch, work_dir=work_dir, enabled=enable_mirror)
     )
-    l2 = eff_mirror.restore()
+    l2 = eff_mirror.restore(fresh_start=fresh_start)
+    cleared = list(l1.get("cleared") or [])
+    if fresh_start:
+        # Ensure any stale state in runs_dir is purged even if Layer-2 had cached anything
+        cleared.extend(
+            p for p in clear_stale_training_state(arch, work_dir) if p not in cleared
+        )
+        print(
+            f"[STATE] fresh_start=True (skipped checkpoint/history restore; "
+            f"cleared {len(cleared)} stale file(s) in {eff_mirror.runs_dir})",
+            flush=True,
+        )
     return {
         "layer1": l1,
         "layer2": l2,
         "mirror": eff_mirror,
         "runs_dir": str(eff_mirror.runs_dir),
+        "fresh_start": bool(fresh_start),
+        "cleared": cleared,
     }
 
 
@@ -911,8 +999,10 @@ __all__ = [
     "DEFAULT_ARTIFACTS_SLUG_PREFIX",
     "DEFAULT_KAGGLE_INPUT_ROOT",
     "DEFAULT_KAGGLE_WORKING_DIR",
+    "FRESH_START_SKIP_ARTIFACTS",
     "VALID_ARCHS",
     "arch_to_slug",
+    "clear_stale_training_state",
     "copy_file_atomic",
     "get_secret",
     "is_kaggle_env",

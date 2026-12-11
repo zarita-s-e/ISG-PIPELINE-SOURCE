@@ -19,8 +19,10 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
+import time
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 import numpy as np
@@ -270,7 +272,13 @@ def evaluate_all_five_splits(
     prediction_records: List[Dict[str, Any]] = []
     pin_memory = bool(device.type == "cuda")
 
-    for sp in active_splits:
+    print(
+        f"[EVAL] Starting {len(active_splits)}-split evaluation for {eff_name} "
+        f"({', '.join(active_splits)})...",
+        flush=True,
+    )
+    for sp_idx, sp in enumerate(active_splits, start=1):
+        sp_t0 = time.perf_counter()
         loader = make_dataloader(
             proj_dir,
             sp,
@@ -296,6 +304,16 @@ def evaluate_all_five_splits(
             _shutdown_dataloader_workers(loader)
         metrics_by_split[sp] = sp_metrics
         predictions_by_split[sp] = sp_preds if sp_preds is not None else {}
+        sp_ov = sp_metrics.get("overall") or {}
+        sp_hv = sp_metrics.get("heavy_transient") or {}
+        print(
+            f"[EVAL {sp_idx}/{len(active_splits)}] {sp:28s} | n={int(sp_ov.get('n_windows') or 0):5d} | "
+            f"rmse={sp_ov.get('rmse_bar') if sp_ov.get('rmse_bar') is not None else float('nan'):.4f} bar "
+            f"(heavy={sp_hv.get('rmse_bar') if sp_hv.get('rmse_bar') is not None else float('nan'):.4f}, "
+            f"lp={sp_ov.get('linepack_rmse_t') if sp_ov.get('linepack_rmse_t') is not None else float('nan'):.1f} t) | "
+            f"{time.perf_counter() - sp_t0:.1f}s",
+            flush=True,
+        )
 
         if sp_preds:
             sids = sp_preds.get("scenario_id") or []
@@ -322,7 +340,7 @@ def evaluate_all_five_splits(
     table_str = format_five_split_comparison_table(
         eff_name, metrics_by_split, gate_c4_baselines, splits=active_splits
     )
-    print(table_str)
+    print(table_str, flush=True)
 
     return {
         "model_name": eff_name,
@@ -357,22 +375,42 @@ def excitation_map_weights(
 
 
 class TwoLayerCUSUM:
-    """Two-layer two-sided CUSUM monitor for MHE freeze-and-shadow sensor fault isolation.
+    """Dual-timescale AR(1)-prewhitened Two-Layer CUSUM + 24 h EWMA monitor for MHE freeze isolation.
 
     Layer 1 monitors common-mode pressure innovation ``r_cm`` (meter bias /
     mass-inventory anomalies); Layer 2 monitors differential pressure innovation
     ``r_diff`` (stuck pressure / friction-drop anomalies).
+
+    Combines:
+    - Fast channel: AR(1)-prewhitened two-sided CUSUM (``k_slack = 0.75``, ``h = 6.75``)
+      for rapid step-bias and stuck-pressure detection.
+    - Slow channel: 24 h EWMA residual monitor (``ewma_lambda = 0.08``, calibrated on
+      healthy validation sequences at ``ewma_quantile = 0.999`` / ``3.35 * sigma_z``)
+      for slow-ramp anomalies such as ``stuck_temperature``.
     """
 
     def __init__(
         self,
         sigma_cm: float = 0.15,
         sigma_diff: float = 0.15,
-        k_slack: float = 0.5,
-        h_cm: float = 5.0,
-        h_diff: float = 5.0,
+        k_slack: float = 0.75,
+        h_cm: float = 6.75,
+        h_diff: float = 6.75,
         mu_cm: float = 0.0,
         mu_diff: float = 0.0,
+        rho_cm: float = 0.0,
+        rho_diff: float = 0.0,
+        ar1_prewhiten: bool = True,
+        enable_ewma: bool = True,
+        ewma_lambda: float = 0.08,
+        ewma_quantile: float = 0.999,
+        ewma_thresh_cm: Optional[float] = None,
+        ewma_thresh_diff: Optional[float] = None,
+        ewma_floor_cm: float = 0.085,
+        ewma_floor_diff: float = 0.10,
+        baseline_warmup_steps: int = 8,
+        baseline_eb_boost: float = 1.75,
+        z_clip: Optional[float] = 5.0,
     ) -> None:
         self.mu_cm = float(mu_cm)
         self.mu_diff = float(mu_diff)
@@ -381,6 +419,29 @@ class TwoLayerCUSUM:
         self.k_slack = float(k_slack)
         self.h_cm = float(h_cm)
         self.h_diff = float(h_diff)
+        self.rho_cm = float(np.clip(float(rho_cm), 0.0, 0.95))
+        self.rho_diff = float(np.clip(float(rho_diff), 0.0, 0.95))
+        self.ar1_prewhiten = bool(ar1_prewhiten)
+        self.enable_ewma = bool(enable_ewma)
+        self.ewma_lambda = float(np.clip(float(ewma_lambda), 1.0e-3, 1.0))
+        self.ewma_quantile = float(np.clip(float(ewma_quantile), 0.5, 0.99999))
+        self.ewma_floor_cm = max(float(ewma_floor_cm), 0.0)
+        self.ewma_floor_diff = max(float(ewma_floor_diff), 0.0)
+        self.baseline_warmup_steps = max(0, int(baseline_warmup_steps))
+        self.baseline_eb_boost = max(float(baseline_eb_boost), 0.0)
+        self.z_clip = None if z_clip is None else max(float(z_clip), 1.0)
+        self.sigma_between_cm: float = 0.0
+        self.sigma_between_diff: float = 0.0
+        self.sigma_within_cm: float = self.sigma_cm
+        self.sigma_within_diff: float = self.sigma_diff
+        self._user_ewma_thresh_cm = None if ewma_thresh_cm is None else float(ewma_thresh_cm)
+        self._user_ewma_thresh_diff = None if ewma_thresh_diff is None else float(ewma_thresh_diff)
+        self.ewma_thresh_cm: float = (
+            float(ewma_thresh_cm) if ewma_thresh_cm is not None else 0.15
+        )
+        self.ewma_thresh_diff: float = (
+            float(ewma_thresh_diff) if ewma_thresh_diff is not None else 0.15
+        )
         self.reset()
 
     def reset(self) -> None:
@@ -388,36 +449,286 @@ class TwoLayerCUSUM:
         self.S_cm_neg: float = 0.0
         self.S_diff_pos: float = 0.0
         self.S_diff_neg: float = 0.0
+        self._prev_e_cm: Optional[float] = None
+        self._prev_e_diff: Optional[float] = None
+        self._base_sum_cm: float = 0.0
+        self._base_sum_diff: float = 0.0
+        self._base_hat_cm: float = 0.0
+        self._base_hat_diff: float = 0.0
+        self.ewma_cm: float = 0.0
+        self.ewma_diff: float = 0.0
+        self.ewma_cm_alarm: bool = False
+        self.ewma_diff_alarm: bool = False
         self.step_count: int = 0
         self.cm_alarm: bool = False
         self.diff_alarm: bool = False
         self.freeze_mhe: bool = False
         self.first_alarm_step: Optional[int] = None
 
+    @staticmethod
+    def _to_sequence_list(data: Any) -> List[np.ndarray]:
+        if isinstance(data, np.ndarray):
+            if data.ndim == 2:
+                return [
+                    np.asarray(row, dtype=np.float64).ravel()
+                    for row in data
+                    if row.size > 0
+                ]
+            flat = np.asarray(data, dtype=np.float64).ravel()
+            return [flat] if flat.size > 0 else []
+        if isinstance(data, (list, tuple)) and len(data) > 0:
+            first = data[0]
+            if isinstance(first, (np.ndarray, list, tuple)):
+                seqs = [np.asarray(s, dtype=np.float64).ravel() for s in data]
+                return [s for s in seqs if s.size > 0]
+        flat = np.asarray(data, dtype=np.float64).ravel()
+        return [flat] if flat.size > 0 else []
+
+    @staticmethod
+    def _fit_channel_ar1(
+        seqs: Sequence[np.ndarray],
+        *,
+        ar1_prewhiten: bool,
+        sigma_floor: float,
+        rho_min: float = 0.0,
+        rho_max: float = 0.95,
+    ) -> Tuple[float, float, float]:
+        if not seqs:
+            return 0.0, max(float(sigma_floor), 1.0e-4), 0.0
+        flat = np.concatenate(list(seqs), axis=0)
+        flat = flat[np.isfinite(flat)]
+        if flat.size == 0:
+            return 0.0, max(float(sigma_floor), 1.0e-4), 0.0
+
+        mu = float(np.median(flat))
+        if not ar1_prewhiten:
+            mad = 1.4826 * float(np.median(np.abs(flat - mu)))
+            sig = max(mad, float(np.std(flat)), float(sigma_floor), 1.0e-4)
+            return mu, sig, 0.0
+
+        prev_parts: List[np.ndarray] = []
+        curr_parts: List[np.ndarray] = []
+        for s in seqs:
+            s_fin = s[np.isfinite(s)]
+            if s_fin.size >= 2:
+                e = s_fin - mu
+                prev_parts.append(e[:-1])
+                curr_parts.append(e[1:])
+
+        if not prev_parts:
+            mad = 1.4826 * float(np.median(np.abs(flat - mu)))
+            sig = max(mad, float(np.std(flat)), float(sigma_floor), 1.0e-4)
+            return mu, sig, 0.0
+
+        e_prev = np.concatenate(prev_parts, axis=0)
+        e_curr = np.concatenate(curr_parts, axis=0)
+        denom = float(np.dot(e_prev, e_prev))
+        if denom > 1.0e-12:
+            rho_raw = float(np.dot(e_prev, e_curr) / denom)
+        else:
+            rho_raw = 0.0
+        rho = float(np.clip(rho_raw, float(rho_min), float(rho_max)))
+
+        whitened = e_curr - rho * e_prev
+        w_med = float(np.median(whitened))
+        mad_w = 1.4826 * float(np.median(np.abs(whitened - w_med)))
+        std_w = float(np.std(whitened))
+        sig_w = max(mad_w, std_w, float(sigma_floor), 1.0e-4)
+        return mu, sig_w, rho
+
+    @staticmethod
+    def _fit_channel_random_effects(
+        seqs: Sequence[np.ndarray],
+        mu: float,
+        sigma_w: float,
+        rho: float,
+    ) -> Tuple[float, float]:
+        """Estimate between-scenario static bias std and within-scenario residual std via ANOVA."""
+        within_vars: List[float] = []
+        w_means: List[float] = []
+        w_lens: List[int] = []
+        for s in seqs:
+            s_fin = s[np.isfinite(s)]
+            if s_fin.size >= 4:
+                within_vars.append(float(np.var(s_fin - float(np.mean(s_fin)), ddof=1)))
+                e = s_fin - mu
+                w = e[1:] - rho * e[:-1]
+                w_means.append(float(np.mean(w)))
+                w_lens.append(int(w.size))
+
+        sigma_within = math.sqrt(
+            max(float(np.mean(within_vars)) if within_vars else sigma_w ** 2, 1.0e-8)
+        )
+        if len(w_means) < 3:
+            return 0.0, sigma_within
+
+        mean_len = max(float(np.mean(w_lens)), 1.0)
+        var_between_w = max(0.0, float(np.var(w_means, ddof=1)) - (sigma_w ** 2) / mean_len)
+        sigma_between = math.sqrt(var_between_w) / max(1.0 - rho, 0.05)
+        return float(sigma_between), float(sigma_within)
+
+    def _causal_eb_baseline_step(
+        self,
+        raw_val: float,
+        base_sum: float,
+        base_hat: float,
+        step_idx: int,
+        sigma_between: float,
+        sigma_within: float,
+    ) -> Tuple[float, float, float]:
+        """Strictly causal Empirical-Bayes static-offset centering (frozen after warmup)."""
+        centered = raw_val - base_hat
+        if step_idx < self.baseline_warmup_steps and sigma_between > 0.0 and self.baseline_eb_boost > 0.0:
+            base_sum = base_sum + raw_val
+            n = step_idx + 1
+            sig_b_eff = self.baseline_eb_boost * sigma_between
+            sb2 = sig_b_eff * sig_b_eff
+            sw2 = max(sigma_within * sigma_within, 1.0e-12)
+            weight = (n * sb2) / max(n * sb2 + sw2, 1.0e-12)
+            cap = 4.5 * sigma_between
+            base_hat = float(np.clip(weight * (base_sum / float(n)), -cap, cap))
+        return centered, base_sum, base_hat
+
+    def _calibrate_ewma_threshold(
+        self,
+        seqs: Sequence[np.ndarray],
+        mu: float,
+        sigma_w: float,
+        rho: float,
+        sigma_between: float = 0.0,
+        sigma_within: float = 0.0,
+        ewma_floor: float = 0.085,
+    ) -> float:
+        lam = self.ewma_lambda
+        one_minus_lam = 1.0 - lam
+        all_abs_z: List[float] = []
+        sw_eff = sigma_within if sigma_within > 0.0 else sigma_w
+        for s in seqs:
+            s_fin = s[np.isfinite(s)]
+            if s_fin.size == 0:
+                continue
+            z = 0.0
+            b_sum = 0.0
+            b_hat = 0.0
+            for idx, val in enumerate(s_fin):
+                raw_val = float(val) - mu
+                e_val, b_sum, b_hat = self._causal_eb_baseline_step(
+                    raw_val, b_sum, b_hat, idx, sigma_between, sw_eff
+                )
+                z = lam * e_val + one_minus_lam * z
+                all_abs_z.append(abs(z))
+        q_emp = float(np.quantile(all_abs_z, self.ewma_quantile)) if all_abs_z else 0.0
+        sigma_e = sigma_w / math.sqrt(max(1.0 - rho ** 2, 1.0e-4))
+        sigma_z = sigma_e * math.sqrt(
+            (lam / (2.0 - lam))
+            * ((1.0 + rho * one_minus_lam) / max(1.0 - rho * one_minus_lam, 1.0e-4))
+        )
+        return max(1.15 * q_emp, 3.35 * sigma_z, float(ewma_floor))
+
     def calibrate(
         self,
-        r_cm_healthy: np.ndarray,
-        r_diff_healthy: np.ndarray,
-        sigma_floor: float = 0.05,
+        r_cm_healthy: Any,
+        r_diff_healthy: Any,
+        sigma_floor: float = 0.02,
+        rho_min: float = 0.0,
+        rho_max: float = 0.95,
     ) -> "TwoLayerCUSUM":
-        """Calibrate baseline residual center and robust MAD scale on healthy telemetry."""
-        rcm = np.asarray(r_cm_healthy, dtype=np.float64).ravel()
-        rdf = np.asarray(r_diff_healthy, dtype=np.float64).ravel()
-        if rcm.size > 0:
-            self.mu_cm = float(np.median(rcm))
-            mad_cm = 1.4826 * float(np.median(np.abs(rcm - self.mu_cm)))
-            self.sigma_cm = max(mad_cm, float(np.std(rcm)), float(sigma_floor))
-        if rdf.size > 0:
-            self.mu_diff = float(np.median(rdf))
-            mad_df = 1.4826 * float(np.median(np.abs(rdf - self.mu_diff)))
-            self.sigma_diff = max(mad_df, float(np.std(rdf)), float(sigma_floor))
+        """Calibrate center, AR(1) lag-1 autocorrelation, whitened scale, random effects, and EWMA thresholds.
+
+        Accepts either 1-D arrays or lists / 2-D arrays of per-scenario sequences so
+        lag-1 autocorrelation, ANOVA between-scenario variance, and EWMA estimation
+        never cross scenario boundaries.
+        """
+        cm_seqs = self._to_sequence_list(r_cm_healthy)
+        df_seqs = self._to_sequence_list(r_diff_healthy)
+        if cm_seqs:
+            self.mu_cm, self.sigma_cm, self.rho_cm = self._fit_channel_ar1(
+                cm_seqs,
+                ar1_prewhiten=self.ar1_prewhiten,
+                sigma_floor=float(sigma_floor),
+                rho_min=float(rho_min),
+                rho_max=float(rho_max),
+            )
+            self.sigma_between_cm, self.sigma_within_cm = self._fit_channel_random_effects(
+                cm_seqs, self.mu_cm, self.sigma_cm, self.rho_cm
+            )
+            if self._user_ewma_thresh_cm is None:
+                self.ewma_thresh_cm = self._calibrate_ewma_threshold(
+                    cm_seqs,
+                    self.mu_cm,
+                    self.sigma_cm,
+                    self.rho_cm,
+                    sigma_between=self.sigma_between_cm,
+                    sigma_within=self.sigma_within_cm,
+                    ewma_floor=self.ewma_floor_cm,
+                )
+        if df_seqs:
+            self.mu_diff, self.sigma_diff, self.rho_diff = self._fit_channel_ar1(
+                df_seqs,
+                ar1_prewhiten=self.ar1_prewhiten,
+                sigma_floor=float(sigma_floor),
+                rho_min=float(rho_min),
+                rho_max=float(rho_max),
+            )
+            self.sigma_between_diff, self.sigma_within_diff = self._fit_channel_random_effects(
+                df_seqs, self.mu_diff, self.sigma_diff, self.rho_diff
+            )
+            if self._user_ewma_thresh_diff is None:
+                self.ewma_thresh_diff = self._calibrate_ewma_threshold(
+                    df_seqs,
+                    self.mu_diff,
+                    self.sigma_diff,
+                    self.rho_diff,
+                    sigma_between=self.sigma_between_diff,
+                    sigma_within=self.sigma_within_diff,
+                    ewma_floor=self.ewma_floor_diff,
+                )
         self.reset()
         return self
 
     def update(self, r_cm: float, r_diff: float) -> Dict[str, Any]:
-        """Advance CUSUM statistics by one step and return alarm/freeze decision."""
-        z_cm = (float(r_cm) - self.mu_cm) / self.sigma_cm
-        z_diff = (float(r_diff) - self.mu_diff) / self.sigma_diff
+        """Advance dual-timescale AR(1)-prewhitened CUSUM + EWMA statistics by one step."""
+        raw_cm = float(r_cm) - self.mu_cm
+        raw_diff = float(r_diff) - self.mu_diff
+
+        e_cm, self._base_sum_cm, self._base_hat_cm = self._causal_eb_baseline_step(
+            raw_cm,
+            self._base_sum_cm,
+            self._base_hat_cm,
+            self.step_count,
+            self.sigma_between_cm,
+            self.sigma_within_cm,
+        )
+        e_diff, self._base_sum_diff, self._base_hat_diff = self._causal_eb_baseline_step(
+            raw_diff,
+            self._base_sum_diff,
+            self._base_hat_diff,
+            self.step_count,
+            self.sigma_between_diff,
+            self.sigma_within_diff,
+        )
+
+        if self.ar1_prewhiten:
+            if self._prev_e_cm is None:
+                scale0_cm = math.sqrt(max(1.0 - self.rho_cm * self.rho_cm, 1.0e-6))
+                scale0_df = math.sqrt(max(1.0 - self.rho_diff * self.rho_diff, 1.0e-6))
+                tilde_cm = scale0_cm * e_cm
+                tilde_diff = scale0_df * e_diff
+            else:
+                tilde_cm = e_cm - self.rho_cm * self._prev_e_cm
+                tilde_diff = e_diff - self.rho_diff * float(self._prev_e_diff or 0.0)
+        else:
+            tilde_cm = e_cm
+            tilde_diff = e_diff
+
+        self._prev_e_cm = e_cm
+        self._prev_e_diff = e_diff
+
+        z_cm = tilde_cm / self.sigma_cm
+        z_diff = tilde_diff / self.sigma_diff
+        if self.z_clip is not None:
+            z_cm = max(-self.z_clip, min(self.z_clip, z_cm))
+            z_diff = max(-self.z_clip, min(self.z_clip, z_diff))
 
         self.S_cm_pos = max(0.0, self.S_cm_pos + z_cm - self.k_slack)
         self.S_cm_neg = max(0.0, self.S_cm_neg - z_cm - self.k_slack)
@@ -426,20 +737,36 @@ class TwoLayerCUSUM:
 
         cm_now = max(self.S_cm_pos, self.S_cm_neg) > self.h_cm
         diff_now = max(self.S_diff_pos, self.S_diff_neg) > self.h_diff
-        self.cm_alarm = self.cm_alarm or cm_now
-        self.diff_alarm = self.diff_alarm or diff_now
+
+        if self.enable_ewma:
+            lam = self.ewma_lambda
+            self.ewma_cm = lam * e_cm + (1.0 - lam) * self.ewma_cm
+            self.ewma_diff = lam * e_diff + (1.0 - lam) * self.ewma_diff
+            ewma_cm_now = abs(self.ewma_cm) > self.ewma_thresh_cm
+            ewma_diff_now = abs(self.ewma_diff) > self.ewma_thresh_diff
+            self.ewma_cm_alarm = self.ewma_cm_alarm or ewma_cm_now
+            self.ewma_diff_alarm = self.ewma_diff_alarm or ewma_diff_now
+
+        self.cm_alarm = self.cm_alarm or cm_now or self.ewma_cm_alarm
+        self.diff_alarm = self.diff_alarm or diff_now or self.ewma_diff_alarm
         self.freeze_mhe = self.cm_alarm or self.diff_alarm
         if self.freeze_mhe and self.first_alarm_step is None:
             self.first_alarm_step = int(self.step_count)
 
         out = {
             "step": int(self.step_count),
+            "e_tilde_cm": float(tilde_cm),
+            "e_tilde_diff": float(tilde_diff),
             "z_cm": float(z_cm),
             "z_diff": float(z_diff),
             "S_cm_pos": float(self.S_cm_pos),
             "S_cm_neg": float(self.S_cm_neg),
             "S_diff_pos": float(self.S_diff_pos),
             "S_diff_neg": float(self.S_diff_neg),
+            "ewma_cm": float(self.ewma_cm),
+            "ewma_diff": float(self.ewma_diff),
+            "ewma_cm_alarm": bool(self.ewma_cm_alarm),
+            "ewma_diff_alarm": bool(self.ewma_diff_alarm),
             "cm_alarm": bool(self.cm_alarm),
             "diff_alarm": bool(self.diff_alarm),
             "freeze_mhe": bool(self.freeze_mhe),
@@ -457,18 +784,26 @@ class TwoLayerCUSUM:
         steps: List[Dict[str, Any]] = []
         max_s_cm = 0.0
         max_s_diff = 0.0
+        max_ewma_cm = 0.0
+        max_ewma_diff = 0.0
         for r_c, r_d in zip(r_cm_seq, r_diff_seq):
             rec = self.update(float(r_c), float(r_d))
             max_s_cm = max(max_s_cm, rec["S_cm_pos"], rec["S_cm_neg"])
             max_s_diff = max(max_s_diff, rec["S_diff_pos"], rec["S_diff_neg"])
+            max_ewma_cm = max(max_ewma_cm, abs(rec["ewma_cm"]))
+            max_ewma_diff = max(max_ewma_diff, abs(rec["ewma_diff"]))
             steps.append(rec)
         return {
             "cm_alarm": bool(self.cm_alarm),
             "diff_alarm": bool(self.diff_alarm),
+            "ewma_cm_alarm": bool(self.ewma_cm_alarm),
+            "ewma_diff_alarm": bool(self.ewma_diff_alarm),
             "freeze_mhe": bool(self.freeze_mhe),
             "first_alarm_step": self.first_alarm_step,
             "max_S_cm": float(max_s_cm),
             "max_S_diff": float(max_s_diff),
+            "max_ewma_cm": float(max_ewma_cm),
+            "max_ewma_diff": float(max_ewma_diff),
             "n_steps": int(len(steps)),
         }
 
@@ -866,8 +1201,16 @@ def run_mhe_and_anomaly_benchmark(
     max_scenarios: Optional[int] = None,
     gate_c4_baselines: Optional[Mapping[str, Any]] = None,
     model_name: Optional[str] = None,
+    calibrator_method: str = "M6_iukf",
+    fallback_method: str = "M5",
 ) -> Dict[str, Any]:
-    """Run strictly-causal rolling-horizon L-BFGS MHE & Two-Layer CUSUM fault-isolation benchmark."""
+    """Run strictly-causal rolling-horizon online MHE (``M6_iukf`` default, ``M5`` fallback) & dual-timescale CUSUM benchmark."""
+    from .calibration_bench.calibrators import (
+        DEFAULT_PRIOR_COV_DIAG,
+        build_calibrator,
+        normalize_method_id,
+    )
+
     proj_dir = Path(projection_dir)
     raw_model = unwrap_model(model)
     base_arch = str(
@@ -881,6 +1224,9 @@ def run_mhe_and_anomaly_benchmark(
         if gate_c4_baselines is not None
         else load_gate_c4_baselines(proj_dir)
     )
+
+    eff_method = normalize_method_id(calibrator_method)
+    eff_fallback = normalize_method_id(fallback_method) if fallback_method else None
 
     evaluator = OnlineMHEEvaluator(
         model=raw_model,
@@ -896,26 +1242,127 @@ def run_mhe_and_anomaly_benchmark(
         window_hours=int(window_hours),
         max_iter=int(max_iter),
     )
+
+    pvt_table = getattr(raw_model, "pvt_table", None)
+    primary_cal = None
+    fallback_cal = None
+    if eff_method != "M0":
+        prim_kw: Dict[str, Any] = {"window_hours": int(window_hours)}
+        if eff_method not in ("M6", "M6_huber", "M6_iukf"):
+            prim_kw["max_iter"] = int(max_iter)
+        primary_cal = build_calibrator(
+            eff_method, raw_model, normalizer, device, pvt_table=pvt_table, **prim_kw
+        )
+        if eff_fallback and eff_fallback != eff_method:
+            fb_kw: Dict[str, Any] = {"window_hours": int(window_hours)}
+            if eff_fallback not in ("M6", "M6_huber", "M6_iukf"):
+                fb_kw["max_iter"] = min(int(max_iter), 10)
+            fallback_cal = build_calibrator(
+                eff_fallback, raw_model, normalizer, device, pvt_table=pvt_table, **fb_kw
+            )
+
+    calibrator_name = (
+        primary_cal.name if primary_cal is not None else "lbfgs_baseline"
+    )
     prior_np = np.asarray(THETA_PRIOR_MEAN, dtype=np.float32)
+    prior_f64 = np.asarray(THETA_PRIOR_MEAN, dtype=np.float64)
+    cov_prior_f64 = np.diag(np.asarray(DEFAULT_PRIOR_COV_DIAG, dtype=np.float64))
 
     split_summaries: Dict[str, Any] = {}
     metrics_by_split: Dict[str, Dict[str, Any]] = {}
     prediction_records: List[Dict[str, Any]] = []
     fault_probe_candidate: Optional[Dict[str, Any]] = None
+    all_healthy_cm_seqs: List[np.ndarray] = []
+    all_healthy_df_seqs: List[np.ndarray] = []
 
-    print("=" * 78)
+    print("=" * 78, flush=True)
     print(
-        f" FROZEN-SURROGATE EXCITATION-AWARE MHE ({mhe_model_name}) | "
-        f"W={window_hours}h | L-BFGS max_iter={max_iter}"
+        f" FROZEN-SURROGATE ONLINE CALIBRATION ({mhe_model_name}) | "
+        f"method={eff_method} ({calibrator_name}, fallback={eff_fallback}) | W={window_hours}h",
+        flush=True,
     )
-    print("=" * 78)
+    print("=" * 78, flush=True)
+
+    def _run_one_update(
+        *,
+        x_hist: torch.Tensor,
+        p0_ends: torch.Tensor,
+        u_fut: torch.Tensor,
+        p_obs: torch.Tensor,
+        a_tau_val: float,
+        theta_prev: np.ndarray,
+        is_cold: bool,
+        w_h: int,
+    ) -> Dict[str, Any]:
+        if primary_cal is None:
+            return evaluator.estimate(
+                X_hist=x_hist,
+                P_0_ends=p0_ends,
+                U_fut=u_fut,
+                P_obs=p_obs,
+                a_tau=a_tau_val,
+                theta_init=prior_np if is_cold else theta_prev,
+                theta_prior=prior_np,
+                max_iter=int(max_iter),
+                window_hours=int(w_h),
+            )
+        step_res = primary_cal.update(
+            x_hist,
+            p0_ends,
+            u_fut,
+            p_obs,
+            float(a_tau_val),
+            is_cold_start=bool(is_cold),
+        )
+        used_fb = False
+        if (
+            fallback_cal is not None
+            and ((not step_res.converged) or (not bool(np.all(np.isfinite(step_res.theta_hat)))))
+        ):
+            step_res = fallback_cal.update(
+                x_hist,
+                p0_ends,
+                u_fut,
+                p_obs,
+                float(a_tau_val),
+                is_cold_start=bool(is_cold),
+            )
+            used_fb = True
+            primary_cal.theta_curr = step_res.theta_hat.copy()
+            primary_cal.cov_curr = step_res.theta_cov.copy()
+        elif fallback_cal is not None:
+            fallback_cal.theta_curr = step_res.theta_hat.copy()
+            fallback_cal.cov_curr = step_res.theta_cov.copy()
+
+        return {
+            "theta_hat": np.asarray(step_res.theta_hat, dtype=np.float32).reshape(3),
+            "latency_ms": float(step_res.wall_ms),
+            "n_iters": int(step_res.n_iter),
+            "innovations_cm": (
+                np.asarray(step_res.innovations_cm, dtype=np.float32)
+                if step_res.innovations_cm is not None
+                else np.zeros((int(w_h),), dtype=np.float32)
+            ),
+            "innovations_diff": (
+                np.asarray(step_res.innovations_diff, dtype=np.float32)
+                if step_res.innovations_diff is not None
+                else np.zeros((int(w_h),), dtype=np.float32)
+            ),
+            "used_fallback": bool(used_fb),
+        }
 
     for sp in mhe_splits:
+        sp_mhe_t0 = time.perf_counter()
         grouped = _load_split_windows_grouped_by_scenario(
             proj_dir, sp, max_scenarios=max_scenarios
         )
         if not grouped:
             continue
+        n_scen_tot = len(grouped)
+        print(
+            f"[MHE {sp}] Running online {eff_method} ({calibrator_name}) across {n_scen_tot} scenario(s)...",
+            flush=True,
+        )
 
         final_errs: List[np.ndarray] = []
         all_errs: List[np.ndarray] = []
@@ -924,6 +1371,7 @@ def run_mhe_and_anomaly_benchmark(
         warm_lat_ms: List[float] = []
         cold_iters: List[int] = []
         warm_iters: List[int] = []
+        n_fallbacks = 0
 
         p_pred_sp: List[np.ndarray] = []
         p_true_sp: List[np.ndarray] = []
@@ -931,12 +1379,16 @@ def run_mhe_and_anomaly_benchmark(
         lp_true_sp: List[np.ndarray] = []
         wc_sp: List[str] = []
 
-        for sid, origins in grouped.items():
+        for scen_idx, (sid, origins) in enumerate(grouped.items(), start=1):
             theta_true = origins[0]["theta"].numpy().astype(np.float32)
             theta_curr = prior_np.copy()
             theta_traj: List[np.ndarray] = []
             times_h: List[float] = []
             did_cold_start = False
+            if primary_cal is not None:
+                primary_cal.reset(prior_f64, cov_prior_f64)
+            if fallback_cal is not None:
+                fallback_cal.reset(prior_f64, cov_prior_f64)
 
             for k, win_k in enumerate(origins):
                 t0_k = int(win_k["t0_s"])
@@ -959,25 +1411,29 @@ def run_mhe_and_anomaly_benchmark(
                     a_tau_past = max(float(origins[m]["a_tau"]) for m in range(anc_idx, k + 1))
 
                     is_cold = not did_cold_start
-                    est = evaluator.estimate(
-                        X_hist=win_anc["X_hist"],
-                        P_0_ends=win_anc["P_0_ends"],
-                        U_fut=win_anc["U_fut"],
-                        P_obs=p_obs_past,
-                        a_tau=a_tau_past,
-                        theta_init=prior_np if is_cold else theta_curr,
-                        theta_prior=prior_np,
-                        max_iter=int(max_iter),
-                        window_hours=anc_h,
+                    est = _run_one_update(
+                        x_hist=win_anc["X_hist"],
+                        p0_ends=win_anc["P_0_ends"],
+                        u_fut=win_anc["U_fut"],
+                        p_obs=p_obs_past,
+                        a_tau_val=a_tau_past,
+                        theta_prev=theta_curr,
+                        is_cold=is_cold,
+                        w_h=anc_h,
                     )
                     theta_curr = est["theta_hat"]
                     did_cold_start = True
+                    if est.get("used_fallback"):
+                        n_fallbacks += 1
                     if is_cold:
                         cold_lat_ms.append(est["latency_ms"])
                         cold_iters.append(est["n_iters"])
                     else:
                         warm_lat_ms.append(est["latency_ms"])
                         warm_iters.append(est["n_iters"])
+
+                    all_healthy_cm_seqs.append(np.asarray(est["innovations_cm"], dtype=np.float64))
+                    all_healthy_df_seqs.append(np.asarray(est["innovations_diff"], dtype=np.float64))
 
                     cand_score = (anc_h, a_tau_past)
                     if fault_probe_candidate is None or cand_score > fault_probe_candidate["score"]:
@@ -998,21 +1454,24 @@ def run_mhe_and_anomaly_benchmark(
                     h_fb = min(int(window_hours), int(win_k["P_ends_fut"].shape[0]))
                     noise = _deterministic_scada_p_noise(sid, t0_k, (h_fb, 2), sigma_p_bar=0.03)
                     p_obs_fb = win_k["P_ends_fut"][:h_fb, :] + torch.from_numpy(noise)
-                    est = evaluator.estimate(
-                        X_hist=win_k["X_hist"],
-                        P_0_ends=win_k["P_0_ends"],
-                        U_fut=win_k["U_fut"],
-                        P_obs=p_obs_fb,
-                        a_tau=float(win_k["a_tau"]),
-                        theta_init=prior_np,
-                        theta_prior=prior_np,
-                        max_iter=int(max_iter),
-                        window_hours=h_fb,
+                    est = _run_one_update(
+                        x_hist=win_k["X_hist"],
+                        p0_ends=win_k["P_0_ends"],
+                        u_fut=win_k["U_fut"],
+                        p_obs=p_obs_fb,
+                        a_tau_val=float(win_k["a_tau"]),
+                        theta_prev=prior_np,
+                        is_cold=True,
+                        w_h=h_fb,
                     )
                     theta_curr = est["theta_hat"]
                     did_cold_start = True
+                    if est.get("used_fallback"):
+                        n_fallbacks += 1
                     cold_lat_ms.append(est["latency_ms"])
                     cold_iters.append(est["n_iters"])
+                    all_healthy_cm_seqs.append(np.asarray(est["innovations_cm"], dtype=np.float64))
+                    all_healthy_df_seqs.append(np.asarray(est["innovations_diff"], dtype=np.float64))
                     if fault_probe_candidate is None:
                         fault_probe_candidate = {
                             "score": (h_fb, float(win_k["a_tau"])),
@@ -1061,6 +1520,16 @@ def run_mhe_and_anomaly_benchmark(
                     times_h, np.stack(theta_traj, axis=0), theta_true, prior_np
                 )
             )
+            if scen_idx == 1 or scen_idx % 10 == 0 or scen_idx == n_scen_tot:
+                cur_err_mat = np.stack(final_errs, axis=0).astype(np.float64)
+                print(
+                    f"[MHE {sp}] scenario {scen_idx:03d}/{n_scen_tot:03d} | "
+                    f"alpha_mae={float(np.mean(np.abs(cur_err_mat[:, 0]))):.4f}, "
+                    f"kc_mae={float(np.mean(np.abs(cur_err_mat[:, 1]))):.4f}, "
+                    f"drift_mae={float(np.mean(np.abs(cur_err_mat[:, 2]))):.3f} kg/s | "
+                    f"{time.perf_counter() - sp_mhe_t0:.1f}s",
+                    flush=True,
+                )
 
         final_err_mat = np.stack(final_errs, axis=0).astype(np.float64)
         all_err_mat = np.stack(all_errs, axis=0).astype(np.float64)
@@ -1109,6 +1578,9 @@ def run_mhe_and_anomaly_benchmark(
                 "cold_start_mean": float(np.mean(cold_iters)) if cold_iters else 0.0,
                 "warm_start_mean": float(np.mean(warm_iters)) if warm_iters else 0.0,
             },
+            "calibrator_method": eff_method,
+            "calibrator_name": calibrator_name,
+            "fallback_count": int(n_fallbacks),
             "forecast_168h_rmse_bar": float(mhe_rmse) if mhe_rmse is not None else None,
             "causal_steady_weymouth_rmse_bar": float(weym_rmse) if weym_rmse is not None else None,
             "forecast_metrics": sp_fc_metrics,
@@ -1122,10 +1594,11 @@ def run_mhe_and_anomaly_benchmark(
             f"cold={split_summaries[sp]['latency_ms']['cold_start_mean']:.1f}ms | "
             f"warm={split_summaries[sp]['latency_ms']['warm_start_mean']:.1f}ms | "
             f"168h RMSE={mhe_rmse if mhe_rmse is not None else float('nan'):.4f} bar "
-            f"vs Weymouth={weym_rmse if weym_rmse is not None else float('nan'):.4f} bar"
+            f"vs Weymouth={weym_rmse if weym_rmse is not None else float('nan'):.4f} bar",
+            flush=True,
         )
 
-    # Synthetic Sensor-Fault Injection & Two-Layer CUSUM Freeze-and-Shadow Verification
+    # Synthetic Sensor-Fault Injection & AR(1)-Prewhitened Two-Layer CUSUM Verification
     anomaly_results: Dict[str, Any] = {}
     if fault_probe_candidate is not None:
         win_anc = fault_probe_candidate["win_anc"]
@@ -1136,10 +1609,17 @@ def run_mhe_and_anomaly_benchmark(
         theta_healthy = fault_probe_candidate["theta_healthy"]
         start_step = max(2, min(12, max(anc_h // 3, 2)))
 
-        cusum = TwoLayerCUSUM(k_slack=0.5, h_cm=5.0, h_diff=5.0).calibrate(
-            fault_probe_candidate["r_cm_healthy"],
-            fault_probe_candidate["r_diff_healthy"],
-            sigma_floor=0.05,
+        cusum = TwoLayerCUSUM(
+            k_slack=0.75,
+            h_cm=6.75,
+            h_diff=6.75,
+            ar1_prewhiten=True,
+            enable_ewma=True,
+            ewma_lambda=0.08,
+        ).calibrate(
+            all_healthy_cm_seqs if all_healthy_cm_seqs else fault_probe_candidate["r_cm_healthy"],
+            all_healthy_df_seqs if all_healthy_df_seqs else fault_probe_candidate["r_diff_healthy"],
+            sigma_floor=0.02,
         )
         healthy_mon = cusum.monitor_sequence(
             fault_probe_candidate["r_cm_healthy"],
@@ -1148,6 +1628,12 @@ def run_mhe_and_anomaly_benchmark(
         anomaly_results["probe_scenario_id"] = fault_probe_candidate["scenario_id"]
         anomaly_results["probe_split"] = fault_probe_candidate["split"]
         anomaly_results["start_step"] = int(start_step)
+        anomaly_results["cusum_ar1_rho"] = {
+            "rho_cm": float(cusum.rho_cm),
+            "rho_diff": float(cusum.rho_diff),
+            "sigma_cm": float(cusum.sigma_cm),
+            "sigma_diff": float(cusum.sigma_diff),
+        }
         anomaly_results["healthy_baseline"] = healthy_mon
         anomaly_results["faults"] = {}
 
@@ -1173,16 +1659,17 @@ def run_mhe_and_anomaly_benchmark(
 
             mon = cusum.monitor_sequence(r_cm_f, r_df_f)
 
-            shadow_est = evaluator.estimate(
-                X_hist=xh_f,
-                P_0_ends=win_anc["P_0_ends"],
-                U_fut=uf_f,
-                P_obs=po_f,
-                a_tau=a_tau_f,
-                theta_init=theta_healthy,
-                theta_prior=prior_np,
-                max_iter=int(max_iter),
-                window_hours=anc_h,
+            if primary_cal is not None:
+                primary_cal.reset(theta_healthy.astype(np.float64), cov_prior_f64)
+            shadow_est = _run_one_update(
+                x_hist=xh_f,
+                p0_ends=win_anc["P_0_ends"],
+                u_fut=uf_f,
+                p_obs=po_f,
+                a_tau_val=a_tau_f,
+                theta_prev=theta_healthy,
+                is_cold=False,
+                w_h=anc_h,
             )
             theta_shadow = shadow_est["theta_hat"]
             shadow_err_l2 = float(np.linalg.norm(theta_shadow - theta_true_f))
@@ -1205,6 +1692,9 @@ def run_mhe_and_anomaly_benchmark(
     return {
         "model_name": mhe_model_name,
         "base_model_name": base_arch,
+        "calibrator_method": eff_method,
+        "calibrator_name": calibrator_name,
+        "fallback_method": eff_fallback,
         "window_hours": int(window_hours),
         "max_iter": int(max_iter),
         "splits": split_summaries,
@@ -1494,6 +1984,11 @@ def build_and_export_eval_scorecard(
         mhe_compact = {
             "model_name": mhe_model,
             "base_model_name": base_model,
+            "calibrator_method": mhe_results.get("calibrator_method", "M6_iukf"),
+            "calibrator_name": mhe_results.get(
+                "calibrator_name", "ukf_iterated_huber_sigma_point"
+            ),
+            "fallback_method": mhe_results.get("fallback_method", "M5"),
             "window_hours": mhe_results.get("window_hours"),
             "max_iter": mhe_results.get("max_iter"),
             "splits": {
@@ -1505,12 +2000,14 @@ def build_and_export_eval_scorecard(
 
     run_id = str(config.get("RUN_ID") or config.get("STUDY_TAG") or base_model)
     scorecard_payload: Dict[str, Any] = {
-        "schema_version": "sml-eval-scorecard-v1.0",
-        "spec_id": "SPEC-KAGGLE-TRAIN-V1.0",
+        "schema_version": "sml-eval-scorecard-v2.3",
+        "spec_id": "SPEC-PIPETWIN-V2.3-FINAL",
         "created_utc": datetime.now(timezone.utc).isoformat(),
         "run_id": run_id,
         "active_arch": str(config.get("ACTIVE_ARCH", base_model)),
         "projection_tag": str(config.get("PROJECTION_TAG", "proj_1h_lh13_lf168_modal_scada")),
+        "eos_loss_mode": str(config.get("EOS_LOSS_MODE", "relative_m0")),
+        "eos_rel_tol": float(config.get("EOS_REL_TOL", 0.02)),
         "cadence_s": 3600,
         "models_exported": [
             m for m in (base_model, mhe_model if mhe_metrics else None) if m is not None
@@ -1545,6 +2042,44 @@ def _extract_weymouth_rmse(gate_c4: Mapping[str, Any], split: str) -> Optional[f
     return float(val) if isinstance(val, (int, float)) and np.isfinite(float(val)) else None
 
 
+def _resolve_stage_b_fresh_start(
+    arch_norm: str,
+    *,
+    fresh_start: Optional[bool],
+    hparams: Optional[Mapping[str, Any]],
+    fallback_hparams_path: Optional[Union[str, Path]],
+) -> bool:
+    """Resolve Stage-B ``fresh_start`` priority: arg > env > explicit hparams > locked JSON > False."""
+    if fresh_start is not None:
+        return bool(fresh_start)
+    env_raw = os.environ.get("PIPETWIN_FRESH_START", "").strip().lower()
+    if env_raw:
+        return env_raw in ("1", "true", "yes", "on")
+    if isinstance(hparams, Mapping) and "fresh_start" in hparams:
+        return bool(hparams["fresh_start"])
+    if hparams is None:
+        candidates: List[Path] = []
+        if fallback_hparams_path is not None:
+            candidates.append(Path(fallback_hparams_path))
+        candidates.append(
+            Path(__file__).resolve().parent / "configs" / f"best_hparams_{arch_norm}.json"
+        )
+        for fp in candidates:
+            if fp.is_file():
+                try:
+                    doc = json.loads(fp.read_text(encoding="utf-8"))
+                    if isinstance(doc, Mapping):
+                        if "fresh_start" in doc:
+                            return bool(doc["fresh_start"])
+                        sub_hp = doc.get("hparams")
+                        if isinstance(sub_hp, Mapping) and "fresh_start" in sub_hp:
+                            return bool(sub_hp["fresh_start"])
+                except Exception:
+                    pass
+                break
+    return False
+
+
 def run_stage_b_kernel(
     arch: str,
     *,
@@ -1553,6 +2088,7 @@ def run_stage_b_kernel(
     projection_tag: Optional[str] = None,
     input_root: Optional[Union[str, Path]] = None,
     hparams: Optional[Mapping[str, Any]] = None,
+    fallback_hparams_path: Optional[Union[str, Path]] = None,
     stage_b_epochs: Optional[int] = None,
     patience: Optional[int] = None,
     e_start: Optional[int] = None,
@@ -1570,7 +2106,10 @@ def run_stage_b_kernel(
     mhe_window_hours: Optional[int] = None,
     mhe_max_iter: Optional[int] = None,
     mhe_max_scenarios: Optional[int] = None,
+    mhe_calibrator: Optional[str] = None,
     use_ddp: Optional[bool] = None,
+    ddp_world_size: Optional[int] = None,
+    fresh_start: Optional[bool] = None,
     allow_cpu_fallback: Optional[bool] = None,
     enable_mirror: Optional[bool] = None,
     enable_telemetry: Optional[bool] = None,
@@ -1631,6 +2170,12 @@ def run_stage_b_kernel(
         if enable_telemetry is not None
         else _env_bool("PIPETWIN_ENABLE_TELEMETRY", True)
     )
+    eff_fresh_start = _resolve_stage_b_fresh_start(
+        arch_norm,
+        fresh_start=fresh_start,
+        hparams=hparams,
+        fallback_hparams_path=fallback_hparams_path,
+    )
 
     watchdog = WatchdogTimer(max_hours=eff_max_hours, start_time=session_start)
     telemetry = TelemetryNotifier(enabled=eff_enable_telemetry)
@@ -1642,6 +2187,7 @@ def run_stage_b_kernel(
             input_root=eff_input_root,
             kernel_slug=eff_slug,
             enable_mirror=eff_enable_mirror,
+            fresh_start=eff_fresh_start,
         )
         mirror: ArtifactMirror = restore_info["mirror"]
 
@@ -1695,6 +2241,11 @@ def run_stage_b_kernel(
             if mhe_max_scenarios is not None
             else _env_opt_int("PIPETWIN_MHE_MAX_SCENARIOS", None)
         )
+        eff_mhe_calibrator = (
+            str(mhe_calibrator)
+            if mhe_calibrator is not None
+            else _env_str("PIPETWIN_MHE_CALIBRATOR", "M6_iukf")
+        )
         eff_tel_every = (
             int(telemetry_every_n_epochs)
             if telemetry_every_n_epochs is not None
@@ -1712,14 +2263,22 @@ def run_stage_b_kernel(
             "RUN_ID": _env_str("PIPETWIN_RUN_ID", f"{arch_norm}_{eff_proj_tag}"),
             "STAGE_B_EPOCHS": eff_epochs,
             "EARLY_STOP_PATIENCE": eff_patience,
-            "E_START": int(e_start) if e_start is not None else _env_int("PIPETWIN_E_START", 5),
-            "E_RAMP": int(e_ramp) if e_ramp is not None else _env_int("PIPETWIN_E_RAMP", 10),
             "BATCH_SIZE": eff_batch,
             "EVAL_BATCH_SIZE": eff_eval_batch,
             "NUM_WORKERS": eff_num_workers,
             "SEED": int(seed) if seed is not None else _env_int("PIPETWIN_SEED", DEFAULT_SEED),
             "MAX_SESSION_HOURS": eff_max_hours,
         }
+        if e_start is not None:
+            stage_cfg["E_START"] = int(e_start)
+        elif os.environ.get("PIPETWIN_E_START", "").strip():
+            stage_cfg["E_START"] = _env_int("PIPETWIN_E_START", 5)
+        if e_ramp is not None:
+            stage_cfg["E_RAMP"] = int(e_ramp)
+        elif os.environ.get("PIPETWIN_E_RAMP", "").strip():
+            stage_cfg["E_RAMP"] = _env_int("PIPETWIN_E_RAMP", 10)
+        if fallback_hparams_path is not None:
+            stage_cfg["FALLBACK_HPARAMS_PATH"] = str(fallback_hparams_path)
 
         device, amp_dtype, use_scaler = detect_device_and_amp(
             allow_cpu_fallback=eff_allow_cpu, prefer_fp16=True
@@ -1744,7 +2303,7 @@ def run_stage_b_kernel(
         # Inspect resumed checkpoint epoch for Session Start telemetry
         resumed_str = "fresh"
         last_ckpt = runs_dir / "checkpoint_last.pt"
-        if last_ckpt.is_file():
+        if not eff_fresh_start and last_ckpt.is_file():
             try:
                 ckpt_meta = torch.load(last_ckpt, map_location="cpu", weights_only=False)
                 prev_ep = int(ckpt_meta.get("epoch", 0))
@@ -1774,6 +2333,8 @@ def run_stage_b_kernel(
             amp_dtype=amp_dtype,
             use_scaler=use_scaler,
             use_ddp=use_ddp,
+            ddp_world_size=ddp_world_size,
+            fresh_start=eff_fresh_start,
             watchdog=watchdog,
             mirror=mirror,
             telemetry=telemetry,
@@ -1823,6 +2384,7 @@ def run_stage_b_kernel(
                 max_scenarios=eff_mhe_max_scen,
                 gate_c4_baselines=five_split_results.get("gate_c4_baselines"),
                 model_name=arch_norm,
+                calibrator_method=eff_mhe_calibrator,
             )
 
         records = collect_prediction_records(five_split_results, mhe_results=mhe_results)

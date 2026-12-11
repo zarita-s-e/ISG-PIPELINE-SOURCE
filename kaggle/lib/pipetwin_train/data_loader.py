@@ -328,6 +328,11 @@ def discover_projection_assets(
     if env_data:
         search_roots.append(Path(env_data))
     search_roots.append(eff_input_root / eff_slug)
+    datasets_dir = eff_input_root / "datasets"
+    if datasets_dir.is_dir():
+        for owner_slug in sorted(datasets_dir.glob(f"*/{eff_slug}")):
+            if owner_slug.is_dir():
+                search_roots.append(owner_slug)
 
     resolved_proj: Optional[Path] = None
     if projection_dir is not None:

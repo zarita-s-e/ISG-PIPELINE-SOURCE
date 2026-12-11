@@ -142,8 +142,10 @@ fi
 
 # Resolve Kaggle username when downloading (or printing dry-run download command)
 if [[ "${VERIFY_ONLY}" -eq 0 ]]; then
-    if [[ -z "${KAGGLE_USER}" && -f "${HOME}/.kaggle/kaggle.json" ]]; then
-        KAGGLE_USER="$("${PYTHON_BIN}" -c '
+    if [[ -z "${KAGGLE_USER}" ]]; then
+        for _kaggle_cfg in "${HOME}/.kaggle/kaggle.json" "${HOME}/.kaggle/credentials.json"; do
+            if [[ -f "${_kaggle_cfg}" ]]; then
+                KAGGLE_USER="$("${PYTHON_BIN}" -c '
 import json, pathlib, sys
 p = pathlib.Path(sys.argv[1])
 try:
@@ -151,15 +153,20 @@ try:
     print(str(data.get("username") or "").strip())
 except Exception:
     pass
-' "${HOME}/.kaggle/kaggle.json")"
+' "${_kaggle_cfg}")"
+                if [[ -n "${KAGGLE_USER}" ]]; then
+                    break
+                fi
+            fi
+        done
     fi
 
     if [[ -z "${KAGGLE_USER}" ]]; then
         if [[ "${DRY_RUN}" -eq 1 ]]; then
             KAGGLE_USER="dryrun-user"
-            echo "[DRY-RUN] No --user / KAGGLE_USERNAME / ~/.kaggle/kaggle.json found; using '${KAGGLE_USER}'."
+            echo "[DRY-RUN] No --user / KAGGLE_USERNAME / ~/.kaggle/{kaggle,credentials}.json found; using '${KAGGLE_USER}'."
         else
-            echo "[ERROR] Kaggle username is required. Pass --user <kaggle_username>, set KAGGLE_USERNAME, or configure ~/.kaggle/kaggle.json." >&2
+            echo "[ERROR] Kaggle username is required. Pass --user <kaggle_username>, set KAGGLE_USERNAME, or configure ~/.kaggle/kaggle.json (or ~/.kaggle/credentials.json)." >&2
             exit 2
         fi
     fi
@@ -168,12 +175,23 @@ except Exception:
     if [[ -z "${KAGGLE_BIN}" ]]; then
         if command -v kaggle >/dev/null 2>&1; then
             KAGGLE_BIN="$(command -v kaggle)"
-        elif [[ -x "${REPO_ROOT}/venv/bin/kaggle" ]]; then
+        elif [[ -f "${REPO_ROOT}/venv/bin/kaggle" && -x "${REPO_ROOT}/venv/bin/kaggle" ]]; then
             KAGGLE_BIN="${REPO_ROOT}/venv/bin/kaggle"
         else
             KAGGLE_BIN="kaggle"
         fi
     fi
+
+    _kaggle_bin_available() {
+        local bin="$1"
+        if [[ "${bin}" == */* ]]; then
+            [[ -f "${bin}" && -x "${bin}" ]]
+        else
+            local resolved=""
+            resolved="$(command -v "${bin}" 2>/dev/null || true)"
+            [[ -n "${resolved}" && -f "${resolved}" && -x "${resolved}" ]]
+        fi
+    }
 
     if [[ "${DRY_RUN}" -eq 1 ]]; then
         echo "[DRY-RUN] Planned Kaggle kernel output download:"
@@ -183,8 +201,8 @@ except Exception:
         exit 0
     fi
 
-    if ! command -v "${KAGGLE_BIN}" >/dev/null 2>&1 && [[ ! -x "${KAGGLE_BIN}" ]]; then
-        echo "[ERROR] Kaggle CLI not found ('${KAGGLE_BIN}'). Install with: ./venv/bin/pip install kaggle" >&2
+    if ! _kaggle_bin_available "${KAGGLE_BIN}"; then
+        echo "[ERROR] Kaggle CLI not found ('${KAGGLE_BIN}'). Install with: ./venv/bin/python -m pip install kaggle" >&2
         exit 2
     fi
 
@@ -202,9 +220,9 @@ except Exception:
 fi
 
 # ------------------------------------------------------------------------------
-# Validate predictions_eval.parquet Schema via PyArrow & Summarize Scorecard
+# Validate predictions_eval.parquet / master_predictions.parquet Schema via PyArrow & Summarize Scorecard
 # ------------------------------------------------------------------------------
-echo "[VERIFY] Validating predictions_eval.parquet at ${DEST_PATH}..."
+echo "[VERIFY] Validating evaluation predictions parquet at ${DEST_PATH}..."
 "${PYTHON_BIN}" - "${DEST_PATH}" <<'PY'
 from __future__ import annotations
 
@@ -234,18 +252,26 @@ search_root: Path = target.parent if target.is_file() else target
 if target.is_file():
     parquet_path = target
 elif target.is_dir():
-    for rel in ("predictions_eval.parquet", "runs/predictions_eval.parquet"):
+    for rel in (
+        "predictions_eval.parquet",
+        "runs/predictions_eval.parquet",
+        "master_predictions.parquet",
+        "runs/final_benchmark/master_predictions.parquet",
+        "final_benchmark/master_predictions.parquet",
+    ):
         cand = target / rel
         if cand.is_file():
             parquet_path = cand
             break
     if parquet_path is None:
-        matches = sorted(target.rglob("predictions_eval.parquet"))
-        if matches:
-            parquet_path = matches[0]
+        for pat in ("predictions_eval.parquet", "master_predictions.parquet"):
+            matches = sorted(target.rglob(pat))
+            if matches:
+                parquet_path = matches[0]
+                break
 
 if parquet_path is None or not parquet_path.is_file():
-    print(f"[ERROR] predictions_eval.parquet not found under: {target}", file=sys.stderr)
+    print(f"[ERROR] predictions_eval.parquet / master_predictions.parquet not found under: {target}", file=sys.stderr)
     raise SystemExit(1)
 
 pf = pq.ParquetFile(parquet_path, memory_map=False)
@@ -288,42 +314,82 @@ print(f"         P_ends_pred   : shape[0]={p_first.shape}, finite=True")
 print(f"         linepack_pred : shape[0]={lp_first.shape}, finite=True")
 print(f"         columns (10/10 required): {', '.join(REQUIRED_COLUMNS)}")
 
-# Optional eval_scorecard.json summary
+# Optional eval_scorecard.json / master_scorecard.json summary
 scorecard_candidates = [
     parquet_path.parent / "eval_scorecard.json",
     search_root / "eval_scorecard.json",
     search_root / "runs" / "eval_scorecard.json",
+    parquet_path.parent / "master_scorecard.json",
+    search_root / "master_scorecard.json",
+    search_root / "runs" / "final_benchmark" / "master_scorecard.json",
 ]
 scorecard_path = next((p for p in scorecard_candidates if p.is_file()), None)
 if scorecard_path is not None:
     try:
         sc = json.loads(scorecard_path.read_text(encoding="utf-8"))
         print(f"[SCORECARD] Found {scorecard_path}:")
-        arch = sc.get("active_arch") or sc.get("arch") or sc.get("model_name") or "unknown"
-        models_exp = sc.get("models_exported") or []
-        print(f"            model/arch : {arch}" + (f" (exported: {', '.join(models_exp)})" if models_exp else ""))
-        splits_block = sc.get("splits") or sc.get("eval_splits") or {}
-        if isinstance(splits_block, dict) and splits_block:
-            for sp_name, sp_vals in splits_block.items():
-                if not isinstance(sp_vals, dict):
-                    continue
-                baselines = sp_vals.get("baselines")
-                if isinstance(baselines, dict) and baselines:
-                    target_models = [m for m in models_exp if m in baselines]
-                    if not target_models:
-                        target_models = [m for m in (arch, f"{arch}_mhe") if m in baselines]
-                    if not target_models:
-                        target_models = [m for m in baselines if m not in ("persistence", "causal_steady_weymouth", "damped_linear_extrap")]
-                    weym_rmse = (
-                        (baselines.get("causal_steady_weymouth") or {})
-                        .get("overall", {})
-                        .get("rmse_bar")
-                    )
-                    for m_key in target_models:
-                        overall = (baselines.get(m_key) or {}).get("overall") or {}
-                        rmse = overall.get("rmse_bar")
-                        mae = overall.get("mae_bar")
-                        lp = overall.get("linepack_rmse_t")
+        if isinstance(sc.get("architectures"), dict) and sc["architectures"]:
+            archs_eval = sc.get("architectures_evaluated") or list(sc["architectures"].keys())
+            print(f"            multi-arch : {', '.join(str(a) for a in archs_eval)}")
+            for a_key in archs_eval:
+                a_doc = sc["architectures"].get(a_key) or {}
+                fs = a_doc.get("five_split") or {}
+                test_ov = (fs.get("test") or {}).get("overall") if isinstance((fs.get("test") or {}).get("overall"), dict) else (fs.get("test") or {})
+                rmse = test_ov.get("rmse_bar") if isinstance(test_ov, dict) else None
+                lp = test_ov.get("linepack_rmse_t") if isinstance(test_ov, dict) else None
+                diag = a_doc.get("diagnostics") or {}
+                eta_d = diag.get("eta_drift")
+                parts = []
+                if rmse is not None:
+                    parts.append(f"test_RMSE={float(rmse):.4f} bar")
+                if lp is not None:
+                    parts.append(f"LP={float(lp):.1f} t")
+                if eta_d is not None:
+                    parts.append(f"eta_drift={float(eta_d):.3f}")
+                if parts:
+                    print(f"            {a_key:16s}: " + " | ".join(parts))
+        else:
+            arch = sc.get("active_arch") or sc.get("arch") or sc.get("model_name") or "unknown"
+            models_exp = sc.get("models_exported") or []
+            print(f"            model/arch : {arch}" + (f" (exported: {', '.join(models_exp)})" if models_exp else ""))
+            splits_block = sc.get("splits") or sc.get("eval_splits") or {}
+            if isinstance(splits_block, dict) and splits_block:
+                for sp_name, sp_vals in splits_block.items():
+                    if not isinstance(sp_vals, dict):
+                        continue
+                    baselines = sp_vals.get("baselines")
+                    if isinstance(baselines, dict) and baselines:
+                        target_models = [m for m in models_exp if m in baselines]
+                        if not target_models:
+                            target_models = [m for m in (arch, f"{arch}_mhe") if m in baselines]
+                        if not target_models:
+                            target_models = [m for m in baselines if m not in ("persistence", "causal_steady_weymouth", "damped_linear_extrap")]
+                        weym_rmse = (
+                            (baselines.get("causal_steady_weymouth") or {})
+                            .get("overall", {})
+                            .get("rmse_bar")
+                        )
+                        for m_key in target_models:
+                            overall = (baselines.get(m_key) or {}).get("overall") or {}
+                            rmse = overall.get("rmse_bar")
+                            mae = overall.get("mae_bar")
+                            lp = overall.get("linepack_rmse_t")
+                            parts = []
+                            if rmse is not None:
+                                parts.append(f"RMSE={float(rmse):.4f} bar")
+                            if mae is not None:
+                                parts.append(f"MAE={float(mae):.4f} bar")
+                            if lp is not None:
+                                parts.append(f"LP={float(lp):.1f} t")
+                            if weym_rmse is not None:
+                                parts.append(f"Weymouth={float(weym_rmse):.4f} bar")
+                            if parts:
+                                print(f"            {sp_name:28s} [{m_key:16s}]: " + " | ".join(parts))
+                    else:
+                        overall = sp_vals.get("overall") if isinstance(sp_vals.get("overall"), dict) else sp_vals
+                        rmse = overall.get("rmse_bar") or overall.get("p_rmse_bar")
+                        mae = overall.get("mae_bar") or overall.get("p_mae_bar")
+                        lp = overall.get("linepack_rmse_t") or overall.get("lp_rmse_t")
                         parts = []
                         if rmse is not None:
                             parts.append(f"RMSE={float(rmse):.4f} bar")
@@ -331,24 +397,8 @@ if scorecard_path is not None:
                             parts.append(f"MAE={float(mae):.4f} bar")
                         if lp is not None:
                             parts.append(f"LP={float(lp):.1f} t")
-                        if weym_rmse is not None:
-                            parts.append(f"Weymouth={float(weym_rmse):.4f} bar")
                         if parts:
-                            print(f"            {sp_name:28s} [{m_key:16s}]: " + " | ".join(parts))
-                else:
-                    overall = sp_vals.get("overall") if isinstance(sp_vals.get("overall"), dict) else sp_vals
-                    rmse = overall.get("rmse_bar") or overall.get("p_rmse_bar")
-                    mae = overall.get("mae_bar") or overall.get("p_mae_bar")
-                    lp = overall.get("linepack_rmse_t") or overall.get("lp_rmse_t")
-                    parts = []
-                    if rmse is not None:
-                        parts.append(f"RMSE={float(rmse):.4f} bar")
-                    if mae is not None:
-                        parts.append(f"MAE={float(mae):.4f} bar")
-                    if lp is not None:
-                        parts.append(f"LP={float(lp):.1f} t")
-                    if parts:
-                        print(f"            {sp_name:30s}: " + " | ".join(parts))
+                            print(f"            {sp_name:30s}: " + " | ".join(parts))
     except Exception as exc:
         print(f"[WARN] Could not parse {scorecard_path}: {exc}", file=sys.stderr)
 PY

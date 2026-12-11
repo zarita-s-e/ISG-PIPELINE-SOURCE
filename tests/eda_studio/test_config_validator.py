@@ -20,6 +20,7 @@ from eda_studio.cli import (
     ENV_PROJECTIONS_DIR,
     build_parser,
     build_streamlit_command,
+    default_streamlit_python,
     parse_app_context,
 )
 from eda_studio.config_schema import (
@@ -344,3 +345,30 @@ def test_cli_streamlit_command_and_context_parsing() -> None:
     assert ctx_from_cli["default_view"] == "pool-v4.1-pilot"
     ctx_from_env = parse_app_context(argv=[], environ=env_overrides)
     assert ctx_from_env == ctx_from_cli
+
+
+def test_cli_prefers_repo_venv_and_respects_override(tmp_path: Path) -> None:
+    """Verify `default_streamlit_python` auto-selects `<repo>/venv/bin/python` when Streamlit is installed."""
+    # Real repo root has ./venv/bin/python + ./venv/bin/streamlit
+    resolved = Path(default_streamlit_python(REPO_ROOT)).resolve()
+    expected_venv = (REPO_ROOT / "venv" / "bin" / "python").resolve()
+    if expected_venv.is_file() and (REPO_ROOT / "venv" / "bin" / "streamlit").is_file():
+        assert resolved == expected_venv
+
+    # Synthetic repo without venv falls back cleanly to sys.executable
+    assert default_streamlit_python(tmp_path) == str(sys.executable)
+
+    # Synthetic repo with executable venv/bin/python + venv/bin/streamlit is selected
+    fake_bin = tmp_path / "venv" / "bin"
+    fake_bin.mkdir(parents=True)
+    fake_py = fake_bin / "python"
+    fake_st = fake_bin / "streamlit"
+    fake_py.write_text("#!/bin/sh\n", encoding="utf-8")
+    fake_st.write_text("#!/bin/sh\n", encoding="utf-8")
+    fake_py.chmod(0o755)
+    assert Path(default_streamlit_python(tmp_path)) == fake_py
+
+    # Explicit python_executable override is always honored
+    args = build_parser().parse_args([])
+    cmd_override, _ = build_streamlit_command(args, python_executable="/custom/bin/python")
+    assert cmd_override[0] == "/custom/bin/python"

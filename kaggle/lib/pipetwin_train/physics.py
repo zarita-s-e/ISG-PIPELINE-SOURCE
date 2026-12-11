@@ -387,6 +387,81 @@ def warmup_alpha(epoch: int, e_start: int = 5, e_ramp: int = 10) -> float:
     return float(min(max(raw, 0.0), 1.0))
 
 
+DEFAULT_EOS_LOSS_MODE: str = "relative_m0"
+DEFAULT_EOS_REL_TOL: float = 0.02
+DEFAULT_EOS_M_FLOOR_KG: float = 1.0e5
+DEFAULT_L_GRAD_MASK_MODE: str = "per_timestep_future_calm"
+DEFAULT_L_GRAD_FLOW_TOL_KG_S: float = 0.25
+
+
+def compute_future_calm_mask(
+    X_hist: torch.Tensor,
+    U_fut: torch.Tensor,
+    a_tau: torch.Tensor,
+    eps_drift: Optional[torch.Tensor] = None,
+    *,
+    steady_a_tau_thresh: float = 1.0e-12,
+    flow_tol_kg_s: float = DEFAULT_L_GRAD_FLOW_TOL_KG_S,
+) -> torch.Tensor:
+    """Compute per-timestep causal future-calm mask ``M_calm(b, tau)`` in ``{0.0, 1.0}``.
+
+    Fix 3 (`SPEC-SURROGATE-CALIB-V2.2` §2.3):
+    Using physical de-biased boundary flows ``(m_in_corr, m_out)`` over ``tau in {0, ..., L_F - 1}``
+    anchored to the calm lookback steady flow estimate from ``X_hist``:
+        d_in(b, tau)  = max_{0 <= s <= tau} |m_in_corr(b, s) - m_in_corr_0(b)|
+        d_out(b, tau) = max_{0 <= s <= tau} |m_out(b, s)     - m_out_0(b)|
+        M_calm(b, tau) = I[a_tau(b) <= steady_a_tau_thresh] * I[d_in < tol & d_out < tol]
+    """
+    device = U_fut.device
+    with torch.amp.autocast(device_type=device.type, enabled=False):
+        xh_f = X_hist.to(device=device, dtype=torch.float32)
+        uf_f = U_fut.to(device=device, dtype=torch.float32)
+        a_f = a_tau.to(device=device, dtype=torch.float64).reshape(-1)
+
+        m_in_fut = uf_f[..., 0]  # (B, L_F)
+        m_out_fut = uf_f[..., 2]  # (B, L_F)
+        # Lookback mean is the MVUE of the constant steady flow across calm X_hist,
+        # reducing single-point Virtual SCADA white noise by sqrt(L_H) while
+        # matching X_hist[:, -1] identically on clean steady histories.
+        m_in_0 = xh_f[..., 1].mean(dim=1, keepdim=True)  # (B, 1)
+        m_out_0 = xh_f[..., 4].mean(dim=1, keepdim=True)  # (B, 1)
+
+        if eps_drift is not None:
+            ed = eps_drift.to(device=device, dtype=torch.float32).reshape(-1, 1)
+            m_in_fut = m_in_fut - ed
+            m_in_0 = m_in_0 - ed
+
+        d_in = torch.cummax(torch.abs(m_in_fut - m_in_0), dim=1).values
+        d_out = torch.cummax(torch.abs(m_out_fut - m_out_0), dim=1).values
+
+        lookback_calm = (a_f <= float(steady_a_tau_thresh)).unsqueeze(1)  # (B, 1)
+        future_calm = (d_in < float(flow_tol_kg_s)) & (d_out < float(flow_tol_kg_s))
+        return (lookback_calm & future_calm).to(dtype=torch.float32)
+
+
+def compute_eos_loss_relative_m0(
+    linepack_pred_kg: torch.Tensor,
+    linepack_true_kg: torch.Tensor,
+    m0_eos_kg: torch.Tensor,
+    eos_rel_tol: float = DEFAULT_EOS_REL_TOL,
+    m_floor_kg: float = DEFAULT_EOS_M_FLOOR_KG,
+) -> torch.Tensor:
+    """Dimensionless relative-M0 EOS linepack loss (SPEC-KAGGLE-NEXT-V1.1 Option A).
+
+    Computes ``mean(((pred - true) / max(eos_rel_tol * m0_eos, m_floor_kg))^2)``
+    strictly in ``torch.float32`` with AMP disabled to guard against FP16 overflow
+    on physical O(2.15e7 kg) linepack magnitudes.
+    """
+    dev_type = linepack_pred_kg.device.type
+    with torch.amp.autocast(device_type=dev_type, enabled=False):
+        pred = linepack_pred_kg.float().squeeze(-1)
+        true = linepack_true_kg.float().squeeze(-1)
+        m0 = m0_eos_kg.float().reshape(-1, 1)
+        m_ref = torch.clamp(float(eos_rel_tol) * m0.abs(), min=float(m_floor_kg))
+        rel_err = (pred - true) / m_ref
+        return torch.mean(rel_err * rel_err)
+
+
 class PhysicsInformedLoss(nn.Module):
     """Five-term composite physics-informed surrogate objective:
 
@@ -395,6 +470,8 @@ class PhysicsInformedLoss(nn.Module):
                 + w4 * L_modal
 
     All thermodynamic & continuity terms execute strictly in float32 (AMP disabled).
+    Uses Option A dimensionless relative-M0 EOS scaling by default
+    (``eos_loss_mode="relative_m0"``, ``eos_rel_tol=0.02``, ``eos_m_floor_kg=1e5``).
     Second-order `L_grad` executes only when `step_idx % grad_every_n_steps == 0`
     on at most `max_grad_samples` steady windows per batch, scaled by `grad_every_n_steps`
     (4.0 by default) to preserve unbiased expected gradient magnitude while cutting autograd
@@ -407,7 +484,7 @@ class PhysicsInformedLoss(nn.Module):
         normalizer: PipelineNormalizer,
         w1: float = 1.0,
         w2: float = 0.25,
-        w3: float = 0.5,
+        w3: float = 0.08,
         w4: float = 1.0,
         w5: float = 0.1,
         e_start: int = 5,
@@ -418,9 +495,14 @@ class PhysicsInformedLoss(nn.Module):
         dt_s: float = 3600.0,
         mass_flow_scale_kg_s: float = 25.0,
         eos_rel_scale: float = 0.10,
+        eos_loss_mode: str = DEFAULT_EOS_LOSS_MODE,
+        eos_rel_tol: float = DEFAULT_EOS_REL_TOL,
+        eos_m_floor_kg: float = DEFAULT_EOS_M_FLOOR_KG,
         grad_num_probes: int = 2,
         grad_every_n_steps: int = 4,
         max_grad_samples: int = 32,
+        l_grad_mask_mode: str = DEFAULT_L_GRAD_MASK_MODE,
+        l_grad_flow_tol_kg_s: float = DEFAULT_L_GRAD_FLOW_TOL_KG_S,
     ) -> None:
         super().__init__()
         self.pvt_table = pvt_table
@@ -438,9 +520,25 @@ class PhysicsInformedLoss(nn.Module):
         self.dt_s = float(dt_s)
         self.mass_flow_scale_kg_s = float(mass_flow_scale_kg_s)
         self.eos_rel_scale = float(eos_rel_scale)
+        mode_norm = str(eos_loss_mode or DEFAULT_EOS_LOSS_MODE).strip().lower()
+        if mode_norm not in ("relative_m0", "legacy_rel_scale"):
+            raise ValueError(
+                f"Unsupported eos_loss_mode={eos_loss_mode!r}; expected 'relative_m0' or 'legacy_rel_scale'."
+            )
+        self.eos_loss_mode = mode_norm
+        self.eos_rel_tol = float(eos_rel_tol)
+        self.eos_m_floor_kg = float(eos_m_floor_kg)
         self.grad_num_probes = max(1, int(grad_num_probes))
         self.grad_every_n_steps = max(1, int(grad_every_n_steps))
         self.max_grad_samples = max(1, int(max_grad_samples))
+        mask_mode_norm = str(l_grad_mask_mode or DEFAULT_L_GRAD_MASK_MODE).strip().lower()
+        if mask_mode_norm not in ("per_timestep_future_calm", "lookback_only"):
+            raise ValueError(
+                f"Unsupported l_grad_mask_mode={l_grad_mask_mode!r}; "
+                "expected 'per_timestep_future_calm' or 'lookback_only'."
+            )
+        self.l_grad_mask_mode = mask_mode_norm
+        self.l_grad_flow_tol_kg_s = float(l_grad_flow_tol_kg_s)
 
     def forward(
         self,
@@ -496,16 +594,33 @@ class PhysicsInformedLoss(nn.Module):
             phys_grad_ctx = nullcontext() if alpha_w > 0.0 else torch.no_grad()
 
             with phys_grad_ctx:
-                # 3. L_eos: Differentiable GERG-2008 half-cell EOS linepack relative MSE vs ground-truth linepack_kg
+                # 3. L_eos: Differentiable GERG-2008 half-cell EOS linepack relative-M0 MSE (Option A)
                 t_in_fut = u_fut[..., 1]
                 t_out_fut = u_fut[..., 3]
                 t_nodes = self.pvt_table.compute_nodal_temperature(t_in_fut, t_out_fut)
                 m_eos_hat = self.pvt_table.compute_linepack_eos(
                     p_nodes_pred, t_in_fut, t_out_fut, k_c, t_nodes=t_nodes
                 )
-                lp_true_2d = lp_true[..., 0]
-                rel_eos = (m_eos_hat - lp_true_2d) / torch.clamp(lp_true_2d.abs(), min=1.0e5)
-                L_eos = torch.mean((rel_eos / self.eos_rel_scale) ** 2)
+                lp_true_2d = lp_true[..., 0] if lp_true.ndim == 3 else lp_true
+                if self.eos_loss_mode == "relative_m0":
+                    raw_m0 = batch.get("m0_eos")
+                    m0_eos_kg = (
+                        raw_m0.to(device=device, dtype=torch.float32)
+                        if raw_m0 is not None
+                        else lp_true_2d[:, 0:1]
+                    )
+                    L_eos = compute_eos_loss_relative_m0(
+                        m_eos_hat,
+                        lp_true_2d,
+                        m0_eos_kg,
+                        eos_rel_tol=self.eos_rel_tol,
+                        m_floor_kg=self.eos_m_floor_kg,
+                    )
+                else:
+                    rel_eos = (m_eos_hat - lp_true_2d) / torch.clamp(
+                        lp_true_2d.abs(), min=self.eos_m_floor_kg
+                    )
+                    L_eos = torch.mean((rel_eos / self.eos_rel_scale) ** 2)
 
                 # 4. L_mass: Finite-volume barotropic step continuity (meter-frame drift subtracted)
                 p_mid_pa = 0.5 * (p_nodes_pred[:, 1:, :] + p_nodes_pred[:, :-1, :]) * 1.0e5
@@ -520,7 +635,7 @@ class PhysicsInformedLoss(nn.Module):
                 net_flow_true = m_in_true - m_out_true
                 L_mass = torch.mean(((dm_dt_baro - net_flow_true) / self.mass_flow_scale_kg_s) ** 2)
 
-            # 5. L_grad: Subsampled steady-window (a_tau <= 1e-12) k_c isolation penalty
+            # 5. L_grad: Per-timestep causal future-calm k_c isolation penalty (Fix 3, v2.2)
             # Guarded BEFORE torch.nonzero() to avoid GPU-CPU sync stalls on inactive steps.
             L_grad = torch.zeros((), device=device, dtype=torch.float32)
             grad_step_active = (step_idx is None) or (int(step_idx) % self.grad_every_n_steps == 0)
@@ -532,9 +647,26 @@ class PhysicsInformedLoss(nn.Module):
                 and alpha_w > 0.0
                 and self.w5 > 0.0
             ):
-                steady_idx = torch.nonzero(
-                    a_tau <= self.steady_a_tau_thresh, as_tuple=False
-                ).squeeze(-1)
+                if self.l_grad_mask_mode == "per_timestep_future_calm":
+                    fut_calm_mask = compute_future_calm_mask(
+                        batch["X_hist"],
+                        u_fut,
+                        a_tau,
+                        eps_drift=eps_drift,
+                        steady_a_tau_thresh=self.steady_a_tau_thresh,
+                        flow_tol_kg_s=self.l_grad_flow_tol_kg_s,
+                    )  # (B, L_F)
+                    steady_idx = torch.nonzero(
+                        fut_calm_mask.sum(dim=1) >= 1.0, as_tuple=False
+                    ).squeeze(-1)
+                else:
+                    fut_calm_mask = (a_tau <= self.steady_a_tau_thresh).unsqueeze(1).expand(
+                        -1, u_fut.shape[1]
+                    ).to(device=device, dtype=torch.float32)
+                    steady_idx = torch.nonzero(
+                        a_tau <= self.steady_a_tau_thresh, as_tuple=False
+                    ).squeeze(-1)
+
                 if steady_idx.numel() > 0:
                     n_steady = int(steady_idx.numel())
                     n_sub = min(
@@ -551,6 +683,9 @@ class PhysicsInformedLoss(nn.Module):
                     u_sub = self.normalizer.norm_u_fut(
                         batch["U_fut"][sub_idx].to(device=device, dtype=torch.float32)
                     )
+                    mask_sub = fut_calm_mask[sub_idx].to(device=device, dtype=torch.float32)  # (n_sub, L_F)
+                    calm_denom = torch.clamp(mask_sub.sum(), min=1.0)
+
                     th_sub = theta_phys[sub_idx].detach().clone()
                     kc_sub = th_sub[:, 1].detach().clone().requires_grad_(True)
                     th_with_grad = torch.stack([th_sub[:, 0], kc_sub, th_sub[:, 2]], dim=-1)
@@ -562,19 +697,19 @@ class PhysicsInformedLoss(nn.Module):
                     with _double_backward_safe_context(device):
                         out_sub = raw_model(x_sub, p0_sub, u_sub, th_norm_sub)
                         p_ends_sub = out_sub["P_ends_fut"].float()
-                        n_out = float(p_ends_sub.shape[1] * p_ends_sub.shape[2])
+                        masked_p_ends = p_ends_sub * mask_sub.unsqueeze(-1)
                         grad_sq = torch.zeros((), device=device, dtype=torch.float32)
                         for _k_probe in range(self.grad_num_probes):
                             v_rad = torch.empty_like(p_ends_sub).bernoulli_(0.5).mul_(2.0).sub_(1.0)
                             (g_kc,) = torch.autograd.grad(
-                                outputs=(p_ends_sub * v_rad).sum(),
+                                outputs=(masked_p_ends * v_rad).sum(),
                                 inputs=(kc_sub,),
                                 create_graph=True,
                                 retain_graph=True,
                                 allow_unused=True,
                             )
                             if g_kc is not None:
-                                grad_sq = grad_sq + torch.mean((g_kc ** 2) / n_out)
+                                grad_sq = grad_sq + torch.sum(g_kc ** 2) / calm_denom
                         grad_scale = (
                             float(self.grad_every_n_steps) if step_idx is not None else 1.0
                         )
@@ -601,7 +736,14 @@ class PhysicsInformedLoss(nn.Module):
 
 
 __all__ = [
+    "DEFAULT_EOS_LOSS_MODE",
+    "DEFAULT_EOS_M_FLOOR_KG",
+    "DEFAULT_EOS_REL_TOL",
+    "DEFAULT_L_GRAD_FLOW_TOL_KG_S",
+    "DEFAULT_L_GRAD_MASK_MODE",
     "_double_backward_safe_context",
+    "compute_eos_loss_relative_m0",
+    "compute_future_calm_mask",
     "double_backward_safe_context",
     "TorchPVTTable",
     "verify_pvt_parity",

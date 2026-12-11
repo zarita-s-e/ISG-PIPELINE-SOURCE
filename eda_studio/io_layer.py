@@ -430,6 +430,70 @@ def _open_parquet_file_fast(path: Path) -> pq.ParquetFile:
     return pf
 
 
+def _wrap_parquet_read_error(
+    exc: OSError,
+    path: Union[str, Path],
+    pf: Optional[pq.ParquetFile] = None,
+) -> OSError:
+    """Enrich PyArrow Parquet version-mismatch errors with actionable diagnostics."""
+    msg = str(exc)
+    if "repetition level histogram" in msg.lower():
+        created_by = ""
+        if pf is not None:
+            try:
+                created_by = str(pf.metadata.created_by or "")
+            except Exception:
+                created_by = ""
+        writer_note = f" (written by {created_by!r})" if created_by else ""
+        venv_py = REPO_ROOT / "venv" / "bin" / "python"
+        launch_hint = (
+            "./venv/bin/python -m eda_studio.cli"
+            if venv_py.is_file()
+            else "a Python environment with pyarrow>=20.0.0"
+        )
+        return OSError(
+            f"{msg} while reading {path}{writer_note}. "
+            f"Active runtime uses pyarrow {pa.__version__} ({sys.executable}), which cannot read "
+            "Parquet size-statistics histograms written by pyarrow>=20. "
+            f"Launch EDA Studio via `{launch_hint}` or upgrade pyarrow>=20.0.0."
+        )
+    return exc
+
+
+def _read_parquet_table(
+    pf: pq.ParquetFile,
+    path: Union[str, Path],
+    *,
+    columns: Optional[Sequence[str]] = None,
+    use_threads: bool = False,
+) -> pa.Table:
+    """Read a ParquetFile table, wrapping PyArrow version-mismatch errors cleanly."""
+    try:
+        return pf.read(columns=columns, use_threads=use_threads)
+    except OSError as exc:
+        wrapped = _wrap_parquet_read_error(exc, path, pf)
+        if wrapped is not exc:
+            raise wrapped from exc
+        raise
+
+
+def _read_parquet_row_group(
+    pf: pq.ParquetFile,
+    path: Union[str, Path],
+    row_group_idx: int,
+    *,
+    columns: Optional[Sequence[str]] = None,
+) -> pa.Table:
+    """Read a single Parquet row group, wrapping PyArrow version-mismatch errors cleanly."""
+    try:
+        return pf.read_row_group(int(row_group_idx), columns=columns)
+    except OSError as exc:
+        wrapped = _wrap_parquet_read_error(exc, path, pf)
+        if wrapped is not exc:
+            raise wrapped from exc
+        raise
+
+
 def read_parquet_footer_metadata(parquet_path: Union[str, Path]) -> Dict[str, str]:
     """Read Parquet file & Arrow schema footer metadata without reading any row groups."""
     pf = _open_parquet_file_fast(Path(parquet_path).resolve())
@@ -805,7 +869,7 @@ def _read_manifest_parquet_fast(
     pf = pq.ParquetFile(mpath, memory_map=False)
     avail = list(pf.schema_arrow.names)
     cols = avail if include_scenario_meta_json else [c for c in avail if c != "scenario_meta_json"]
-    tbl = pf.read(columns=cols, use_threads=False)
+    tbl = _read_parquet_table(pf, mpath, columns=cols, use_threads=False)
     df = tbl.to_pandas()
     del tbl, pf
 
@@ -855,7 +919,8 @@ def _load_view_manifests_uncached(
 
         rpath = _find_rejection_ledger(cdir)
         if rpath is not None:
-            main_rej_dfs.append(pq.ParquetFile(rpath, memory_map=False).read(use_threads=False).to_pandas())
+            pf_rej = pq.ParquetFile(rpath, memory_map=False)
+            main_rej_dfs.append(_read_parquet_table(pf_rej, rpath, use_threads=False).to_pandas())
 
         card_path = cdir / "dataset_card.json"
         if card_path.is_file():
@@ -890,9 +955,8 @@ def _load_view_manifests_uncached(
 
         rpath = _find_rejection_ledger(odir)
         if rpath is not None:
-            ood_rejection_dfs[pname] = (
-                pq.ParquetFile(rpath, memory_map=False).read(use_threads=False).to_pandas()
-            )
+            pf_rej = pq.ParquetFile(rpath, memory_map=False)
+            ood_rejection_dfs[pname] = _read_parquet_table(pf_rej, rpath, use_threads=False).to_pandas()
 
     all_parts = [df for df in [manifest_df, *ood_manifests.values()] if len(df) > 0]
     all_manifest_df = (
@@ -1093,7 +1157,7 @@ def _read_scenario_trajectory_uncached(
         )
 
     cols = list(columns) if columns is not None else None
-    table = pf.read_row_group(rg_idx, columns=cols)
+    table = _read_parquet_row_group(pf, path, rg_idx, columns=cols)
 
     if expected_rows is not None and table.num_rows != int(expected_rows):
         raise ValueError(
@@ -1369,7 +1433,7 @@ def _build_window_catalog_uncached(
             rel_str = shard_path.relative_to(pdir).as_posix()
             abs_str = str(shard_path.resolve())
             for rg_idx in range(pf.metadata.num_row_groups):
-                tbl = pf.read_row_group(rg_idx, columns=avail_cols)
+                tbl = _read_parquet_row_group(pf, shard_path, rg_idx, columns=avail_cols)
                 if tbl.num_rows == 0:
                     continue
                 df_rg = tbl.to_pandas()
@@ -1566,7 +1630,7 @@ def _read_scenario_windows_uncached(
                 f"(expected {EXPECTED_PROJECTION_SCHEMA_ID!r})."
             )
 
-        rg_table = pf.read_row_group(int(rg_idx), columns=cols)
+        rg_table = _read_parquet_row_group(pf, abs_shard, int(rg_idx), columns=cols)
         local_indices = grp["row_in_group"].to_numpy(dtype=np.int32)
         sliced = rg_table.take(pa.array(local_indices, type=pa.int32()))
         windows.extend(_unpack_phase2_window_rows(sliced, footer_meta, str(split_name)))
@@ -2289,7 +2353,7 @@ def _read_single_eval_predictions_file(
         footer_meta = _decode_kv_metadata(pf.schema_arrow.metadata)
         footer_meta.update(_decode_kv_metadata(pf.metadata.metadata))
         scale = _pressure_scale_to_bar(footer_meta)
-        tbl = pf.read(use_threads=False)
+        tbl = _read_parquet_table(pf, file_path, use_threads=False)
         del pf
 
         col_names = set(tbl.column_names)
@@ -2608,7 +2672,11 @@ def load_external_surrogate_predictions(
     if file_path.suffix.lower() == ".parquet":
         pf = pq.ParquetFile(file_path, memory_map=False)
         if "mode_psi_pred" in pf.schema_arrow.names:
-            mode_psi_rows = pf.read(columns=["mode_psi_pred"], use_threads=False).column("mode_psi_pred").to_pylist()
+            mode_psi_rows = (
+                _read_parquet_table(pf, file_path, columns=["mode_psi_pred"], use_threads=False)
+                .column("mode_psi_pred")
+                .to_pylist()
+            )
     elif file_path.suffix.lower() == ".npz":
         with np.load(file_path, allow_pickle=True) as npz:
             if "mode_psi_pred" in npz.files:

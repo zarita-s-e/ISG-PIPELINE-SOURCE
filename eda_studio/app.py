@@ -5,6 +5,7 @@ Launch via ``pipepool-studio`` or ``./venv/bin/python -m eda_studio.cli``.
 
 from __future__ import annotations
 
+import inspect
 from pathlib import Path
 import sys
 from typing import Any, Dict, List, Optional, Tuple
@@ -15,6 +16,7 @@ if _REPO_ROOT not in sys.path:
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 import streamlit as st
 
 from eda_studio.cli import parse_app_context
@@ -80,6 +82,64 @@ def _on_extreme_case_pick(targets: Dict[str, str]) -> None:
         st.session_state["ctrl_scenario_id"] = sid
         st.session_state["active_scenario_id"] = sid
         st.session_state["_last_scatter_token"] = None
+
+
+def _check_runtime_compatibility() -> List[str]:
+    """Return runtime compatibility issues when launched outside the repository venv."""
+    issues: List[str] = []
+    missing_st: List[str] = []
+    if not hasattr(st, "grid"):
+        missing_st.append("st.grid")
+    if not hasattr(st, "menu_button"):
+        missing_st.append("st.menu_button")
+    try:
+        if "on_change" not in inspect.signature(st.tabs).parameters:
+            missing_st.append("st.tabs(on_change=...)")
+    except (TypeError, ValueError):
+        pass
+    if missing_st:
+        issues.append(
+            f"Streamlit {st.__version__} is missing required APIs ({', '.join(missing_st)}); "
+            "requires streamlit>=1.68.0."
+        )
+
+    try:
+        pa_major = int(str(pa.__version__).split(".", 1)[0])
+    except ValueError:
+        pa_major = 0
+    if pa_major and pa_major < 20:
+        issues.append(
+            f"PyArrow {pa.__version__} cannot read Parquet size-statistics histograms written by "
+            "PyArrow 25.x (OSError: Repetition level histogram size mismatch); requires pyarrow>=20.0.0."
+        )
+    return issues
+
+
+def _render_runtime_incompatibility(issues: List[str]) -> None:
+    """Render a legacy-Streamlit-safe error banner with exact venv launch instructions."""
+    st.title("PipeTwin-450 pipeline dataset explorer", anchor=False)
+    bullets = "\n".join(f"- {item}" for item in issues)
+    body = (
+        f"Active interpreter: `{sys.executable}` "
+        f"(Python {sys.version.split()[0]}, Streamlit {st.__version__}, PyArrow {pa.__version__}).\n\n"
+        f"{bullets}\n\n"
+        "Launch EDA Studio with the repository virtual environment instead:"
+    )
+    try:
+        has_title = "title" in inspect.signature(st.error).parameters
+    except (TypeError, ValueError):
+        has_title = False
+    if has_title:
+        st.error(body, title="Incompatible Python environment for EDA Studio", icon=":material/error:")
+    else:
+        st.error(f"Incompatible Python environment for EDA Studio\n\n{body}")
+    st.code(
+        "./venv/bin/python -m eda_studio.cli \\\n"
+        "    --physics-pool-dir data/physics_pool_prod \\\n"
+        "    --projections-dir data/projections_prod \\\n"
+        "    --default-view pool-v4.1-prod-8k",
+        language="bash",
+    )
 
 
 def _apply_refresh_cache() -> None:
@@ -157,7 +217,12 @@ def _render_top_control_bar() -> Optional[StudioContext]:
 
     view_summary = next(v for v in views if v.view_id == selected_view_id)
     manifest_sig = view_manifest_mtime_sig(pool_dir, selected_view_id)
-    manifest_bundle = cached_load_view_manifests(str(pool_dir), selected_view_id, manifest_sig)
+    try:
+        manifest_bundle = cached_load_view_manifests(str(pool_dir), selected_view_id, manifest_sig)
+    except OSError as exc:
+        st.error(str(exc), title="Could not read Physics Pool manifest", icon=":material/error:")
+        st.button("Refresh cache", icon=":material/refresh:", key="ctrl_refresh_cache", on_click=_apply_refresh_cache)
+        return None
     all_df: pd.DataFrame = manifest_bundle["all_manifest_df"]
 
     projs: List[ProjectionSummary] = cached_discover_projections(
@@ -361,6 +426,11 @@ def _render_executive_kpis(ctx: StudioContext) -> None:
 
 
 def main() -> None:
+    compat_issues = _check_runtime_compatibility()
+    if compat_issues:
+        _render_runtime_incompatibility(compat_issues)
+        return
+
     ctx = _render_top_control_bar()
     if ctx is None:
         return

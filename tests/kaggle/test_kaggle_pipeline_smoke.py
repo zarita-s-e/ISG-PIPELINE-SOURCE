@@ -35,6 +35,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import stat
@@ -150,6 +151,23 @@ EXPECTED_KERNELS: Dict[str, Dict[str, Any]] = {
         "arch": "transformer",
         "stage": "train",
         "upstream_slug": "pipetwin-v4-1-hpo-transformer",
+    },
+    "bench_calibration_pi_gru": {
+        "slug": "pipetwin-v4-1-bench-calibration-pi-gru",
+        "arch": "pi_gru",
+        "stage": "bench",
+        "upstream_slug": "pipetwin-v4-1-train-pi-gru",
+    },
+    "bench_final_multi_arch": {
+        "slug": "pipetwin-v4-1-bench-final-multi-arch",
+        "arch": None,
+        "stage": "bench_final",
+        "upstream_slugs": [
+            "pipetwin-v4-1-train-pi-gru",
+            "pipetwin-v4-1-train-pi-lstm",
+            "pipetwin-v4-1-train-fno-film",
+            "pipetwin-v4-1-train-transformer",
+        ],
     },
 }
 
@@ -551,6 +569,14 @@ def test_metadata_manifests_valid() -> None:
         doc = json.loads(raw)
         assert isinstance(doc, dict)
         assert isinstance(doc.get("title"), str) and doc["title"].strip()
+        assert 6 <= len(doc["title"]) <= 50, (
+            f"{manifest_path}: Kaggle requires dataset title length in [6, 50], got {len(doc['title'])}"
+        )
+        if "subtitle" in doc and doc["subtitle"] is not None:
+            sub = str(doc["subtitle"])
+            assert 20 <= len(sub) <= 80, (
+                f"{manifest_path}: Kaggle requires dataset subtitle length in [20, 80], got {len(sub)}"
+            )
         ds_id = str(doc.get("id", ""))
         assert "/" in ds_id and ds_id.split("/", 1)[1] == expected_slug, (
             f"{manifest_path}: unexpected dataset id {ds_id!r} (expected */{expected_slug})"
@@ -578,6 +604,12 @@ def test_metadata_manifests_valid() -> None:
         assert "/" in kid and kid.split("/", 1)[1] == spec["slug"], (
             f"{meta_path}: unexpected kernel id {kid!r} (expected */{spec['slug']})"
         )
+        title = str(meta.get("title", "")).strip()
+        assert title, f"{meta_path}: missing title"
+        resolved_slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+        assert resolved_slug == spec["slug"], (
+            f"{meta_path}: title {title!r} slugifies to {resolved_slug!r}, expected {spec['slug']!r}"
+        )
         assert meta.get("enable_gpu") is True, f"{meta_path}: enable_gpu must be True"
         assert meta.get("enable_internet") is True, f"{meta_path}: enable_internet must be True"
         assert meta.get("is_private") is True, f"{meta_path}: is_private must be True"
@@ -597,11 +629,17 @@ def test_metadata_manifests_valid() -> None:
         k_sources = meta.get("kernel_sources")
         assert isinstance(k_sources, list), f"{meta_path}: kernel_sources must be a list"
         k_source_slugs = {str(s).split("/")[-1] for s in k_sources}
-        if spec["stage"] == "train":
+        if spec["stage"] in ("train", "bench"):
             assert spec["upstream_slug"] in k_source_slugs, (
-                f"{meta_path}: Stage-B kernel must reference upstream {spec['upstream_slug']!r} "
+                f"{meta_path}: kernel must reference upstream {spec['upstream_slug']!r} "
                 f"in kernel_sources (got {k_sources!r})"
             )
+        elif spec["stage"] == "bench_final":
+            for up_slug in spec["upstream_slugs"]:
+                assert up_slug in k_source_slugs, (
+                    f"{meta_path}: kernel must reference upstream {up_slug!r} "
+                    f"in kernel_sources (got {k_sources!r})"
+                )
 
         code_file = meta.get("code_file")
         assert isinstance(code_file, str) and code_file.endswith(".py")
@@ -610,11 +648,19 @@ def test_metadata_manifests_valid() -> None:
         script_src = script_path.read_text(encoding="utf-8")
         tree = ast.parse(script_src, filename=str(script_path))
         assert tree is not None
-        expected_entry = "run_hpo_kernel" if spec["stage"] == "hpo" else "run_stage_b_kernel"
+        if spec["stage"] == "hpo":
+            expected_entry = "run_hpo_kernel"
+        elif spec["stage"] == "train":
+            expected_entry = "run_stage_b_kernel"
+        elif spec["stage"] == "bench_final":
+            expected_entry = "run_final_multi_arch_benchmark"
+        else:
+            expected_entry = "run_calibration_benchmark"
         assert expected_entry in script_src, (
             f"{script_path}: missing entry-point call {expected_entry!r}"
         )
-        assert spec["arch"] in script_src, f"{script_path}: missing arch {spec['arch']!r}"
+        if spec["stage"] in ("hpo", "train"):
+            assert spec["arch"] in script_src, f"{script_path}: missing arch {spec['arch']!r}"
 
     # 3. Zero Gate R-1 forbidden tokens across all manifests, kernel scripts, library, and ops scripts
     files_to_scan: List[Path] = []
@@ -773,6 +819,10 @@ def test_lib_cpu_dry_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     if not any(wc == "steady_state" for wc in micro_batch["window_class"]):
         micro_batch["window_class"][0] = "steady_state"
         micro_batch["a_tau"][0] = 0.0
+        # Under v2.2 Fix 3 (`per_timestep_future_calm`), a synthetic steady window
+        # must also keep its initial future flows calm relative to X_hist.
+        micro_batch["U_fut"][0, :24, 0] = micro_batch["X_hist"][0, :, 1].mean()
+        micro_batch["U_fut"][0, :24, 2] = micro_batch["X_hist"][0, :, 4].mean()
 
     # 3. All 4 architectures: forward shapes, finiteness, 5-term loss (with L_grad), finite grads
     assert set(MODEL_REGISTRY.keys()) == set(EXPECTED_ARCHS)
@@ -899,18 +949,22 @@ def test_lib_cpu_dry_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
         enable_telemetry=False,
     )
     hpo_runs_dir = hpo_work_dir / "runs"
+    journal_log_path = hpo_runs_dir / "optuna_pi_gru.log"
     wal_db_path = hpo_runs_dir / "optuna_pi_gru.db"
     best_hp_path = hpo_runs_dir / "best_hparams.json"
-    assert wal_db_path.is_file(), f"Missing HPO SQLite DB: {wal_db_path}"
+    assert journal_log_path.is_file() or wal_db_path.is_file(), (
+        f"Missing HPO storage file ({journal_log_path} or {wal_db_path})"
+    )
     assert best_hp_path.is_file(), f"Missing HPO best_hparams.json: {best_hp_path}"
     assert math.isfinite(float(hpo_summary["best_j_hpo"]))
 
-    conn = sqlite3.connect(str(wal_db_path))
-    try:
-        jmode = str(conn.execute("PRAGMA journal_mode;").fetchone()[0]).lower()
-    finally:
-        conn.close()
-    assert jmode == "wal", f"Expected SQLite WAL journal_mode='wal', got {jmode!r}"
+    if wal_db_path.is_file():
+        conn = sqlite3.connect(str(wal_db_path))
+        try:
+            jmode = str(conn.execute("PRAGMA journal_mode;").fetchone()[0]).lower()
+        finally:
+            conn.close()
+        assert jmode == "wal", f"Expected SQLite WAL journal_mode='wal', got {jmode!r}"
 
     # 5. Stage-B 2-step training + 5-split eval + 2-iter frozen-surrogate L-BFGS MHE
     # Simulate Kaggle Layer-1 kernel_sources handoff from HPO -> Stage-B
@@ -918,7 +972,10 @@ def test_lib_cpu_dry_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     upstream_hpo_dir = stage_b_input_root / "pipetwin-v4-1-hpo-pi-gru" / "runs"
     upstream_hpo_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(best_hp_path, upstream_hpo_dir / "best_hparams.json")
-    shutil.copy2(wal_db_path, upstream_hpo_dir / "optuna_pi_gru.db")
+    if journal_log_path.is_file():
+        shutil.copy2(journal_log_path, upstream_hpo_dir / "optuna_pi_gru.log")
+    if wal_db_path.is_file():
+        shutil.copy2(wal_db_path, upstream_hpo_dir / "optuna_pi_gru.db")
 
     stage_b_work_dir = tmp_path / "stage_b_work"
     stage_b_out = run_stage_b_kernel(

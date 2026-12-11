@@ -23,19 +23,51 @@ ARCH: str = "transformer"
 KERNEL_SLUG: str = "pipetwin-v4-1-hpo-transformer"
 
 
+def _prepend_import_path(root: str) -> None:
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    cur_pp = os.environ.get("PYTHONPATH", "")
+    parts = [p for p in cur_pp.split(os.pathsep) if p]
+    if root not in parts:
+        os.environ["PYTHONPATH"] = os.pathsep.join([root, *parts]) if parts else root
+
+
 def _attach_train_lib() -> None:
+    here_parents = Path(__file__).resolve().parents
     candidates = [
         os.environ.get("PIPETWIN_LIB_DIR", ""),
         "/kaggle/input/pipetwin-train-lib",
         *sorted(glob.glob("/kaggle/input/datasets/*/pipetwin-train-lib")),
-        str(Path(__file__).resolve().parents[2] / "lib"),
+        str(here_parents[2] / "lib") if len(here_parents) > 2 else "",
     ]
     for path in candidates:
-        if path and os.path.isdir(path) and path not in sys.path:
-            sys.path.insert(0, path)
+        if not path or not os.path.isdir(path):
+            continue
+        p = Path(path)
+        if (p / "pipetwin_train" / "__init__.py").is_file():
+            _prepend_import_path(str(p))
+            return
+        if (p / "__init__.py").is_file() and (p / "models.py").is_file():
+            shim_root = Path("/tmp/pipetwin_pkg_root")
+            shim_root.mkdir(parents=True, exist_ok=True)
+            link_path = shim_root / "pipetwin_train"
+            if link_path.is_symlink() and link_path.resolve() != p.resolve():
+                link_path.unlink()
+            if not link_path.exists():
+                link_path.symlink_to(p.resolve(), target_is_directory=True)
+            _prepend_import_path(str(shim_root))
+            return
 
 
 def main() -> None:
+    os.environ.setdefault("PYTHONUNBUFFERED", "1")
+    for _stream in (sys.stdout, sys.stderr):
+        _reconf = getattr(_stream, "reconfigure", None)
+        if callable(_reconf):
+            try:
+                _reconf(line_buffering=True)
+            except Exception:
+                pass
     os.environ.setdefault("PIPETWIN_KERNEL_SLUG", KERNEL_SLUG)
     _attach_train_lib()
     from pipetwin_train import run_hpo_kernel

@@ -1,0 +1,23 @@
+{
+  "id": "<KAGGLE_USERNAME>/pipetwin-v4-1-bench-final-multi-arch",
+  "title": "PipeTwin v4.1 Bench Final Multi Arch",
+  "code_file": "script.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "dataset_sources": [
+    "<KAGGLE_USERNAME>/pipetwin-v4-1-prod8k-scada",
+    "<KAGGLE_USERNAME>/pipetwin-train-lib"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [
+    "<KAGGLE_USERNAME>/pipetwin-v4-1-train-pi-gru",
+    "<KAGGLE_USERNAME>/pipetwin-v4-1-train-pi-lstm",
+    "<KAGGLE_USERNAME>/pipetwin-v4-1-train-fno-film",
+    "<KAGGLE_USERNAME>/pipetwin-v4-1-train-transformer"
+  ],
+  "model_sources": []
+}
