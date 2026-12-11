@@ -103,3 +103,32 @@ left-joins \texttt{split}, \texttt{critical\_pressure\_time\_s}, and
 legacy \texttt{inlet\_*}/\texttt{outlet\_*} station prefixes and 15/18-column manifests,
 whereas all current code in \src{data_generation/} emits the \texttt{inlet\_*}/\texttt{outlet\_*}
 schemas documented above.)
+
+\section{Phase-2 v4.1 Hourly Shard Schema and \texttt{pipetwin\_train v2.4.0} Defaults}
+Compiled by \src{data_generation/prepare_ml.py:482-635} under
+\src{configs/prepare_v4_1_1h_168h.yaml}, each v4.1 hourly projection shard stores
+fixed-size float32 list tensors at $\Delta t = 3\,600\text{ s}$ ($L_H=13$, $L_F=168$):
+\begin{itemize}[nosep]
+\item \textbf{Inputs \& conditioning:} \texttt{X\_hist} $(13, 6)$, \texttt{P\_0\_ends} $(2,)$,
+      \texttt{U\_fut} $(168, 4)$, scalar \texttt{alpha\_eps}, \texttt{k\_c},
+      \texttt{eps\_drift\_kg\_s}, \texttt{a\_tau}, \texttt{t0\_s}, \texttt{scenario\_id},
+      and \texttt{window\_class}.
+\item \textbf{Targets:} \texttt{P\_ends\_fut} $(168, 2)$, \texttt{mode\_dP\_bar} $(168, 1)$,
+      38 modal columns \texttt{mode\_psi\_00..37} $(168,)$, 39 segment-flow deviations
+      \texttt{delta\_F\_seg\_00..38} $(168,)$, \texttt{m0\_eos}, and \texttt{linepack\_kg} $(168,)$.
+\item \textbf{Surrogate, Calibration, and FDI Defaults (\texttt{v2.4.0}):}
+      \texttt{barotropic\_mass\_skip = True}, \texttt{drift\_debias\_boundary = True},
+      \texttt{hist\_flow\_drop\_prob = 0.45}, \texttt{hist\_dp\_jitter\_std = 0.05},
+      \texttt{eos\_loss\_mode = "relative\_m0"} (\texttt{eos\_rel\_tol = 0.02}),
+      \texttt{l\_grad\_mask\_mode = "per\_timestep\_future\_calm"}
+      (\texttt{l\_grad\_flow\_tol\_kg\_s = 0.25}), default calibrator \texttt{M6\_iukf}
+      (\texttt{cov\_forget = 0.90}, \texttt{huber\_delta = 2.5}, \texttt{n\_cold\_iters = 3},
+      \texttt{n\_ukf\_iters = 2}), and \texttt{TwoLayerCUSUM} (\texttt{k\_slack = 0.75},
+      \texttt{h\_cm = h\_diff = 6.75}, \texttt{ewma\_lambda = 0.08},
+      \texttt{ewma\_floor\_cm = 0.085}, \texttt{ewma\_floor\_diff = 0.10}).
+\item \textbf{Visual Studio Environment Variables (\src{eda_studio/cli.py}):}
+      Primary \texttt{PIPEPOOL\_PHYSICS\_POOL\_DIR}, \texttt{PIPEPOOL\_PROJECTIONS\_DIR},
+      \texttt{PIPEPOOL\_CONFIGS\_DIR}, and \texttt{PIPEPOOL\_DEFAULT\_VIEW}, with
+      aliases \texttt{PIPETWIN\_POOL\_DIR}, \texttt{PIPETWIN\_PROJ\_DIR}, and
+      \texttt{PIPETWIN\_DEFAULT\_VIEW}.
+\end{itemize}

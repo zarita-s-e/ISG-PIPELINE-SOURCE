@@ -130,11 +130,21 @@ Every item below was verified directly against the \texttt{v4.1} source tree:
       already-implemented banded/sparse Jacobian pattern \eqref{eq:jac_sparsity},
       removing the acoustic CFL step restriction \eqref{eq:sound_speed_cfl} on fine
       spatial meshes ($N \ge 200$).
-\item \textbf{Physics-Informed and Autoregressive Surrogate Architectures:} Leveraging
-      the full-state \texttt{delta\_P\_node\_0..39} targets and static conditioning vector
-      $(\alpha_\varepsilon, k_c, \varepsilon_{\text{drift}})$ in \texttt{save\_windows}
-      enables training Fourier Neural Operators (FNOs) or physics-informed sequence
-      forecasters penalised directly by the discrete mass-conservation residual
-      \eqref{eq:mass_ode}, supporting real-time Bayesian state/drift estimation on live
-      Inlet--Outlet SCADA streams.
+\item \textbf{Resolved \texttt{v2.1}/\texttt{v2.2} Surrogate Items \& Open Wave-2 Multi-Architecture Roadmap:}
+      Within \texttt{pipetwin\_train v2.4.0} (Chapters~\ref{ch:surrogates}--\ref{ch:calib_fdi}),
+      three earlier surrogate bottlenecks are now \textbf{resolved}: (a)~\texttt{PATH\_2}
+      steady-state error dominance ($89.2\%$ MSE in \texttt{v2.1}) via causal
+      \texttt{compute\_future\_calm\_mask} ($\text{test}$ \texttt{steady\_state}
+      $= 0.0236\text{ bar}$), (b)~\texttt{X\_hist} drift shortcutting via boundary
+      de-biasing and flow-channel dropout, and (c)~the $\tau_{\text{eff}} \approx 24\text{ h}$
+      recurrent leaky-integrator ceiling via the \texttt{v2.3} analytical barotropic
+      mass-balance skip ($\eta_{\text{drift}} = 0.994$ across $1\text{--}168\text{ h}$).
+      Remaining open Wave-2 items under \texttt{PATH\_4} (\emph{Physical Observability
+      \& Partial-Gate Review}) include: (i)~executing the full Wave-2 HPO + Stage-B
+      training and unified 6-pillar comparison across \texttt{PILSTM}, \texttt{FNOFiLM},
+      and \texttt{PipelineTransformer} via \texttt{bench\_final\_multi\_arch}, and
+      (ii)~lifting roughness sensitivity $\eta_\alpha$ from $0.759$ toward the $0.85$
+      stretch target and narrowing the $48\text{ h}$ AR(1)-CRLB-governed
+      \texttt{test\_cal\_80} settled RMSE ($0.0780\text{ bar}$ vs.\ $0.055\text{ bar}$)
+      via longer multi-day assimilation horizons ($W \in \{72, 96\}\text{ h}$).
 \end{enumerate}

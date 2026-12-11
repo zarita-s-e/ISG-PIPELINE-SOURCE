@@ -59,5 +59,20 @@ $\nu_{\text{CFL}}$ & Acoustic Courant--Friedrichs--Lewy number $c_{\text{eff}}\D
 $\rho, \bar{\rho}_i$ & Real-gas mass density (nodal or segment-midpoint average) & $\text{kg/m}^3$ \\
 $\sigma(x)$ & Standard logistic sigmoid $(1 + e^{-x})^{-1}$ & $-$ \\
 $\tau$ & Window-relative time coordinate $\tilde{t} - t_0 \in [-H_s, F_s]$ & $\text{s}$ \\
+\midrule
+\multicolumn{3}{l}{\textbf{Surrogate, Calibration, and FDI Symbols (\texttt{pipetwin\_train v2.4.0})}}\\
+$\mathbf{c}_\psi, \Psi$ & 38 interior DST-I modal coefficients and orthonormal $38\times 38$ basis & $\text{bar},\ -$ \\
+$F_W, \text{CRLB}_j(W)$ & $3\times 3$ Fisher Information Matrix and Cram\'er--Rao Lower Bound & $-$ \\
+$J_{\text{HPO}}$ & Composite Stage-A/B validation objective ($0.50/0.35/0.15$) & $\text{bar}$ \\
+$L_H, L_F$ & Phase-2 v4.1 hourly lookback ($13$) and forecast ($168$) sequence lengths & $\text{h}$ \\
+$M_{\text{calm}}(b, \tau)$ & Causal per-timestep future-calmness binary mask in $\mathcal{L}_{\text{grad}}$ & $-$ \\
+$\Delta M_{\text{cum}}(\tau)$ & Cumulative de-biased net mass imbalance integral & $\text{kg}$ \\
+$\Delta P_{\text{baro}}(\tau)$ & Analytical barotropic pressure-anchor skip & $\text{bar}$ \\
+$S_t^\pm, Z_t$ & AR(1)-prewhitened two-sided CUSUM and 24\,h EWMA FDI statistics & $-,\ \text{bar}$ \\
+$y_{\text{cm}}, y_{\text{diff}}$ & Common-mode $\tfrac{1}{2}(P_{\text{in}}+P_{\text{out}})$ and differential $P_{\text{in}}-P_{\text{out}}$ channels & $\text{bar}$ \\
+$\beta_{\text{forget}}$ & Prior-preserving covariance forgetting factor in \texttt{M6\_iukf} ($0.90$) & $-$ \\
+$\eta_\alpha, \eta_{\text{drift}}$ & Surrogate-to-physics sensitivity ratios ($S^{\text{surr}} / S^{\text{phys}}$) & $-$ \\
+$\lambda_{\text{ewma}}, \rho_1$ & EWMA smoothing weight ($0.08$) and lag-1 residual autocorrelation & $-$ \\
+$\Omega$ & 3D physical calibration box $[0.60,1.60]\times[0.80,1.15]\times[-1.50,3.00]$ & $-, -, \text{kg/s}$ \\
 \bottomrule
 \end{longtable}

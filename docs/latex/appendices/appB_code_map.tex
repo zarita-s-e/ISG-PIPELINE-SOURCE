@@ -2,7 +2,9 @@
 
 Table~\ref{tab:eq_code_ledger} maps every numbered mathematical formulation in this
 document to the exact source file, function/method name, and line range in repository
-state \texttt{v4.1}.
+state \texttt{v4.1} / \texttt{pipetwin\_train v2.4.0}. Tables~\ref{tab:mod_kaggle_lib},
+\ref{tab:mod_kaggle_kernels}, and~\ref{tab:mod_studio_scripts} inventory the surrogate
+library, Kaggle kernel fleet, visual studio, and operational scripts.
 
 \begin{longtable}{p{1.6cm}p{4.8cm}p{8.2cm}}
 \caption{Complete cross-reference from equations to implementing Python functions.}\label{tab:eq_code_ledger}\\
@@ -57,5 +59,86 @@ Equation & Mathematical Relation & Implementing Function (\texttt{file:line}) \\
 \eqref{eq:batched_pde_rhs} & Batched $(B,N)$ staggered PDE RHS & \texttt{NumpyBatchedSolver.rhs}, \texttt{TorchBatchedSolver.\_rhs\_eager}, \texttt{JaxBatchedSolver.\_build\_batched\_rhs\_and\_bc} (\src{benchmarks/gpu_solvers.py:801-901,1459-1538,2065-2152}) \\
 \eqref{eq:lockstep_rk45_err} & Batch-wide lockstep RK45 error norm & \texttt{\_rk45\_run}, \texttt{\_scan\_rk45\_all} (\src{benchmarks/gpu_solvers.py:1112-1119,1699-1706,2452-2459}) \\
 \eqref{eq:gauge_fp32_state} & Gauge-conditioned FP32 state $\widetilde{P}=P-P_{\text{ref}}$ & \texttt{NumpyBatchedSolver}, \texttt{TorchBatchedSolver}, \texttt{JaxBatchedSolver} (\src{benchmarks/gpu_solvers.py:85,697-700,750-786}) \\
+\eqref{eq:theta_domain} & 3D calibration domain $\Omega$ & \texttt{THETA\_BOUNDS}, \texttt{THETA\_PRIOR\_MEAN} (\src{kaggle/lib/pipetwin_train/data_loader.py:67-74}) \\
+\eqref{eq:lead_features}--\eqref{eq:film_layer} & Horizon encodings \& FiLM conditioning & \texttt{BasePipelineSurrogate.\_get\_lead\_features}, \texttt{FiLMModulator} (\src{kaggle/lib/pipetwin_train/models.py:46-75,138-199}) \\
+\eqref{eq:torch_linepack_eos}--\eqref{eq:dsti_recon} & \texttt{float32} EOS linepack \& 38-mode DST-I & \texttt{TorchPVTTable}, \texttt{DSTIReconstructor} (\src{kaggle/lib/pipetwin_train/physics.py:66-379}) \\
+\eqref{eq:pi_loss_total}--\eqref{eq:future_calm_mask} & 5-term loss, Opt.\ A EOS, future-calm \texttt{L\_grad} & \texttt{PhysicsInformedLoss}, \texttt{compute\_future\_calm\_mask} (\src{kaggle/lib/pipetwin_train/physics.py:397-735}) \\
+\eqref{eq:boundary_debias} & Boundary $\varepsilon_{\text{drift}}$ de-biasing \& slot mask & \texttt{\_debias\_x\_hist}, \texttt{\_debias\_u\_fut}, \texttt{\_mask\_theta\_for\_film} (\src{kaggle/lib/pipetwin_train/models.py:206-250}) \\
+\eqref{eq:baro_dm_cum}--\eqref{eq:baro_skip_out} & \texttt{v2.3} analytical barotropic mass-balance skip & \texttt{\_compute\_barotropic\_skip}, \texttt{decode\_p\_ends} (\src{kaggle/lib/pipetwin_train/models.py:316-389}) \\
+\eqref{eq:j_hpo} & Composite Stage-A/B objective $J_{\text{HPO}}$ & \texttt{compute\_hpo\_objective} (\src{kaggle/lib/pipetwin_train/engine.py:383-409}) \\
+\eqref{eq:cm_diff_channels}--\eqref{eq:iukf_woodbury} & Common/diff channels \& \texttt{M6\_iukf} Woodbury & \texttt{compute\_cm\_and\_diff}, \texttt{IteratedHuberUKFCalibrator} (\src{kaggle/lib/pipetwin_train/calibration_bench/calibrators.py:101-114,1815-2157}) \\
+\eqref{eq:fim_crlb}--\eqref{eq:crlb_drift_prop} & FIM CRLB \& $168\text{ h}$ drift propagation & \texttt{run\_d4\_crlb\_observability\_floor} (\src{kaggle/lib/pipetwin_train/calibration_bench/diagnostics.py:1277-1444}) \\
+\eqref{eq:ar1_cusum}--\eqref{eq:ewma_fdi} & Dual-timescale AR(1)-CUSUM + 24\,h EWMA & \texttt{TwoLayerCUSUM} (\src{kaggle/lib/pipetwin_train/mhe_eval.py:377-808}) \\
+\bottomrule
+\end{longtable}
+
+\begin{longtable}{p{5.5cm}p{1.2cm}p{7.9cm}}
+\caption{Module inventory of \texttt{kaggle/lib/pipetwin\_train/} (\texttt{v2.4.0}).}\label{tab:mod_kaggle_lib}\\
+\toprule
+Module & Lines & Responsibility and Key Symbols \\
+\midrule
+\endfirsthead
+\toprule
+Module & Lines & Responsibility and Key Symbols \\
+\midrule
+\endhead
+\src{kaggle/lib/pipetwin_train/__init__.py} & 352 & Public \texttt{v2.4.0} barrel exporting models, physics, DDP, HPO, MHE, and viz APIs. \\
+\src{kaggle/lib/pipetwin_train/data_loader.py} & 1542 & 84-key \texttt{PipelineNormalizer}, \texttt{ParquetShardDataset}, \texttt{InMemoryTensorDataset}, \texttt{make\_dataloader}. \\
+\src{kaggle/lib/pipetwin_train/models.py} & 1158 & \texttt{BasePipelineSurrogate}, \texttt{FiLMModulator}, \texttt{PIGRU}, \texttt{PILSTM}, \texttt{FNOFiLM}, \texttt{PipelineTransformer}, barotropic skip. \\
+\src{kaggle/lib/pipetwin_train/physics.py} & 754 & \texttt{TorchPVTTable}, \texttt{verify\_pvt\_parity}, \texttt{DSTIReconstructor}, \texttt{PhysicsInformedLoss}, \texttt{compute\_future\_calm\_mask}. \\
+\src{kaggle/lib/pipetwin_train/engine.py} & 2249 & Dual-T4 DDP, FP16 AMP + \texttt{GradScaler}, \texttt{compute\_hpo\_objective}, \texttt{WatchdogTimer(10.5 h)}. \\
+\src{kaggle/lib/pipetwin_train/hpo_runner.py} & 1961 & Dual-GPU Optuna HPO with \texttt{JournalStorage} / SQLite WAL and \texttt{HyperbandPruner}. \\
+\src{kaggle/lib/pipetwin_train/mhe_eval.py} & 2465 & \texttt{OnlineMHEEvaluator}, \texttt{TwoLayerCUSUM}, \texttt{run\_mhe\_and\_anomaly\_benchmark}, Parquet export. \\
+\src{kaggle/lib/pipetwin_train/persistence.py} & 1017 & Dual-layer checkpoint persistence, \texttt{ArtifactMirror}, \texttt{fresh\_start} state clearing. \\
+\src{kaggle/lib/pipetwin_train/telemetry.py} & 849 & Stdlib webhook telemetry (\texttt{ntfy.sh}/Telegram), \texttt{StructuredRunLogger}, \texttt{write\_sha256\_manifest}. \\
+\src{kaggle/lib/pipetwin_train/benchmark_viz.py} & 2453 & 6-pillar multi-architecture benchmarking, \texttt{fig01}--\texttt{fig06}, 5 \texttt{.tex} tables, \texttt{master\_leaderboard.csv}. \\
+\src{calibration_bench/calibrators.py} & 2350 & \texttt{CALIBRATOR\_REGISTRY} (\texttt{M0}--\texttt{M7}, \texttt{M6\_huber}, \texttt{M6\_iukf}), \texttt{estimate\_physics\_warm\_start}. \\
+\src{calibration_bench/diagnostics.py} & 1834 & \texttt{D-1}--\texttt{D-5} forensic audits (\texttt{test\_cal\_80}, FiLM sensitivity, \texttt{L\_grad}, CRLB, FDI). \\
+\src{calibration_bench/runner.py}, \src{reporting.py} & 2114 & 240-scenario benchmark driver, \texttt{M4} window ablation, Phase C decision gate, CSV/JSON/Parquet writers. \\
+\bottomrule
+\end{longtable}
+
+\begin{longtable}{p{5.5cm}p{2.2cm}p{6.9cm}}
+\caption{Inventory of the 10 Kaggle kernels (\texttt{kaggle/kernels/}).}\label{tab:mod_kaggle_kernels}\\
+\toprule
+Kernel Directory & Target Accel. & Role and Dependencies \\
+\midrule
+\endfirsthead
+\toprule
+Kernel Directory & Target Accel. & Role and Dependencies \\
+\midrule
+\endhead
+\src{kaggle/kernels/hpo_pi_gru/} & \texttt{GPU T4 x2} & Stage-A \texttt{PIGRU} Optuna HPO (\texttt{pipetwin-v4-1-hpo-pi-gru}). \\
+\src{kaggle/kernels/hpo_pi_lstm/} & \texttt{GPU T4 x2} & Stage-A \texttt{PILSTM} Optuna HPO (\texttt{pipetwin-v4-1-hpo-pi-lstm}). \\
+\src{kaggle/kernels/hpo_fno_film/} & \texttt{GPU T4 x2} & Stage-A \texttt{FNOFiLM} Optuna HPO (\texttt{pipetwin-v4-1-hpo-fno-film}). \\
+\src{kaggle/kernels/hpo_transformer/} & \texttt{GPU T4 x2} & Stage-A \texttt{PipelineTransformer} HPO (\texttt{pipetwin-v4-1-hpo-transformer}). \\
+\src{kaggle/kernels/train_pi_gru/} & \texttt{GPU T4 x2} & Stage-B \texttt{PIGRU} DDP + MHE (\texttt{pipetwin-v4-1-train-pi-gru}). \\
+\src{kaggle/kernels/train_pi_lstm/} & \texttt{GPU T4 x2} & Stage-B \texttt{PILSTM} DDP + MHE (\texttt{pipetwin-v4-1-train-pi-lstm}). \\
+\src{kaggle/kernels/train_fno_film/} & \texttt{GPU T4 x2} & Stage-B \texttt{FNOFiLM} DDP + MHE (\texttt{pipetwin-v4-1-train-fno-film}). \\
+\src{kaggle/kernels/train_transformer/} & \texttt{GPU T4 x2} & Stage-B \texttt{PipelineTransformer} DDP + MHE (\texttt{pipetwin-v4-1-train-transformer}). \\
+\src{kaggle/kernels/bench_calibration_pi_gru/} & \texttt{GPU T4} & 240-scenario 10-method arena + \texttt{D-1}--\texttt{D-5} (\texttt{pipetwin-v4-1-bench-calibration-pi-gru}). \\
+\src{kaggle/kernels/bench_final_multi_arch/} & \texttt{GPU T4} & 4-architecture 6-pillar benchmark \& publication bundle (\texttt{pipetwin-v4-1-bench-final-multi-arch}). \\
+\bottomrule
+\end{longtable}
+
+\begin{longtable}{p{5.5cm}p{1.2cm}p{7.9cm}}
+\caption{Module inventory of \texttt{eda\_studio/} and \texttt{scripts/}.}\label{tab:mod_studio_scripts}\\
+\toprule
+Module / Script & Lines & Responsibility and Key Symbols \\
+\midrule
+\endfirsthead
+\toprule
+Module / Script & Lines & Responsibility and Key Symbols \\
+\midrule
+\endhead
+\src{eda_studio/app.py}, \src{cli.py} & 756 & Streamlit entrypoint, \texttt{PIPEPOOL\_*} / \texttt{PIPETWIN\_*} CLI parser, cache controls. \\
+\src{eda_studio/io_layer.py} & 2765 & Zero-copy PyArrow row-group readers, sealed-pool immutability guards, \texttt{eval\_runs} discovery. \\
+\src{eda_studio/diagnostics.py}, \src{plots.py} & 6890 & ISO/IEC 5259-2:2024 scorecard, Gate A.1 quintile matrix, DST-I / A-B diffs, Plotly figures. \\
+\src{eda_studio/config_schema.py}, \src{runner_bridge.py} & 1412 & Pydantic config validation and safe \texttt{shell=False} subprocess runner bridge. \\
+\src{eda_studio/pages_impl/*.py} & 1812 & 6 modular views: \texttt{signoff\_panels}, \texttt{view\_mass\_conservation}, \texttt{view\_sampling\_distributions}, \texttt{view\_trajectory}, \texttt{view\_forecast\_windows}, \texttt{baseline\_arena}. \\
+\src{scripts/run_prod_8k_local.sh}, \src{prod8k_ops.py} & 910+ & Local 8k Phase-1/2 generation, audit, sealing, and \texttt{dist\_kaggle/} staging. \\
+\src{scripts/push_kaggle_assets.sh}, \src{pull_kaggle_results.sh} & --- & Idempotent Kaggle dataset/kernel push and result download/Parquet validation. \\
+\src{scripts/run_calibration_bench.py}, \src{run_final_benchmark_suite.py} & 321 & Local CPU/GPU mirrors for the calibration arena and 4-architecture benchmark suite. \\
+\src{scripts/run_engine_benchmarks.py}, \src{verify_release.py} & 4426 & Engine steady/transient calibration V\&V and Gate R-1..R-4 release verification. \\
 \bottomrule
 \end{longtable}

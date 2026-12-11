@@ -1,0 +1,359 @@
+\chapter{Online Calibration Arena, CRLB Analysis, Fault Detection, and Multi-Architecture Orchestration}\label{ch:calib_fdi}
+
+Once a physics-informed surrogate is frozen in \texttt{eval()} mode, the operational
+digital twin must continuously infer unmeasured physical parameters
+$\bm{\theta} = (\alpha_\varepsilon, k_c, \varepsilon_{\text{drift}})^\mathsf{T}$ from
+streaming Inlet--Outlet SCADA telemetry, reject autocorrelated sensor noise without
+false alarms, isolate faulty transmitters before parameter corruption occurs, and export
+auditable benchmarks. This chapter documents the \texttt{pipetwin\_train v2.4.0}
+calibration arena (\src{kaggle/lib/pipetwin_train/calibration_bench/}), Cram\'er--Rao
+Lower Bound (CRLB) observability and drift-propagation physics, dual-timescale
+AR(1)-CUSUM + 24\,h EWMA fault detection (\src{mhe_eval.py}), the complete
+$\texttt{v1.0} \to \texttt{v2.3}$ 240-scenario Kaggle T4 progression, the 10-kernel Kaggle
+\texttt{GPU T4 x2} orchestration suite, and the local \src{eda_studio/} Visual EDA \& QA
+Studio.
+
+\section{Online Calibration Arena (\texttt{M0}--\texttt{M7}, \texttt{M6\_huber}, \texttt{M6\_iukf})}
+
+\subsection{Common-Mode / Differential Observation Channels and Unified Contract}
+All ten online calibrators registered in \texttt{CALIBRATOR\_REGISTRY}
+(\src{kaggle/lib/pipetwin_train/calibration_bench/calibrators.py:2264-2288}) share the
+strict \texttt{float32} \texttt{BaseOnlineCalibrator} interface (\src{calibrators.py:423-505}).
+At each rolling origin $t_0$ over causal observation window $W$ (default $W=48\text{ h}$),
+measured and predicted endpoint pressures $[P_{\text{in}}, P_{\text{out}}]$ are
+transformed into orthogonal common-mode (mean inventory) and differential-mode (hydraulic
+drop) channels (\src{calibrators.py:101-114}):
+\begin{equation}\label{eq:cm_diff_channels}
+  y_{\text{cm}}(\tau) = \frac{1}{2}\bigl(P_{\text{in}}(\tau) + P_{\text{out}}(\tau)\bigr), \qquad
+  y_{\text{diff}}(\tau) = P_{\text{in}}(\tau) - P_{\text{out}}(\tau).
+\end{equation}
+\impl{kaggle/lib/pipetwin_train/calibration_bench/calibrators.py:101-114}
+The benchmarked methodologies span three algorithmic families:
+\begin{itemize}[nosep]
+\item \textbf{Autograd Quasi-Newton (\texttt{M0}, \texttt{M1}):}
+      \texttt{M0} (\texttt{LBFGSBaselineCalibrator}, \src{calibrators.py:507-666})
+      optimises full $168\text{ h}$ windows via \texttt{L-BFGS} \cite{liu1989lbfgs} with
+      \texttt{strong\_wolfe} line search and \texttt{cudnn.flags(enabled=False)};
+      \texttt{M1} (\texttt{LBFGSUnconstrained48hCalibrator}, \src{calibrators.py:668-860})
+      restricts the horizon to $W = 48\text{ h}$ without prior constraints.
+\item \textbf{Batched \texttt{no\_grad} Levenberg--Marquardt (\texttt{M2}--\texttt{M5}, \texttt{M7}):}
+      Evaluates central/forward finite-difference Jacobians in a single $B=4$ batched
+      pass via \texttt{forward\_p\_ends(..., return\_delta=True)} with \texttt{float64}
+      $P_{0,\text{ends}}$ addition \cite{marquardt1963algorithm}: \texttt{M2}
+      (\texttt{BatchedLMStaticCalibrator}, \src{calibrators.py:862-1363}) uses static
+      priors; \texttt{M3} (\texttt{BatchedLMFisherCalibrator}, \src{calibrators.py:1365-1457})
+      propagates recursive Fisher arrival cost ($\gamma = 0.90$) \cite{rao2003mhe,sundar2019state};
+      \texttt{M4} (\texttt{BatchedLMExtendedWindowCalibrator}, \src{calibrators.py:1459-1497})
+      tests extended $W \in \{72, 96\}\text{ h}$ windows; \texttt{M5}
+      (\texttt{BatchedLMHuberCalibrator}, \src{calibrators.py:1499-1532}) adds Huber IRLS
+      weighting ($\delta = 0.20\text{ bar}$) \cite{huber1964robust}; and \texttt{M7}
+      (\texttt{HybridPhysicsWarmLMCalibrator}, \src{calibrators.py:2164-2257}) combines
+      analytical physics warm-starting with an 8-point Sobol cold grid
+      (\src{calibrators.py:229-256}) and \texttt{M5}.
+\item \textbf{Sigma-Point Unscented Kalman Filters (\texttt{M6}, \texttt{M6\_huber}, \texttt{M6\_iukf}):}
+      \texttt{M6} (\texttt{UKFSigmaPointCalibrator}, \src{calibrators.py:1534-1757})
+      evaluates $2P + 1 = 7$ sigma points \cite{wan2000ukf}; \texttt{M6\_huber}
+      (\texttt{HuberUKFSigmaPointCalibrator}, \src{calibrators.py:1759-1804}) inflates
+      outlier variances via Huber weights \cite{chang2012huber}; and \texttt{M6\_iukf}
+      (\texttt{IteratedHuberUKFCalibrator}, \src{calibrators.py:1815-2157}) serves as
+      the default production calibrator in \texttt{run\_mhe\_and\_anomaly\_benchmark}
+      (\src{mhe_eval.py:1193-1352}).
+\end{itemize}
+
+\subsection{Iterated Huber-UKF (\texttt{M6\_iukf}) Formulation}
+Implemented in \texttt{IteratedHuberUKFCalibrator} (\src{calibrators.py:1815-2157}),
+\texttt{M6\_iukf} achieves $12.9\text{ ms}$ warm $p_{50}$ latency on Tesla T4 with
+$100\%$ convergence through four steps \cite{chang2017iukf}:
+\begin{enumerate}[nosep]
+\item \textbf{Cold-Start Haaland/EOS Warm Start (\src{calibrators.py:277-415}):}
+      Function \texttt{estimate\_physics\_warm\_start} estimates
+      $\hat{\varepsilon}_{\text{drift},0} = \overline{\mdot_{\text{in,obs}} - \mdot_{\text{out}}}
+      - (M_{\text{EOS}}(W) - M_{\text{EOS}}(0))/(W\Delta t)$ from the frozen
+      \texttt{TorchPVTTable}, then subtracts hydrostatic head
+      $\Delta P_{\text{grav}} = \rho g \Delta z / 10^5$ ($\Delta z = 289\text{ m}$) and
+      inverts the Haaland friction equation \cite{haaland1983simple} via 24-step
+      bisection for $\hat{\alpha}_{\varepsilon,0}$.
+\item \textbf{Prior-Preserving Covariance Forgetting (\src{calibrators.py:1946-1968}):}
+      At warm starts ($\beta_{\text{forget}} = 0.90$), posterior precision blends with the
+      nominal prior covariance $P_0$:
+      \begin{equation}\label{eq:iukf_forget}
+        P_{\text{pred}} = \Bigl(\beta_{\text{forget}} P_{k-1}^{-1} + (1 - \beta_{\text{forget}}) P_0^{-1}\Bigr)^{-1} + Q.
+      \end{equation}
+\item \textbf{Clipped-Sigma-Point Statistical Linearisation (\src{calibrators.py:2030-2064}):}
+      Across \texttt{n\_cold\_iters = 3} (or \texttt{n\_ukf\_iters = 2} warm), $7$ sigma
+      points are evaluated in one batched \texttt{float32} pass with \texttt{return\_delta=True}
+      and \texttt{float64} $P_{0,\text{ends}}$ addition. Box-clipped offsets
+      $\Delta X_0 \in \mathbb{R}^{6 \times 3}$, $\Delta Y_0 \in \mathbb{R}^{6 \times 2W}$
+      regress the local Jacobian $H = (P_{xx}^{-1} P_{xy})^\top \in \mathbb{R}^{2W \times 3}$
+      and $O(W)$ diagonal linearisation residual variance $\sigma_{\text{lin}}^2$.
+\item \textbf{Huber Inflation and Rank-3 Woodbury Update (\src{calibrators.py:2066-2111}):}
+      Diagonal observation variances ($\sigma_{\text{cm}} = 0.06\text{ bar}$,
+      $\sigma_{\text{diff}} = 0.08\text{ bar}$) undergo Huber inflation
+      $R_{\text{eff},i} = R_i / \min(1, \delta_{\text{huber}}/|v_i|)$ ($\delta_{\text{huber}} = 2.5$),
+      yielding the exact $3 \times 3$ Information-Form normal equations
+      \begin{equation}\label{eq:iukf_woodbury}
+        \bigl(P_{\text{pred}}^{-1} + H^\top D^{-1} H\bigr)\,\Delta\bm{\theta} = H^\top D^{-1}\bigl(\mathbf{y}_{\text{obs}} - \mathbf{y}_0 + H(\bm{\theta}^{(k)} - \bm{\theta}_{\text{pred}})\bigr),
+        \qquad D = \operatorname{diag}(R_{\text{eff}} + \sigma_{\text{lin}}^2),
+      \end{equation}
+      guarded by cost-monotone damping (\texttt{damping\_alpha = 0.5}).
+\end{enumerate}
+
+\section{CRLB Observability and Physical Drift-Propagation Analysis}\label{sec:crlb_analysis}
+Phase A diagnostics (\src{kaggle/lib/pipetwin_train/calibration_bench/diagnostics.py})
+audit five invariants (\texttt{D-1}--\texttt{D-5}). In \texttt{D-4}
+(\texttt{run\_d4\_crlb\_observability\_floor}, \src{diagnostics.py:1277-1444}), the
+Fisher Information Matrix across horizon $W \in \{48, 96, 144, 168\}\text{ h}$ is
+\begin{equation}\label{eq:fim_crlb}
+  F_W = \sum_{t=1}^{W} J_t^\mathsf{T} \Sigma_{\text{res}}^{-1} J_t, \qquad
+  \text{CRLB}_j(W) = \sqrt{\bigl[(F_W + 10^{-9} I)^{-1}\bigr]_{jj}},
+\end{equation}
+\impl{kaggle/lib/pipetwin_train/calibration_bench/diagnostics.py:1375-1409}
+where $\Sigma_{\text{res}} = \Sigma_{\text{emp}} + \operatorname{diag}(0.5\,\sigma_P^2,\, 2.0\,\sigma_P^2)$
+incorporates Virtual SCADA pressure noise ($\sigma_P = 0.03\text{ bar}$) \cite{uilhoorn2022sensor}.
+Because pipeline residuals exhibit lag-1 autocorrelation $\rho_1 \in [0.634, 0.887]$,
+the effective-sample AR(1)-adjusted CRLB multiplies $\text{CRLB}_j(W)$ by
+$\sqrt{(1 + \rho_1)/(1 - \rho_1)}$ ($4.08\times$ on \texttt{test\_cal\_80}).
+
+\begin{table}[htbp]
+\centering
+\caption{\texttt{D-2} horizon-by-horizon drift sensitivity $\partial\bar{P}/\partial\varepsilon_{\text{drift}}$ ($\text{bar}/(\text{kg/s})$) vs.\ exact barotropic physics and \texttt{D-4} $48\text{ h}$ CRLB.}\label{tab:d2_d4_summary}
+\footnotesize
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrrrrrr}
+\toprule
+Horizon $\tau$ & $1\text{ h}$ & $6\text{ h}$ & $12\text{ h}$ & $24\text{ h}$ & $48\text{ h}$ & $96\text{ h}$ & $168\text{ h}$ & $\eta_{\text{drift}}$ / Ratio \\
+\midrule
+Exact Barotropic Physics & $-0.00875$ & $-0.05254$ & $-0.10519$ & $-0.21060$ & $-0.42235$ & $-0.84374$ & $-1.47713$ & $1.000$ \\
+\texttt{PI-GRU v2.2} ($\tau_{\text{eff}} \approx 24\text{ h}$) & $-0.0100$ & $-0.0510$ & $-0.0942$ & $-0.1570$ & $-0.2028$ & $-0.1938$ & $-0.1880$ & $0.503$ ($0.124$ @ 168h) \\
+\textbf{\texttt{PI-GRU v2.3}} (Barotropic Skip) & $-0.00974$ & $-0.05287$ & $-0.10515$ & $-0.20973$ & $-0.41947$ & $-0.83918$ & $-1.46665$ & $\mathbf{0.994}$ ($0.993$ @ 168h) \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+As Table~\ref{tab:d2_d4_summary} confirms, removing the \texttt{v2.2} leaky integrator
+tightened the $48\text{ h}$ \texttt{test\_cal\_80} drift CRLB by $20.7\times$ from
+\texttt{v2.1} ($0.4960 \to 0.0240\text{ kg/s}$, $8.2\times$ vs.\ \texttt{v2.2}'s
+$0.1970\text{ kg/s}$; AR(1)-adjusted $48\text{ h}$ drift floor $= 0.0981\text{ kg/s}$) and
+$40.5\times$ on \texttt{ood\_v4\_0\_corner\_mhe} ($1.4474 \to 0.0358\text{ kg/s}$).
+Furthermore, exact mass conservation ($\eta_{\text{drift}} = 0.994$) directly explains two
+seemingly counter-intuitive phenomena in \texttt{v2.3}:
+\begin{enumerate}[nosep]
+\item \textbf{Why $0.060\text{ kg/s}$ Residual Drift Integrates into $0.065\text{ bar}$ Over $168\text{ h}$:}
+      Any irreducible drift estimation error $\delta\hat{\varepsilon}_{\text{drift}} =
+      \hat{\varepsilon}_{\text{drift}} - \varepsilon_{\text{drift}}^*$ integrates linearly
+      through the barotropic skip:
+      \begin{equation}\label{eq:crlb_drift_prop}
+        \delta\bar{P}_{\text{baro}}(\tau) = -\frac{\tau\,\Delta t}{k_c\, V_0\, \overline{\partial\rho/\partial P}}\,\delta\hat{\varepsilon}_{\text{drift}}, \qquad
+        \left\|\frac{\partial\bar{P}}{\partial\varepsilon_{\text{drift}}}\right\|_{\text{RMS},168\text{h}} = 0.8551\text{ bar}/(\text{kg/s}).
+      \end{equation}
+      On \texttt{test\_cal\_80}, \texttt{M6\_iukf} attains $\varepsilon_{\text{drift,MAE}}
+      = 0.0602\text{ kg/s}$ ($\text{RMSE} = 0.0779\text{ kg/s}$, strictly inside the
+      $0.0981\text{ kg/s}$ AR(1)-adjusted CRLB); multiplying by $0.855\text{ bar}/(\text{kg/s})$
+      produces $\sim 0.065\text{ bar}$ of irreducible barotropic pressure drift over
+      $168\text{ h}$, which combines in quadrature with the $0.0233\text{ bar}$ settled
+      oracle floor and $\alpha_{\text{MAE}} = 0.0441$ to yield
+      $\text{RMSE}_{\text{settled}} = 0.0780\text{ bar}$.
+\item \textbf{Why Cold-Origin \texttt{RMSE\_all} Rises When Leaky Damping Is Removed:}
+      At $t_0 = 12\text{ h}$ ($0\text{ h}$ of causal SCADA observations), every
+      calibrator forecasts $168\text{ h}$ from the uncalibrated prior $\bm{\theta}_{\text{prior}}$
+      ($\varepsilon_{\text{drift,MAE}} = 1.050\text{ kg/s}$ on \texttt{test\_cal\_80},
+      $2.162\text{ kg/s}$ on \texttt{ood\_corner\_mhe}). In \texttt{v2.2}, leaky damping
+      ($12.4\%$ sensitivity at $168\text{ h}$) artificially suppressed this prior error
+      ($0.653\text{ bar}$ vs.\ $1.085\text{ bar}$ at $t_0 = 12\text{ h}$). Restoring exact
+      physics raises cold-origin \texttt{RMSE\_all} ($0.3476 \to 0.5797\text{ bar}$),
+      while once one $48\text{ h}$ window closes ($t_0 \ge 60\text{ h}$), error collapses
+      $14\times$ on \texttt{test\_cal\_80} ($1.085 \to 0.0780\text{ bar}$) and $21\times$ on
+      \texttt{ood\_corner\_mhe} ($1.904 \to 0.0893\text{ bar}$ at $t_0 = 72\text{ h}$).
+\end{enumerate}
+
+\section{Dual-Timescale AR(1)-CUSUM + 24\,h EWMA Fault Detection (\texttt{TwoLayerCUSUM})}
+Because pipeline calibration innovations exhibit strong temporal autocorrelation
+($\rho_1 \approx 0.5\text{--}0.9$), naive i.i.d.\ Page CUSUM statistics
+\cite{page1954cusum,montgomery1991spc,basseville1993detection} suffered $7.50\text{ FAR}/30\text{ days}$
+($50\%$ clean freezes) in \texttt{v2.1}. Conversely, AR(1) pre-whitening alone in
+\texttt{v2.2} lowered \texttt{FAR/30d} to $0.75$ but attenuated slow diurnal thermal
+ramps ($\sim 0.01\text{ bar/h}$), dropping \texttt{stuck\_temperature} TPR to $83.8\%$.
+
+In \texttt{pipetwin\_train v2.4.0}, \texttt{TwoLayerCUSUM}
+(\src{kaggle/lib/pipetwin_train/mhe_eval.py:377-808}) monitors both common-mode and
+differential innovations $(r_{\text{cm}}, r_{\text{diff}})$ after causal Empirical-Bayes
+static-offset centering (\texttt{\_causal\_eb\_baseline\_step}, \src{mhe_eval.py:570-590},
+\texttt{baseline\_warmup\_steps = 8}, \texttt{baseline\_eb\_boost = 1.75}), echoing
+model-based pipeline sensor FDI principles \cite{reddy2011leak,shaheen2024tsipn,shaheen2024hydrogen}:
+\begin{enumerate}[nosep]
+\item \textbf{Fast Channel — Stationary AR(1)-Prewhitened Two-Sided CUSUM (\src{mhe_eval.py:711-739}):}
+      \begin{equation}\label{eq:ar1_cusum}
+        \tilde{e}_t = \begin{cases}\sqrt{1 - \hat{\rho}^2}\, e_0, & t = 0,\\ e_t - \hat{\rho}\,e_{t-1}, & t \ge 1,\end{cases}
+        \qquad z_t = \operatorname{clip}\!\left(\frac{\tilde{e}_t}{\hat{\sigma}_w},\, -5,\, 5\right),
+      \end{equation}
+      with $S_t^\pm = \max(0, S_{t-1}^\pm \pm z_t - k_{\text{slack}})$, $k_{\text{slack}} = 0.75$,
+      and threshold $h_{\text{cm}} = h_{\text{diff}} = 6.75$.
+\item \textbf{Slow Channel — 24\,h EWMA Drift Monitor (\src{mhe_eval.py:592-626,741-755}):}
+      \begin{equation}\label{eq:ewma_fdi}
+        Z_t = \lambda_{\text{ewma}} e_t + (1 - \lambda_{\text{ewma}}) Z_{t-1}, \qquad
+        |Z_t| > \max\!\bigl(1.15\,q_{0.999},\; 3.35\,\sigma_Z,\; \text{floor}\bigr),
+      \end{equation}
+      with $\lambda_{\text{ewma}} = 0.08$ \cite{roberts1959control} calibrated strictly on
+      $40$ healthy \texttt{val} scenarios ($\hat{\rho}_{\text{cm}}=0.490$,
+      $\hat{\sigma}_{\text{cm}}=0.0268\text{ bar}$, $\hat{\rho}_{\text{diff}}=0.136$,
+      $\hat{\sigma}_{\text{diff}}=0.0465\text{ bar}$; floors $0.085\text{ bar}$ cm /
+      $0.100\text{ bar}$ diff).
+\end{enumerate}
+\impl{kaggle/lib/pipetwin_train/mhe_eval.py:377-808}
+Across $80$ clean scenarios ($3{,}840\text{ h}$) and $240$ fault injections in \texttt{D-5},
+the dual-timescale detector reduced nominal false alarms $39.5\times$ from \texttt{v2.1}
+to $\mathbf{0.19\text{ FAR}/30\text{ days}}$ ($\mathbf{1.25\%}$ clean freeze = $1/80$),
+while achieving $\mathbf{100.0\%}$ TPR on \texttt{step\_meter\_bias} ($2.0/3.0\text{ h}$
+median/$p_{90}$ delay), $\mathbf{96.25\%}$ on \texttt{stuck\_pressure} ($5.0/30.0\text{ h}$),
+and restoring \texttt{stuck\_temperature} TPR to $\mathbf{98.75\%}$ ($12.0/24.2\text{ h}$).
+On the integrated anomaly probe (\texttt{ood\_v4\_0\_corner\_mhe\_\_s0005}, fault at step~$12$),
+freezing MHE on alarm held parameter error at $0.077$ versus $0.323\text{--}0.675$
+($4.2\times\text{--}8.7\times$ corruption prevented).
+
+\section{Complete \texttt{v1.0} $\to$ \texttt{v2.3} 240-Scenario Kaggle T4 Progression}
+Table~\ref{tab:mono_progression} summarises the four-release evolution of \texttt{PI-GRU}
+on the sealed \texttt{8k} Virtual SCADA benchmark, and Table~\ref{tab:mono_five_split}
+details the five-split oracle evaluation of Stage-B \texttt{PI-GRU v2.3} ($192 \times 2$,
+\texttt{dropout = 0.01}, $80$ epochs on Kaggle $2\times$ Tesla T4 DDP, \texttt{best\_epoch = 78},
+\texttt{best\_j\_hpo = 0.1062}) against strict causal classical baselines \cite{mcgreivy2024weak}.
+
+\begin{table}[htbp]
+\centering
+\caption{End-to-end \texttt{PI-GRU} progression (\texttt{v1.0} $\to$ \texttt{v2.1} $\to$ \texttt{v2.2} $\to$ \texttt{v2.3}) on sealed \texttt{8k} Virtual SCADA.}\label{tab:mono_progression}
+\footnotesize
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lllll}
+\toprule
+Metric & \texttt{v1.0} & \texttt{v2.1} & \texttt{v2.2} & \texttt{v2.3} (\texttt{v2.4.0}) \\
+\midrule
+EOS \& Conditioning & \texttt{legacy\_rel\_scale} & Option A \texttt{relative\_m0} & De-bias + drop $0.30$ & \textbf{Barotropic Skip} + drop $0.45$ + dP $0.05$ \\
+\texttt{L\_grad} Calm Mask & Lookback-only ($168\text{ h}$) & Lookback-only ($168\text{ h}$) & Future-calm ($0.25\text{ kg/s}$) & Future-calm ($0.25\text{ kg/s}$) \\
+Stage-B \texttt{best\_j\_hpo} & Pre-bench baseline & $0.2194$ (ep.\ 79) & $0.1253$ (ep.\ 78) & $\mathbf{0.1062}$ (ep.\ 78) \\
+\texttt{test} Overall / \texttt{steady} Oracle & --- & $0.1040$ / $0.2793\text{ bar}$ & $0.0326$ / $0.0288\text{ bar}$ & $\mathbf{0.0244}$ / $\mathbf{0.0236\text{ bar}}$ \\
+\texttt{ood\_corner\_mhe} Oracle & --- & $0.6773\text{ bar}$ (smoke) & $0.2935\text{ bar}$ & $\mathbf{0.0637\text{ bar}}$ \\
+\texttt{ood\_func\_zeroshot} Oracle & --- & $0.1735\text{ bar}$ (smoke) & $0.1792\text{ bar}$ & $\mathbf{0.0628\text{ bar}}$ \\
+\texttt{D-2} $\eta_\alpha$ / $\eta_{\text{drift}}$ (48h / 168h) & --- & $0.698$ / $0.446$ / $0.280$ & $0.795$ / $0.503$ / $0.197$ & $0.759$ / $\mathbf{0.994}$ / $\mathbf{0.994}$ \\
+Default Calibrator & \texttt{M0} (\texttt{L-BFGS}) & \texttt{M0} ($1{,}102\text{ ms}$) / \texttt{M6} & \texttt{M6\_huber} ($3.14\text{ ms}$ T4) & \textbf{\texttt{M6\_iukf}} ($\mathbf{12.9\text{ ms}}$ T4, $100\%$) \\
+\texttt{test\_cal\_80} Settled \texttt{RMSEs} & --- & $0.2603\text{ bar}$ (all-origin) & $0.089\text{--}0.105\text{ bar}$ & $\mathbf{0.0780\text{ bar}}$ (oracle settled $\mathbf{0.0233}$) \\
+\texttt{D-5} \texttt{FAR/30d} (TPR B/P/T) & $9.00$ ($60\%$ freeze) & $7.50$ ($100/100/100\%$) & $0.75$ ($100/96.3/83.8\%$) & $\mathbf{0.19}$ ($\mathbf{100/96/99\%}$) \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Five-split oracle forward scorecard for Stage-B \texttt{PI-GRU v2.3} vs.\ causal baselines.}\label{tab:mono_five_split}
+\footnotesize
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrr}
+\toprule
+Split ($N_{\text{win}}$) & Model / Baseline & RMSE (bar) & MAE (bar) & $p_{95}$ (bar) & \texttt{steady} & \texttt{mild} & \texttt{heavy} & LP RMSE (t / \%) \\
+\midrule
+\texttt{val} ($7{,}392$) & \textbf{\texttt{pi\_gru} (\texttt{v2.3})} & $\mathbf{0.0248}$ & $0.0194$ & $0.0485$ & $\mathbf{0.0238}$ & $0.0243$ & $0.0265$ & $\mathbf{56.3}$ ($0.303\%$) \\
+ & \texttt{causal\_steady\_weymouth} & $1.3367$ & $0.9939$ & $2.8496$ & $1.2888$ & $1.3525$ & $1.3571$ & --- \\
+\midrule
+\texttt{test} ($7{,}344$) & \textbf{\texttt{pi\_gru} (\texttt{v2.3})} & $\mathbf{0.0244}$ & $\mathbf{0.0192}$ & $\mathbf{0.0481}$ & $\mathbf{0.0236}$ & $\mathbf{0.0243}$ & $\mathbf{0.0255}$ & $\mathbf{55.3}$ ($\mathbf{0.290\%}$) \\
+ & \texttt{causal\_steady\_weymouth} & $1.3538$ & $1.0023$ & $2.9191$ & $1.3284$ & $1.3681$ & $1.3536$ & --- \\
+ & \texttt{persistence} & $2.7050$ & $1.8662$ & $5.9219$ & $2.4347$ & $2.6715$ & $3.0225$ & --- \\
+\midrule
+\texttt{ood\_amplitude} ($480$) & \textbf{\texttt{pi\_gru} (\texttt{v2.3})} & $\mathbf{0.0258}$ & $0.0203$ & $0.0507$ & $0.0251$ & $0.0276$ & $0.0212$ & $\mathbf{143.4}$ ($0.579\%$) \\
+\texttt{ood\_corner\_mhe} ($480$) & \textbf{\texttt{pi\_gru} (\texttt{v2.3})} & $\mathbf{0.0637}$ & $0.0474$ & $0.1331$ & $0.0606$ & $0.0425$ & $0.0757$ & $\mathbf{303.9}$ ($1.299\%$) \\
+ & \texttt{causal\_steady\_weymouth} & $2.0613$ & $1.6402$ & $4.0411$ & $1.9709$ & $2.1011$ & $2.2691$ & --- \\
+\texttt{ood\_func\_zeroshot} ($480$) & \textbf{\texttt{pi\_gru} (\texttt{v2.3})} & $\mathbf{0.0628}$ & $0.0429$ & $0.1353$ & $0.0601$ & $0.0643$ & $0.1303$ & $\mathbf{437.2}$ ($1.852\%$) \\
+ & \texttt{causal\_steady\_weymouth} & $1.3640$ & $1.0063$ & $2.9119$ & $1.3632$ & $1.3780$ & $0.9933$ & --- \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+Table~\ref{tab:mono_arena_240} reports the full 240-scenario ($80$ per suite $\times$ $6$
+rolling origins $t_0 \in \{12, 24, 36, 48, 60, 72\}\text{ h} = 1{,}440$ windows/method),
+10-method calibration arena on Kaggle Tesla T4 ($3{,}228.8\text{ s}$ total wall time).
+\texttt{M6\_iukf} dominates the accuracy--latency Pareto frontier across all three suites,
+recovering settled accuracy of $0.0780\text{ bar}$ on \texttt{test\_cal\_80},
+$0.1115\text{ bar}$ on \texttt{ood\_v4\_0\_corner\_mhe}, and $0.0946\text{ bar}$ on
+\texttt{ood\_v4\_0\_functional\_zeroshot} at $12.9\text{ ms}$ warm $p_{50}$ ($97\times\text{--}130\times$
+faster than \texttt{M0}, $100\%$ convergence).
+
+\begin{table}[htbp]
+\centering
+\caption{Phase B 240-scenario, 10-method online calibration leaderboard (\texttt{PI-GRU v2.3}, Kaggle Tesla T4, $480$ windows/suite).}\label{tab:mono_arena_240}
+\footnotesize
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrrrr}
+\toprule
+Suite & Method & \texttt{RMSE\_all} & \texttt{RMSE\_cal} & \texttt{RMSE\_s} & $\alpha_{\text{MAE}}$ & $k_{c,\text{MAE}}$ & $\varepsilon_{\text{MAE}}$ & \texttt{cP50} (ms) & \texttt{wP50} (ms) & \texttt{Conv\%} \\
+\midrule
+\texttt{test\_cal\_80} & \texttt{M0} \texttt{lbfgs\_baseline} & $0.5944$ & $0.4341$ & $0.1117$ & $0.0495$ & $0.0124$ & $0.0936$ & $1{,}511.1$ & $1{,}258.3$ & $98.0$ \\
+(Oracle settled $0.0233$; & \texttt{M3} \texttt{lm\_fisher\_recursive} & $0.5873$ & $0.4225$ & $0.0761$ & $0.0452$ & $0.0084$ & $0.0559$ & $66.0$ & $43.5$ & $94.2$ \\
+Weymouth $1.3538$) & \texttt{M4} \texttt{lm\_extended\_window} & $0.5874$ & $0.4225$ & $\mathbf{0.0748}$ & $0.0484$ & $0.0095$ & $\mathbf{0.0538}$ & $65.7$ & $43.2$ & $93.2$ \\
+ & \texttt{M5} \texttt{lm\_huber\_robust} & $0.5873$ & $0.4225$ & $0.0760$ & $0.0452$ & $0.0084$ & $0.0559$ & $66.0$ & $44.4$ & $94.5$ \\
+ & \texttt{M6\_huber} \texttt{ukf\_huber} & $0.5990$ & $0.4416$ & $0.0975$ & $0.0583$ & $0.0114$ & $0.0669$ & $\mathbf{6.39}$ & $\mathbf{6.55}$ & $\mathbf{100.0}$ \\
+ & \textbf{\texttt{M6\_iukf}} \texttt{iter\_huber\_ukf} & $\mathbf{0.5797}$ & $\mathbf{0.4096}$ & $0.0780$ & $\mathbf{0.0441}$ & $\mathbf{0.0071}$ & $0.0602$ & $23.0$ & $12.89$ & $\mathbf{100.0}$ \\
+\midrule
+\texttt{ood\_corner\_mhe} & \texttt{M0} \texttt{lbfgs\_baseline} & $0.8796$ & $0.4510$ & $0.1386$ & $\mathbf{0.0588}$ & $0.0099$ & $0.0775$ & $1{,}869.2$ & $1{,}674.7$ & $84.5$ \\
+(Oracle $0.0637$; & \texttt{M5} \texttt{lm\_huber\_robust} & $0.8846$ & $0.4625$ & $0.1282$ & $0.0704$ & $0.0060$ & $\mathbf{0.0505}$ & $73.1$ & $46.1$ & $89.2$ \\
+Weymouth $2.0613$) & \texttt{M6\_huber} \texttt{ukf\_huber} & $0.9095$ & $0.5172$ & $0.1844$ & $0.1075$ & $0.0119$ & $0.0706$ & $\mathbf{6.33}$ & $\mathbf{6.48}$ & $\mathbf{100.0}$ \\
+ & \textbf{\texttt{M6\_iukf}} \texttt{iter\_huber\_ukf} & $\mathbf{0.8728}$ & $\mathbf{0.4349}$ & $\mathbf{0.1115}$ & $0.0692$ & $\mathbf{0.0050}$ & $0.0507$ & $23.2$ & $12.95$ & $\mathbf{100.0}$ \\
+\midrule
+\texttt{ood\_func\_zeroshot} & \texttt{M0} \texttt{lbfgs\_baseline} & $0.4848$ & $0.1679$ & $0.0985$ & $0.0942$ & $0.0741$ & $0.0691$ & $1{,}537.6$ & $1{,}358.7$ & $97.2$ \\
+(Oracle $0.0628$; & \texttt{M5} \texttt{lm\_huber\_robust} & $0.4872$ & $0.1760$ & $\mathbf{0.0943}$ & $\mathbf{0.0668}$ & $0.0711$ & $\mathbf{0.0541}$ & $62.7$ & $43.8$ & $95.5$ \\
+Weymouth $1.3640$) & \texttt{M6\_huber} \texttt{ukf\_huber} & $0.5015$ & $0.2190$ & $0.0990$ & $0.0646$ & $0.0745$ & $0.0597$ & $\mathbf{6.34}$ & $\mathbf{6.52}$ & $\mathbf{100.0}$ \\
+ & \textbf{\texttt{M6\_iukf}} \texttt{iter\_huber\_ukf} & $\mathbf{0.4816}$ & $\mathbf{0.1565}$ & $0.0946$ & $0.0688$ & $\mathbf{0.0615}$ & $0.0556$ & $23.1$ & $12.96$ & $\mathbf{100.0}$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\section{10-Kernel Kaggle Orchestration and Multi-Architecture Export (\texttt{benchmark\_viz.py})}
+The production workflow spans local pool generation (\src{scripts/run_prod_8k_local.sh},
+\src{scripts/prod8k_ops.py}), idempotent dataset/code/kernel deployment
+(\src{scripts/push_kaggle_assets.sh}), result ingestion (\src{scripts/pull_kaggle_results.sh}),
+and ten thin queueable kernels under \src{kaggle/kernels/}:
+\begin{enumerate}[nosep]
+\item \textbf{Four Stage-A Parallel HPO Kernels (\texttt{GPU T4 x2}):}
+      \texttt{hpo\_pi\_gru}, \texttt{hpo\_pi\_lstm}, \texttt{hpo\_fno\_film}, and
+      \texttt{hpo\_transformer}, executing dual-worker \texttt{JournalStorage} Optuna HPO.
+\item \textbf{Four Stage-B Dual-T4 DDP Training + MHE Kernels (\texttt{GPU T4 x2}):}
+      \texttt{train\_pi\_gru}, \texttt{train\_pi\_lstm}, \texttt{train\_fno\_film}, and
+      \texttt{train\_transformer}, training for $80$ epochs under
+      \texttt{WatchdogTimer(max\_hours=10.5)} and running 5-split + \texttt{M6\_iukf} +
+      \texttt{TwoLayerCUSUM} evaluation.
+\item \textbf{Two Benchmarking Kernels (\texttt{GPU T4}):}
+      \texttt{bench\_calibration\_pi\_gru} (local CLI \src{scripts/run_calibration_bench.py})
+      for the 240-scenario 10-method arena + \texttt{D-1}--\texttt{D-5} diagnostics, and
+      \texttt{bench\_final\_multi\_arch} (local CLI \src{scripts/run_final_benchmark_suite.py})
+      driving \texttt{generate\_final\_benchmark\_artifacts} and
+      \texttt{run\_final\_multi\_arch\_benchmark} in
+      \src{kaggle/lib/pipetwin_train/benchmark_viz.py:1674-2453} to emit the
+      49-column \texttt{master\_leaderboard.csv}, \texttt{master\_scorecard.json},
+      \texttt{master\_predictions.parquet} (\texttt{sml-predictions-eval-v4.1}), six
+      300-DPI PNG+PDF figures (\texttt{fig01}--\texttt{fig06}), five \texttt{booktabs}
+      \texttt{.tex} tables, and SHA-256-verified \texttt{structured\_logs/}.
+\end{enumerate}
+
+\section{Visual EDA, QA Sign-Off, and Baseline Arena Studio (\texttt{eda\_studio/})}
+The local-first Streamlit + Plotly workbench (\src{eda_studio/app.py}, \src{cli.py},
+\src{io_layer.py}, \src{diagnostics.py}, \src{plots.py}, \src{config_schema.py},
+\src{runner_bridge.py}, and \src{pages_impl/*.py}) inspects multi-gigabyte Phase-1
+Physics Pools and Phase-2 ML projections without loading full tables into memory:
+\begin{itemize}[nosep]
+\item \textbf{Zero-Copy Columnar I/O \& Read-Only Safety (\src{eda_studio/io_layer.py}):}
+      Uses PyArrow column pruning and manifest \texttt{row\_group\_idx} indexing to load
+      any $240\text{ h}$ trajectory in $< 15\text{ ms}$, enforces read-only protection over
+      sealed pools (\texttt{check\_path\_mutability}, \src{io_layer.py:279-380}), and keys
+      caches on file \texttt{mtime} signatures.
+\item \textbf{Interactive QA Sign-Off \& Baseline Arena (\src{eda_studio/pages_impl/}):}
+      Presents the $12/12$ \texttt{ISO/IEC 5259-2:2024} traffic-light scorecard and Gate A.1
+      $5\times 5$ $(\alpha_\varepsilon \times P_{\text{anchor}})$ quintile heatmap
+      (\src{signoff_panels.py}), mass-conservation vs.\ thermal-breathing diagnostics
+      (\src{view_mass_conservation.py}), 7-D Sobol and OOD containment projections
+      (\src{view_sampling_distributions.py}), on-demand $450\text{ km}$ space--time
+      trajectory \& Hovm\"oller views (\src{view_trajectory.py}), A/B
+      \texttt{modal\_scada} vs.\ \texttt{modal\_clean} window diffs
+      (\src{view_forecast_windows.py}), and the Causal Baseline Arena
+      (\src{baseline_arena.py}) comparing pulled Kaggle \texttt{predictions\_eval.parquet}
+      bundles against Gate C.4 classical baselines.
+\end{itemize}

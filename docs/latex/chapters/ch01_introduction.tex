@@ -88,7 +88,7 @@ factory} that spans the physical operating envelope and epistemic parameter
 uncertainties.
 
 \section{End-to-End Methodology Overview}
-The digital twin comprises seven tightly coupled methodological stages:
+The digital twin comprises nine tightly coupled methodological stages:
 \begin{enumerate}[nosep]
 \item \textbf{Thermophysical Property Tabulation (Chapter~\ref{ch:pvt}):} Offline
       evaluation of real-gas density $\rho(P,T)$, analytical isothermal compressibility
@@ -118,19 +118,31 @@ The digital twin comprises seven tightly coupled methodological stages:
       the effective capacitance multiplier $k_c$ and flowmeter zero-drift $b$
       (\src{engine/geo_kc_calibration.py:41}).
 \item \textbf{Stochastic Scenario Synthesis (Chapter~\ref{ch:datagen}):}
-      Seven-dimensional Latin Hypercube Sampling (LHS) across boundary states and
-      calibration multipliers, paired with seven pre-incident history archetypes and
-      eight transient event families---including a continuous four-state Markov/FSM
-      operator model with Gaussian-smoothed process noise.
+      Seven-dimensional Latin Hypercube and scrambled Sobol-$2^m$ sampling across
+      boundary states and calibration multipliers, paired with pre-incident history
+      archetypes and transient event families---including a continuous four-state
+      Markov/FSM operator model with Gaussian-smoothed process noise.
 \item \textbf{Automated Physics Validation \& QA (Chapter~\ref{ch:validation}):}
       A 16-criterion trajectory acceptance filter (\src{data_generation/simulation/validation.py:32})
       including a first-30-minute sign-flip and total-variation ringing detector, plus
-      post-hoc dataset QA (\src{data_generation/analysis/qa_analysis.py}).
+      post-hoc dataset QA (\src{data_generation/analysis/qa_analysis.py}) and
+      v4.1 12-gate ISO/IEC 5259-2:2024 auditing (\src{data_generation/qa_audit.py}).
 \item \textbf{Surrogate ML Dataset Engineering (Chapter~\ref{ch:ml}):}
       Scenario-stratified train/validation/test partitioning, train-only feature
-      normalisation, causal $60\text{ s}$ resampling, sliding-window slicing with
-      $p_0$-anchored pressure deltas, conditioning metadata injection, and
-      steady-state window downsampling (\src{data_generation/ml_prep/}).
+      normalisation, causal resampling and v4.1 hourly 38-mode DST-I projections,
+      sliding-window slicing with $p_0$-anchored pressure deltas, conditioning metadata
+      injection, and steady-state window downsampling.
+\item \textbf{Physics-Informed Neural Surrogates (Chapter~\ref{ch:surrogates}):}
+      Unified \texttt{pipetwin\_train v2.4.0} surrogates (\texttt{PIGRU}, \texttt{PILSTM},
+      \texttt{FNOFiLM}, \texttt{PipelineTransformer}) conditioned via FiLM with boundary
+      de-biasing, Option~A \texttt{relative\_m0} EOS loss, causal future-calm
+      $\mathcal{L}_{\text{grad}}$ masking, and the \texttt{v2.3} analytical cumulative
+      barotropic mass-balance skip (\src{kaggle/lib/pipetwin_train/}).
+\item \textbf{Online Calibration, CRLB, FDI \& Visual QA Studio (Chapter~\ref{ch:calib_fdi}):}
+      Sub-15\,ms \texttt{M6\_iukf} online parameter assimilation, \texttt{D-1}--\texttt{D-5}
+      forensic diagnostics and Cram\'er--Rao Lower Bound analysis, dual-timescale
+      AR(1)-CUSUM + 24\,h EWMA fault isolation, 10-kernel Kaggle \texttt{GPU T4 x2}
+      orchestration, and the \src{eda_studio/} interactive QA workbench.
 \end{enumerate}
 
 \section{Unit Conventions and Code-Citation Protocol}

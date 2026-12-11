@@ -1,12 +1,14 @@
 \chapter{Software Architecture and Repository Map}\label{ch:architecture}
 
 \section{High-Level System Topology}
-The codebase is organised around three Python packages---\src{engine/},
-\src{data_generation/}, and \src{eda_studio/}---connected through a shared JSON configuration
-state (\src{configs/simulation_config.json}), binary thermophysical lookup archives
-(\src{lookup_tables/*.npz}), and surveyed/field data files (\src{data/}).
+The codebase is organised around four Python packages---\src{engine/},
+\src{data_generation/}, \src{eda_studio/}, and \src{kaggle/lib/pipetwin_train/}---connected
+through a shared JSON configuration state (\src{configs/simulation_config.json}), binary
+thermophysical lookup archives (\src{lookup_tables/*.npz}), surveyed/field data files
+(\src{data/}), and ten queueable Kaggle \texttt{GPU T4 x2} kernels (\src{kaggle/kernels/}).
 Figure~\ref{fig:system_architecture} illustrates the runtime and offline dependencies
-between subsystems.
+between subsystems, while Chapters~\ref{ch:surrogates} and~\ref{ch:calib_fdi} detail the
+neural surrogate, online calibration, and fault-detection layers.
 
 \begin{figure}[htbp]
 \centering
@@ -144,9 +146,23 @@ Module & Lines & Responsibility and Key Symbols \\
 The browser-based Streamlit and Plotly Visual EDA Studio (\src{eda_studio/app.py},
 \src{cli.py}, \src{io_layer.py}, \src{diagnostics.py}, \src{plots.py},
 \src{config_schema.py}, \src{runner_bridge.py}, and \src{pages_impl/*.py}) provides
-lazy PyArrow Parquet inspection of Phase~1 Physics Pools and Phase~2 ML projections,
-interactive 12-gate ISO/IEC 5259-2:2024 QA sign-off views, and causal baseline arena
-comparisons without loading full multi-gigabyte trajectory archives into memory.
+lazy PyArrow row-group Parquet inspection ($< 15\text{ ms}$ per $240\text{ h}$ trajectory)
+of Phase~1 Physics Pools and Phase~2 ML projections, read-only protection over sealed
+campaigns, interactive 12-gate ISO/IEC 5259-2:2024 QA sign-off views, and causal
+baseline arena comparisons (\src{baseline_arena.py}) against pulled Kaggle GPU
+\texttt{predictions\_eval.parquet} bundles (Chapter~\ref{ch:calib_fdi}).
+
+\subsection{Surrogate Training, Calibration \& FDI Library (\texttt{kaggle/})}
+The \texttt{pipetwin\_train v2.4.0} library (\src{kaggle/lib/pipetwin_train/}) and its
+ten queueable script kernels (\src{kaggle/kernels/}: four Stage-A \texttt{JournalStorage}
+Optuna HPO kernels, four Stage-B Dual-T4 DDP training kernels,
+\src{bench_calibration_pi_gru}, and \src{bench_final_multi_arch}) implement the
+four FiLM-conditioned surrogate architectures (\src{models.py}), frozen \texttt{float32}
+GERG-2008 and DST-I physics layers (\src{physics.py}), online calibrator arena
+\texttt{M0}--\texttt{M7}, \texttt{M6\_huber}, and \texttt{M6\_iukf}
+(\src{calibration_bench/calibrators.py}), dual-timescale AR(1)-CUSUM + 24\,h EWMA FDI
+(\src{mhe_eval.py}), and multi-architecture publication export
+(\src{benchmark_viz.py}), documented in Chapters~\ref{ch:surrogates} and~\ref{ch:calib_fdi}.
 
 \section{Shared State and Configuration Coupling}
 A central architectural invariant of the repository is that

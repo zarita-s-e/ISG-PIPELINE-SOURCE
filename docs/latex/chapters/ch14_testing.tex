@@ -5,16 +5,17 @@ across two discovery roots (configured in \src{pytest.ini} and documented in
 \src{docs/testing/README.md}): \src{tests/} (covering engine core physics, boundary-condition
 schedules, steady-state roughness matching, transient OLS calibration, PVT lookup tables,
 v4 specification acceptance, solver benchmarks, v4.1 data-generation gates, Streamlit EDA
-studio I/O, and release gates) and \src{data_generation/tests/} (covering YAML configuration,
+studio I/O, Kaggle \texttt{pipetwin\_train v2.4.0} surrogate/calibration/FDI verification,
+and release gates) and \src{data_generation/tests/} (covering YAML configuration,
 sampling designs, history synthesis, event generation, physics integration, validation gates,
 and ML sliding-window extraction). Running the complete suite from the repository root via
 \begin{lstlisting}
 MPLBACKEND=Agg ./venv/bin/python -m pytest -q
 \end{lstlisting}
-verifies all discovered engine, calibration, pipeline, studio, and release-gate checks
-automatically.
+verifies all discovered engine, calibration, pipeline, studio, Kaggle library, and
+release-gate checks automatically.
 
-\section{Engine, Calibration and Acceptance Tests (\texttt{tests/})}
+\section{Engine, Calibration, Studio, Kaggle, and Release-Gate Tests (\texttt{tests/})}
 \begin{enumerate}[nosep]
 \item \src{tests/test_boundary_logic.py} (3 tests):
   \begin{itemize}[nosep]
@@ -40,15 +41,56 @@ automatically.
         file output, and verifies that \texttt{run\_geo\_calibration} recovers
         positive finite $k_c$, drift, and $R^2$.
   \end{itemize}
-\item \src{tests/test_engine_core.py}, \src{tests/test_engine_pvt_and_cal.py},
+\item \textbf{Core Physics, v4.1 Data Generation, and Studio Suites (\src{tests/}, Gate R-2):}
+      \src{tests/test_engine_core.py}, \src{tests/test_engine_pvt_and_cal.py},
       \src{tests/test_engine_plotting_and_utils.py}, \src{tests/test_v4_spec_acceptance.py},
-      \src{tests/test_benchmarks.py}, \src{tests/data_generation/},
-      \src{tests/eda_studio/}, and \src{tests/test_release_gates.py}:
+      \src{tests/test_benchmarks.py}, \src{tests/data_generation/} (11 modules covering
+      sampling, quadrature, DST-I modal projection, observation framing, OOD packs, causal
+      baselines, pilot end-to-end, and QA), \src{tests/eda_studio/} (4 modules / 34 tests:
+      \src{test_app_headless.py}, \src{test_config_validator.py},
+      \src{test_io_lazy_rowgroup.py}, and \src{test_plots_and_modal.py} verifying lazy
+      PyArrow row-group loading, Pydantic schemas, ISO/IEC 5259-2:2024 panels, and headless
+      rendering), and \src{tests/test_release_gates.py}.
+\item \textbf{Kaggle \texttt{pipetwin\_train v2.4.0} Suite (\src{tests/kaggle/}, 6 modules, 30 tests):}
   \begin{itemize}[nosep]
-  \item Cover end-to-end physics engine kernels, CoolProp HEOS tabulation and EDT NaN
-        repair, Matplotlib plotting and utility helpers, v4 half-cell/implicit-solver/thermal
-        acceptance gates, CPU/GPU batched solver parity, v4.1 Physics Pool / Phase~2
-        projection assurance gates, lazy PyArrow EDA studio I/O, and release-gate hygiene.
+  \item \src{tests/kaggle/test_kaggle_pipeline_smoke.py} (4 tests, \texttt{K-01}--\texttt{K-03}):
+        Metadata manifests, hermetic projection fallback, CPU dry-run training, and
+        \texttt{WatchdogTimer} / webhook telemetry mocks.
+  \item \src{tests/kaggle/test_ddp_hotfix_v2_1.py} (4 tests): Uneven-batch DDP lockstep
+        termination, asymmetric \texttt{L\_grad} steady masking without rank desync,
+        \texttt{fresh\_start} state clearing, and v2.1 hygiene.
+  \item \src{tests/kaggle/test_kaggle_v2_patches.py} (5 tests): Option~A \texttt{relative\_m0}
+        EOS loss and FP16 safety, dual-worker \texttt{JournalStorage} zero-duplicate trials,
+        graceful single-worker export, Trial-06 \texttt{PIGRU} dry-run, and release hygiene.
+  \item \src{tests/kaggle/test_calibration_bench.py} (5 tests, \texttt{C-01}--\texttt{C-05}):
+        Exact $W=48\text{ h}$ truncated-rollout prefix parity, batched LM finite-difference
+        Jacobians with \texttt{float64} $P_0$ addition, Fisher arrival-cost gating, UKF /
+        Huber-UKF smoke runs, and Gate R-1 zero-leak validation.
+  \item \src{tests/kaggle/test_remediation_v2_2.py} (6 tests, \texttt{R-01}--\texttt{R-06}):
+        Boundary de-biasing linearity and $t=0$ continuity, train-only flow dropout,
+        per-timestep future-calm \texttt{L\_grad} masking, \texttt{M6\_huber} outlier
+        immunity, AR(1)-prewhitened CUSUM FAR/TPR, and v2.2 release gates.
+  \item \src{tests/kaggle/test_v2_3_mass_skip_and_final_bench.py} (6 tests, \texttt{R-07}--\texttt{R-12}):
+        Barotropic mass-skip $\eta_{\text{drift}} \in [0.92, 1.08]$ at $48\text{ h}$ and
+        $168\text{ h}$ across all 4 architectures, train-only \texttt{hist\_dp\_jitter\_std}
+        and dropout, \texttt{M6\_iukf} convergence and latency, dual-timescale
+        AR(1)-CUSUM + 24\,h EWMA FAR/TPR, \texttt{benchmark\_viz.py} figure/LaTeX/SHA-256
+        export smoke, and strict Gate R-1/R-3 verification.
+  \end{itemize}
+\item \textbf{Repository Release Gates (\src{scripts/verify_release.py --strict}):}
+  \begin{itemize}[nosep]
+  \item \textbf{Gate R-1 (Zero-Leak Anonymization Scanner):} Scans all tracked text files,
+        filenames, and internal \texttt{.npz}/\texttt{.pkl} metadata for forbidden site,
+        operator, or workstation path tokens (exit code $2$ on any match).
+  \item \textbf{Gate R-2 (Functional \& Numerical Regression):} Executes the core headless
+        \texttt{pytest} targets (\textbf{204 passed, 1 skipped} across 205 collected core
+        tests), runs \src{validate_repo.py --skip-pytest}, and verifies nominal half-cell
+        steady linepack invariance ($26{,}777.2 \pm 0.5\text{ t}$) and
+        \texttt{policy="inlet"} capacitance calibration.
+  \item \textbf{Gate R-3 (Repository Hygiene \& Artifact Size):} Enforces a strict
+        $< 5.00\text{ MiB}$ cap per tracked file, clean working tree, \texttt{nbformat}
+        v4 + Python AST notebook validation, exclusion of Desktop GUI code/assets, and
+        100\% relative Markdown link resolution across tracked documentation.
   \end{itemize}
 \end{enumerate}
 

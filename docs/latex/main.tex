@@ -35,11 +35,11 @@
         columns=fullflexible,keepspaces=true}
 
 \title{\textbf{PipeTwin-450 Gas Pipeline Digital Twin}\\[4pt]
-\large Physics Engine, Field Calibration, Synthetic Data Generation\\
-and ML Dataset Preparation for Surrogate Modelling\\[6pt]
+\large Physics Engine, Field Calibration, Synthetic Data Generation,\\
+Physics-Informed Surrogates, Online Calibration, and Fault Detection\\[6pt]
 \normalsize Research \& Methodology Document}
 \author{Phd. PE. S. E. ZARITA}
-\date{Code base: \texttt{v4.1}}
+\date{Code base: \texttt{v4.1} / \texttt{pipetwin\_train v2.4.0}}
 
 \begin{document}
 \maketitle
@@ -47,19 +47,25 @@ and ML Dataset Preparation for Surrogate Modelling\\[6pt]
 This document describes, from first principles down to the implementing source
 lines, the PipeTwin-450 Pipeline Digital Twin. The system couples (i) a one-dimensional
 isothermal-in-time, spatially non-isothermal transient gas-flow simulator built on a
-staggered finite-volume grid and integrated with an adaptive Runge--Kutta method,
-(ii) a multicomponent real-gas property model generated with the CoolProp
+staggered finite-volume grid and integrated with an adaptive Runge--Kutta or sparse-Jacobian
+implicit solver, (ii) a multicomponent real-gas property model generated with the CoolProp
 Helmholtz-energy equation of state and tabulated on a uniform $(P,T)$ grid, (iii)
 calibration procedures against SCADA/DCS field data (steady-state wall-roughness
 matching and a linepack-based capacitance factor $k_c$ with a metering-drift term),
-(iv) a stochastic scenario generator with a finite-state-machine operational model,
-physics-based acceptance validation, and (v) an ML pipeline that converts accepted
-trajectories into stratified, normalised, sliding-window datasets for deep surrogate
-models, and (vi) stage-level solver cost profiling, zero-allocation fused LLVM
-integration kernels, and gauge-conditioned \texttt{float32} batched $(B, N)$ GPU
-vectorisation. Every equation in this document is annotated with the function and
-\texttt{file:line} that implements it. Known discrepancies between intent and
-implementation are reported explicitly in Chapter~\ref{ch:limitations}.
+(iv) a scrambled Sobol-$2^m$ stochastic scenario generator with a finite-state-machine
+operational model and 12-gate ISO/IEC 5259-2:2024 acceptance auditing, (v) Phase-2
+hourly 38-mode DST-I ML projections and \texttt{pipetwin\_train v2.4.0} physics-informed
+neural surrogates (\texttt{PIGRU}, \texttt{PILSTM}, \texttt{FNOFiLM},
+\texttt{PipelineTransformer}) featuring an exact analytical cumulative barotropic
+mass-balance skip, (vi) sub-15\,ms online parameter calibration via an Iterated
+Huber-UKF (\texttt{M6\_iukf}), CRLB observability diagnostics, and dual-timescale
+AR(1)-CUSUM + 24\,h EWMA fault detection across 10 Kaggle \texttt{GPU T4 x2} kernels
+and the \src{eda_studio/} visual QA workbench, and (vii) stage-level solver cost
+profiling, zero-allocation fused LLVM integration kernels, and gauge-conditioned
+\texttt{float32} batched $(B, N)$ GPU vectorisation. Every equation in this document is
+annotated with the function and \texttt{file:line} that implements it. Known
+discrepancies between intent and implementation are reported explicitly in
+Chapter~\ref{ch:limitations}.
 \end{abstract}
 
 \tableofcontents
@@ -79,6 +85,8 @@ implementation are reported explicitly in Chapter~\ref{ch:limitations}.
 \input{chapters/ch14_testing}
 \input{chapters/ch15_limitations}
 \input{chapters/ch16_solver_benchmarks}
+\input{chapters/ch17_surrogate_modelling}
+\input{chapters/ch18_online_calibration_fdi_benchmarks}
 
 \appendix
 \input{appendices/appA_nomenclature}
