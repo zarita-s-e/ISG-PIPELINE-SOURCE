@@ -78,7 +78,7 @@ Full catalog & status matrix: [Engineering Specifications Index](../specs/README
 - **[Thematic Literature Review & SOTA Positioning](literature_review_and_positioning.md)** — Pillars I–V synthesis, Research Gap Matrix (`G1`–`G6`), and quantitative SOTA comparison.
 - **[Verified BibTeX Database (`references.bib`, 49 Entries)](references.bib)** — Clean `elsarticle`-compatible bibliography.
 - **[Standalone Progression Manuscript (`pipetwin_v4_1_progression_report.tex`)](pipetwin_v4_1_progression_report.tex)** — Publication-grade LaTeX report synced with `v2.3` results.
-- **[Master Research Monograph (`main.pdf`)](latex/main.pdf)** ([`main.tex`](latex/main.tex)) — Full 15-chapter + 3-appendix LaTeX monograph.
+- **[Master Research Monograph (`main.pdf`)](latex/main.pdf)** ([`main.tex`](latex/main.tex)) — Full 17-chapter + 3-appendix LaTeX monograph (including `ch17_surrogate_modelling.tex` and `ch18_online_calibration_fdi_benchmarks.tex`).
 - **[Pilot-128 LaTeX Report](latex/dg_v4_1_benchmarks_report/dg_v4_1_benchmarks_report.pdf)** · **[Engine v4.0 V&V Audit Report](latex/v4_vv_audit_report/v4_vv_audit_report.pdf)**.
 
 ---

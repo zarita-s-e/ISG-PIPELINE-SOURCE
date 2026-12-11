@@ -8,6 +8,7 @@ updated: "2026-12-11"
 tags:
   - pipetwin/architecture
   - pipetwin/theory
+  - pipetwin/training
 aliases:
   - "System Architecture"
   - "Physics Engine Architecture"
@@ -21,6 +22,9 @@ code_refs:
   - "engine/thermal_model.py"
   - "engine/geo_kc_calibration.py"
   - "data_generation/runner.py"
+  - "kaggle/lib/pipetwin_train/models.py"
+  - "kaggle/lib/pipetwin_train/mhe_eval.py"
+  - "eda_studio/cli.py"
 ---
 
 # PipeTwin-450 System Architecture & Physics Formulation
@@ -73,9 +77,9 @@ flowchart TB
         QA["qa_audit.py + baselines.py\n12 ISO/IEC 5259-2 gates + Gate D"]
     end
 
-    subgraph Apps["4. Interactive & Cloud Interfaces"]
-        EDA["eda_studio/\nStreamlit + Plotly QA Workbench"]
-        COLAB["notebooks/colab_gpu_train_*.ipynb\nPyTorch Surrogates + Optuna HPO\n+ L-BFGS MHE + CUSUM"]
+    subgraph Apps["4. Kaggle GPU Training, MHE/FDI & Interactive Studio"]
+        EDA["eda_studio/\nStreamlit + Plotly QA Workbench\n& Causal Baseline Arena"]
+        KAGGLE["kaggle/ (pipetwin_train v2.4.0, 10 GPU T4 x2 Kernels)\nJournalStorage HPO + DDP Surrogates (Barotropic Skip)\n+ M6_iukf Calibration + Dual-Timescale AR(1)-CUSUM/EWMA"]
     end
 
     Core --> Engine
@@ -84,8 +88,8 @@ flowchart TB
     P2 --> QA
     P1 --> EDA
     P2 --> EDA
-    P2 --> COLAB
-    COLAB -. "predictions_eval.parquet" .-> EDA
+    P2 --> KAGGLE
+    KAGGLE -. "predictions_eval.parquet\n& master_predictions.parquet" .-> EDA
 ```
 
 ---
@@ -150,9 +154,22 @@ Calibrating against the 371 h anonymized SCADA benchmark ([`data/scada_transient
 
 ---
 
-## 5. Deep Dive References
+## 5. Downstream ML Surrogates, `M6_iukf` MHE & Dual-Timescale FDI (`kaggle/`)
 
+Audited Phase-2 projections feed the modular [`kaggle/`](../kaggle/README.md) training, calibration, and benchmarking pipeline (`pipetwin_train v2.4.0`, `10` queueable `GPU T4 x2` script kernels):
+
+- **Multi-Architecture Surrogates & Analytical Barotropic Skip (`models.py`, `physics.py`):** Four $\theta$-conditioned causal/spectral backbones (`PIGRU`, `PILSTM`, `FNOFiLM`, `PipelineTransformer`) share [`BasePipelineSurrogate`](../kaggle/lib/pipetwin_train/models.py), which performs boundary de-biasing (`drift_debias_boundary=True`), training-only regularization (`hist_flow_drop_prob=0.45`, `hist_dp_jitter_std=0.05`), and an exact `float32` **Analytical Barotropic Mass-Balance Skip** (`barotropic_mass_skip=True` via central-difference `TorchPVTTable` compressibility $\overline{\partial\rho/\partial P}$), preserving $\eta_{\text{drift}} = 0.994$ across `48–168 h`.
+- **Parallel `JournalStorage` Optuna HPO & Dual-T4 DDP (`hpo_runner.py`, `engine.py`):** Four Stage-A `hpo_*` kernels run dual-GPU `JournalStorage` TPE/Hyperband trials (`50%` stratified train subset), feeding four Stage-B `train_*` DDP (`nccl`) kernels (`batch_size=256/GPU`, FP16 AMP with strict `float32` physics loss and `10.5 h` watchdog).
+- **Online `M6_iukf` Calibration & Dual-Timescale FDI (`calibration_bench/`, `mhe_eval.py`):** [`IteratedHuberUKFCalibrator`](../kaggle/lib/pipetwin_train/calibration_bench/calibrators.py) (`M6_iukf`, analytical Haaland warm start + iterated Huber sigma-point update, `12.9 ms` on T4, `100%` convergence) pairs with [`TwoLayerCUSUM`](../kaggle/lib/pipetwin_train/mhe_eval.py) (fast AR(1)-prewhitened CUSUM `h=6.75` + slow `24 h` EWMA `ewma_lambda=0.08`, `FAR/30d = 0.19`) and two dedicated benchmark kernels (`bench_calibration_pi_gru` and `bench_final_multi_arch`).
+- **Interactive QA & Arena (`eda_studio/`):** [`eda_studio/`](../eda_studio/cli.py) ingests exported `predictions_eval.parquet` and `master_predictions.parquet` (`sml-predictions-eval-v4.1`) for split-by-regime comparison against Gate C.4 causal baselines.
+
+---
+
+## 6. Deep Dive References
+
+- Consolidated `v2.4.0` Surrogate, Calibration & FDI Methodology: [`docs/architecture_and_methodology.md`](architecture_and_methodology.md)
+- Kaggle `GPU T4 x2` Training, HPO & Benchmark Guide: [`docs/kaggle_training_guide.md`](kaggle_training_guide.md) · [`kaggle/README.md`](../kaggle/README.md)
 - Module-by-module Engine API docs: [`docs/engine/README.md`](engine/README.md)
 - Full LaTeX/PDF mathematical derivation: [`docs/latex/main.pdf`](latex/main.pdf)
 - Data Generation & Modal Basis guide: [`docs/data_generation_guide.md`](data_generation_guide.md)
-- Full V&V and ISO 5259-2 scorecard: [`docs/benchmarks_and_assurance.md`](benchmarks_and_assurance.md)
+- Full V&V, `v2.3` Surrogate & ISO 5259-2 scorecard: [`docs/benchmarks_and_assurance.md`](benchmarks_and_assurance.md)

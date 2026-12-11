@@ -16,7 +16,7 @@ configs/simulation_config.json ──► engine/  (1-D transient + steady-state 
                         │                 Phase 2: disposable 38-mode DST-I projections (modal_scada & modal_clean, 0 PDE reruns)
                         ▼                 Audit:   12-gate ISO/IEC 5259-2:2024 + Gate D PyTorch autograd/DataLoader
                   eda_studio/ (Streamlit + Plotly Visual EDA, QA Sign-Off & Baseline Arena)
-                        └──► kaggle/ (pipetwin-train-lib + 8 queueable GPU T4 x2 HPO & DDP/MHE kernels)
+                        └──► kaggle/ (pipetwin_train v2.4.0: calibration_bench/, benchmark_viz.py, M6_iukf, Dual-Timescale CUSUM + 10 queueable GPU T4 x2 kernels)
 ```
 
 | Area | Source Paths | Verified Documentation & Specs |
@@ -24,7 +24,7 @@ configs/simulation_config.json ──► engine/  (1-D transient + steady-state 
 | **Physics Engine** | `engine/` (`simulation.py`, `transient_kernels.py`, `steady_state.py`, `properties.py`, `friction.py`, `boundary_conditions.py`, `thermal_model.py`, `data_structures.py`, `PVT_lookup*.py`, `pvt_helpers.py`, `geo_kc_calibration.py`, `plotting.py`, `summary.py`, `utils.py`) | [`docs/architecture.md`](docs/architecture.md), [`docs/engine/README.md`](docs/engine/README.md) |
 | **Physics Pool & ML Factory (v4.1)** | `data_generation/` (`cli.py`, `runner.py`, `sampling.py`, `events.py`, `ood_generators.py`, `quadrature.py`, `pool_io.py`, `lineage.py`, `modal.py`, `observation.py`, `prepare_ml.py`, `baselines.py`, `qa_audit.py`, `config.py`, `simulation/`, `ml_prep/`, `analysis/`, `tests/`) | [`docs/data_generation_guide.md`](docs/data_generation_guide.md), [`specs/spec_data_generation_v4_1.md`](specs/spec_data_generation_v4_1.md), [`docs/data_generation/README.md`](docs/data_generation/README.md) |
 | **Visual EDA & QA Studio** | `eda_studio/` (`app.py`, `cli.py`, `io_layer.py`, `diagnostics.py`, `plots.py`, `config_schema.py`, `runner_bridge.py`, `pages_impl/*.py`) | [`docs/eda_studio_guide.md`](docs/eda_studio_guide.md), [`specs/spec_eda_qa_studio_v1.md`](specs/spec_eda_qa_studio_v1.md) |
-| **Production 8k Ops & Kaggle Training** | `scripts/run_prod_8k_local.sh`, `scripts/prod8k_ops.py`, `scripts/push_kaggle_assets.sh`, `scripts/pull_kaggle_results.sh`, `kaggle/lib/pipetwin_train/`, `kaggle/kernels/`, `kaggle/datasets/` | [`docs/kaggle_training_guide.md`](docs/kaggle_training_guide.md), [`kaggle/README.md`](kaggle/README.md), [`specs/spec_kaggle_training_v1.md`](specs/spec_kaggle_training_v1.md), [`specs/spec_prod_8k_pipeline_colab_eda_v1.md`](specs/spec_prod_8k_pipeline_colab_eda_v1.md) |
+| **Production 8k Ops & Kaggle Training** | `scripts/run_prod_8k_local.sh`, `scripts/prod8k_ops.py`, `scripts/push_kaggle_assets.sh`, `scripts/pull_kaggle_results.sh`, `scripts/run_{calibration_bench,final_benchmark_suite}.py`, `kaggle/lib/pipetwin_train/` (`v2.4.0`: `calibration_bench/`, `benchmark_viz.py`, `M6_iukf`, Dual-Timescale CUSUM), `kaggle/kernels/` (10 kernels: `hpo_*`, `train_*`, `bench_calibration_pi_gru`, `bench_final_multi_arch`), `kaggle/datasets/` | [`docs/kaggle_training_guide.md`](docs/kaggle_training_guide.md), [`kaggle/README.md`](kaggle/README.md), [`docs/pipetwin_v4_1_progression_report.md`](docs/pipetwin_v4_1_progression_report.md), [`specs/spec_kaggle_training_v1.md`](specs/spec_kaggle_training_v1.md), [`specs/spec_pipetwin_v2_3_final.md`](specs/spec_pipetwin_v2_3_final.md), [`specs/spec_prod_8k_pipeline_colab_eda_v1.md`](specs/spec_prod_8k_pipeline_colab_eda_v1.md) |
 | **Automated Test Suite** | `tests/`, `tests/kaggle/`, `data_generation/tests/`, `pytest.ini` | [`docs/testing/README.md`](docs/testing/README.md) |
 | **Solver V&V & Benchmarks** | `benchmarks/` (`common.py`, `cpu_profiling.py`, `cpu_solvers.py`, `gpu_solvers.py`, `run_benchmarks.py`, `run_sim_config_perf.py`, `scada_accuracy.py`, `scada_plots.py`, `engine_vv_report.json`), `scripts/run_engine_benchmarks.py` | [`docs/benchmarks_and_assurance.md`](docs/benchmarks_and_assurance.md), [`docs/benchmarks/README.md`](docs/benchmarks/README.md) |
 | **Configs, Field Data & Release Gates** | `configs/`, `data/`, `lookup_tables/`, `validate_repo.py`, `scripts/verify_release.py`, `archive/`, `pyproject.toml`, `requirements.txt` | [`docs/repository/README.md`](docs/repository/README.md), [`specs/spec_release_cleanup_anonymization_v1.md`](specs/spec_release_cleanup_anonymization_v1.md) |
@@ -34,8 +34,9 @@ configs/simulation_config.json ──► engine/  (1-D transient + steady-state 
 
 ## 2. Where Documentation Lives
 
+- **[`docs/00_MOC_PipeTwin_450.md`](docs/00_MOC_PipeTwin_450.md):** Master Obsidian Vault Hub linking the [Theory & Methodology Hub](docs/01_MOC_Theory_and_Methodology.md), [Verified Code-to-Doc Index](docs/02_MOC_Codebase_Index.md), active specs, `v1.0`–`v2.3` benchmark reports, and archive manifest.
 - **[`docs/INDEX.md`](docs/INDEX.md):** Authoritative entry point indexing the publishable guides (including [`docs/kaggle_training_guide.md`](docs/kaggle_training_guide.md)), verified benchmark reports, module-level reference docs, and LaTeX monograph.
-- **[`specs/README.md`](specs/README.md):** Index of the active v4.1 engineering specifications (`DG`, `EDA`, `OPS-8K`, `Kaggle Train`, `Release`, plus superseded `Colab HPO`).
+- **[`specs/README.md`](specs/README.md):** Index of the active v4.1 / `v2.4.0` engineering specifications (`PIPETWIN-V2.3-FINAL`, `SURROGATE-CALIB-V2.2`, `CAL-BENCH-V1.0`, `KAGGLE-TRAIN-V1.0`, `OPS-8K`, `EDA`, `DG`, `Release`, plus archived `Colab HPO`).
 - **[`README.md`](README.md):** Public landing page, quantitative scorecard, installation, and copy-pasteable quickstarts.
 
 ---
@@ -74,7 +75,7 @@ configs/simulation_config.json ──► engine/  (1-D transient + steady-state 
   - `data/elevation_profile.csv`: `,x,z` header (13 block-valve waypoints from `0.0 m` / `462 m` to `450085 m` / `751 m`).
   - `data/scada_transient_317h.csv`: `TIME_H,INLET Q,INLET P,INLET T,OUTLET Q,OUTLET P,OUTLET T` header (`371` hourly rows, `TIME_H` = `0.0..370.0`, LF line endings, zero calendar dates).
 - **Two-phase `NaN` viscosity pocket in shipped `.npz`:** `lookup_tables/gas_properties_mixture_Methane_96.4pct_Nitrogen_2.2pct_Ethane_1.2pct_table.npz` has `0` NaNs across the operational domain `[35, 75] bar × [285, 330] K`, but contains `418` `NaN` cells in `viscosity_grid` inside the low-pressure / low-temperature hydrocarbon phase envelope ($T \le 288.78\text{ K}$ near $P \approx 39.4\text{ bar}$). Also `metadata["fluid_name"]` is `"Multi-Component Mixture"`, triggering a benign fluid-name mismatch warning on load.
-- **Pure PyArrow Parquet I/O:** Use `pyarrow` (`>=15.0`, tested on `25.0.1`) across `data_generation/` and `eda_studio/`; never add `fastparquet`.
+- **Pure PyArrow Parquet I/O:** Use `pyarrow` (`>=20.0.0`, tested on `25.0.1`) across `data_generation/` and `eda_studio/`; never add `fastparquet`.
 - **Optional packages:** `streamlit`, `pydantic`, `psutil` are optional extras (`[studio]` in `pyproject.toml`); `optuna` and `tqdm` are optional (`[colab]`).
 - **Numba `@njit(cache=True)` bitcode cache:** After modifying signatures or globals in `engine/{properties,friction,steady_state,transient_kernels}.py`, clear `engine/__pycache__/` so stale bitcode does not mask changes.
 - **Validation, testing & release gates:**

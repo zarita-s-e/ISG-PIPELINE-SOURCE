@@ -126,7 +126,7 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMBA_NUM_THRE
 
 ### 4.2 Production 8k Dyadic Campaign (`scripts/run_prod_8k_local.sh`)
 
-Executes 4 resumable dyadic blocks (`sobol_idx` `[0, 2048)`, `[2048, 4096)`, `[4096, 6144)`, `[6144, 8192)` + `3×80` OOD in block 0), emits cumulative views (`pool-v4.1-prod-2k`, `4k`, `8k`), compiles both `modal_scada` and `modal_clean`, runs `--production` 12-gate audits, seals the pool read-only (`chmod -R a-w`), and exports SHA-256 verified Colab bundles into `dist_colab/`:
+Executes 4 resumable dyadic blocks (`sobol_idx` `[0, 2048)`, `[2048, 4096)`, `[4096, 6144)`, `[6144, 8192)` + `3×80` OOD in block 0), emits cumulative views (`pool-v4.1-prod-2k`, `4k`, `8k`), compiles both `modal_scada` and `modal_clean`, runs `--production` 12-gate audits, seals the pool read-only (`chmod -R a-w`), and exports SHA-256 verified private Kaggle Dataset bundles (`prod8k_scada/` and `prod8k_clean/`) into `dist_kaggle/` via `scripts/prod8k_ops.py export-kaggle-dataset` (replacing the legacy optional `dist_colab/` export layout):
 
 ```bash
 # Pre-flight validation only (thread pinning, >=10 GiB disk, clean git, validate_repo.py)

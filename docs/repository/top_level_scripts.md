@@ -1,6 +1,6 @@
 ---
 id: REF-REPO-TOP-LEVEL-SCRIPTS
-title: "Top-Level Scripts, Validation Suite, Shell Runners & Notebooks"
+title: "Top-Level Scripts, Validation Suite, Active scripts/ Utilities & Archived Runners"
 type: guide
 status: active
 version: "2.4.0"
@@ -14,13 +14,19 @@ up: "[[00_MOC_PipeTwin_450]]"
 code_refs:
   - "validate_repo.py"
   - "pytest.ini"
-  - "scripts/verify_release.py"
+  - "scripts/run_prod_8k_local.sh"
+  - "scripts/prod8k_ops.py"
+  - "scripts/push_kaggle_assets.sh"
+  - "scripts/pull_kaggle_results.sh"
+  - "scripts/run_calibration_bench.py"
+  - "scripts/run_final_benchmark_suite.py"
   - "scripts/run_engine_benchmarks.py"
+  - "scripts/verify_release.py"
 ---
 
-# Top-Level Scripts, Validation Suite, Shell Runners & Notebooks
+# Top-Level Scripts, Validation Suite, Active `scripts/` Utilities & Archived Runners
 
-This document provides a complete reference for all Python utilities, test/validation configurations, shell execution wrappers, and Jupyter notebooks at the repository root and under [`notebooks/`](../../notebooks/).
+This document provides a complete reference for repository-root validation utilities (`validate_repo.py`, `pytest.ini`), active operational and verification scripts under [`scripts/`](../../scripts/), the companion notebook under [`notebooks/`](../../notebooks/), and archived legacy runners under [`archive/`](../../archive/README.md).
 
 ---
 
@@ -60,119 +66,63 @@ This document provides a complete reference for all Python utilities, test/valid
 
 ---
 
-## 2. `extract_stats.py` — Phase 2 ML Dataset Summary Utility
+## 2. Active Operational & Verification Utilities (`scripts/`)
 
-- **Path:** `extract_stats.py` (also see [`docs/ml_and_analysis/extract_stats.md`](../ml_and_analysis/extract_stats.md)).
+All active v4.1 / `pipetwin_train v2.4.0` production, Kaggle orchestration, benchmarking, and release-gate workflows live under `scripts/` and are run from the repository root:
+
+| Script | Role & Governing Spec | Key Subcommands / CLI Flags |
+|---|---|---|
+| [`scripts/run_prod_8k_local.sh`](../../scripts/run_prod_8k_local.sh) | 7-stage dyadic `8,192`-scenario Phase-1 + dual Phase-2 (`modal_scada`, `modal_clean`) + `--production` 12-gate audit + immutable sealing + `dist_kaggle/` export ([`SPEC-OPS-8K-V1.0`](../../specs/spec_prod_8k_pipeline_colab_eda_v1.md)) | `--preflight-only`, `--help` |
+| [`scripts/prod8k_ops.py`](../../scripts/prod8k_ops.py) | Production 8k helper library & CLI ([`SPEC-OPS-8K-V1.0`](../../specs/spec_prod_8k_pipeline_colab_eda_v1.md)) | `emit-views`, `locate-pvt`, `export-kaggle-dataset`, `emit-manifest` |
+| [`scripts/push_kaggle_assets.sh`](../../scripts/push_kaggle_assets.sh) | Idempotent Kaggle uploader for `dist_kaggle/`, `pipetwin-train-lib`, and all 10 `kaggle/kernels/` manifests using temp-dir `<KAGGLE_USERNAME>` substitution ([`SPEC-KAGGLE-TRAIN-V1.0`](../../specs/spec_kaggle_training_v1.md)) | `--user`, `--dry-run`, `--only-lib`, `--only-kernels`, `--only-datasets`, `--enable-self-chain`, `--include-clean`, `--kernel`, `--no-run`, `--accelerator` |
+| [`scripts/pull_kaggle_results.sh`](../../scripts/pull_kaggle_results.sh) | Downloads completed Kaggle kernel outputs into `data/projections_prod/eval_runs/<slug>/` and validates the 10-column `predictions_eval.parquet` schema (`sml-predictions-eval-v4.1`) + `eval_scorecard.json` | `<kernel-slug>`, `--user`, `--dest`, `--dry-run`, `--verify-only` |
+| [`scripts/run_calibration_bench.py`](../../scripts/run_calibration_bench.py) | Local CPU/GPU CLI wrapper for `run_calibration_benchmark` (`D-1`..`D-5` forensic diagnostics & `M0`–`M7`, `M6_huber`, `M6_iukf` calibration arena; [`SPEC-CAL-BENCH-V1.0`](../../specs/spec_calibration_bench_v1.md)) | `--projection-dir`, `--runs-dir`, `--checkpoint`, `--methods`, `--smoke`, `--max-scenarios`, `--require-gpu` |
+| [`scripts/run_final_benchmark_suite.py`](../../scripts/run_final_benchmark_suite.py) | Local CLI mirror for `run_final_multi_arch_benchmark` across `pi_gru`, `pi_lstm`, `fno_film`, and `transformer`, exporting `master_leaderboard.csv`, `master_scorecard.json`, `master_predictions.parquet`, `fig01`–`fig06` (PNG/PDF), and `booktabs` LaTeX tables ([`SPEC-PIPETWIN-V2.3-FINAL`](../../specs/spec_pipetwin_v2_3_final.md)) | `--projection-dir`, `--input-root`, `--arch-dir`, `--output-dir`, `--smoke`, `--max-scenarios`, `--require-gpu` |
+| [`scripts/run_engine_benchmarks.py`](../../scripts/run_engine_benchmarks.py) | Reproducible 5-gate Engine & Thermal V&V runner writing [`benchmarks/engine_vv_report.json`](../../benchmarks/engine_vv_report.json) and diagnostic figures ([Benchmarks & Assurance](../benchmarks_and_assurance.md)) | Run headlessly with `MPLBACKEND=Agg ./venv/bin/python scripts/run_engine_benchmarks.py` |
+| [`scripts/verify_release.py`](../../scripts/verify_release.py) | Automated 4-gate release verifier: Gate R-1 zero-leak anonymization scanner (exit `2`), Gate R-2 core `pytest` + `validate_repo.py` + `26,777.2 t` linepack invariance, Gate R-3 `<= 5 MiB` cap / notebook AST / Markdown links / GUI exclusion, Gate R-4 git audit ([`SPEC-REL-V4.1`](../../specs/spec_release_cleanup_anonymization_v1.md)) | `--strict`, `--skip-tests`, `--check-git-history`, `--json-out` |
+
+---
+
+## 3. Active Companion Notebook (`notebooks/`)
+
+- **[`notebooks/colab_gpu_train_benchmark_v4_1.ipynb`](../../notebooks/colab_gpu_train_benchmark_v4_1.ipynb):** Active companion Google Colab GPU solver scaling & surrogate benchmark notebook (validated by `scripts/verify_release.py` Gate R-3 `nbformat` v4 + AST checks). The legacy 12-cell Colab HPO notebook (`colab_gpu_train_hpo_v4_1.ipynb`) has been archived under `archive/legacy_notebooks/` and superseded by the modular 10-kernel Kaggle suite ([`kaggle/README.md`](../../kaggle/README.md)).
+
+---
+
+## 4. Archived Legacy Scripts & Notebooks (`archive/legacy_scripts/`, `archive/legacy_notebooks/`)
+
+Pre-v4 root runners, Google Drive zip exporters, exploratory notebooks, and the superseded v4.1 Colab HPO notebook were moved out of the repository root into `archive/` (see the complete provenance table in [`archive/README.md`](../../archive/README.md)).
+
+### 4.1 `archive/legacy_scripts/extract_stats.py` — Legacy Phase 2 ML Dataset Summary Utility
+
+- **Path:** [`archive/legacy_scripts/extract_stats.py`](../../archive/legacy_scripts/extract_stats.py) (also see [`docs/ml_and_analysis/extract_stats.md`](../ml_and_analysis/extract_stats.md)).
+- **Superseded By:** [`eda_studio/diagnostics.py`](../../eda_studio/diagnostics.py) and `data_generation/` QA diagnostics (retained for backward compatibility with legacy pipeline tests).
 - **Invocation:**
   ```bash
-  ./venv/bin/python extract_stats.py [--ml-dir dataset_output_ml]
+  ./venv/bin/python archive/legacy_scripts/extract_stats.py [--ml-dir dataset_output_ml]
   ```
 - **Public API:**
-  - `compute_ml_stats(ml_dir: str | Path) -> Dict[str, Any]` — reads `<ml_dir>/ml_manifest.parquet` and `<ml_dir>/*/windows/*.parquet` via `pathlib.Path`, strips the `_windows.parquet` suffix to resolve `scenario_id` → `scenario_family`, and returns a dictionary containing:
-    - `manifest_families`: scenario counts per `scenario_family`
-    - `total_windows` / `windows_by_family` / `windows_by_split`: distinct `window_id` counts (`wdf["window_id"].nunique()`)
-    - `total_rows` / `rows_by_family` / `rows_by_split`: stacked Parquet row counts (`len(wdf)`)
-    - `window_schema`: list of `(column_name, dtype_str)` tuples from the first window Parquet file
-  - `main(argv=None) -> int` — parses `--ml-dir` (default `"dataset_output_ml"`). If `<ml_dir>/ml_manifest.parquet` does not exist, prints a clean informational message and exits with code `0` rather than raising an unhandled `FileNotFoundError`.
+  - `compute_ml_stats(ml_dir: str | Path) -> Dict[str, Any]` — reads `<ml_dir>/ml_manifest.parquet` and `<ml_dir>/*/windows/*.parquet` via `pathlib.Path`, strips the `_windows.parquet` suffix to resolve `scenario_id` → `scenario_family`, and returns `manifest_families`, `total_windows`, `windows_by_family`, `windows_by_split`, `total_rows`, `rows_by_family`, `rows_by_split`, and `window_schema`.
+  - `main(argv=None) -> int` — parses `--ml-dir` (default `"dataset_output_ml"`). Prints an informational message and exits `0` if `<ml_dir>/ml_manifest.parquet` is absent.
 
----
+### 4.2 `archive/legacy_scripts/export_to_gdrive.py` — Legacy Dataset Archiver & Google Drive Exporter
 
-## 3. `export_to_gdrive.py` — Dataset Archiver & Google Drive Exporter
+- **Path:** [`archive/legacy_scripts/export_to_gdrive.py`](../../archive/legacy_scripts/export_to_gdrive.py) (96 lines).
+- **Superseded By:** [`scripts/prod8k_ops.py`](../../scripts/prod8k_ops.py) (`export-kaggle-dataset` SHA-256 staging into `dist_kaggle/`) and [`scripts/push_kaggle_assets.sh`](../../scripts/push_kaggle_assets.sh).
+- **Functions:** `create_dataset_zips(sim_dir, ml_dir, output_zip_dir)` (`PipeTwin_Dataset_Physics.zip` / `PipeTwin_Dataset_ML_Ready.zip` into gitignored `kaggle_zips/`) and `export_to_google_drive(gdrive_target_folder, zip_dir)` (mounted Drive → PyDrive2 → Rclone → local print fallback).
 
-- **Path:** `export_to_gdrive.py` (96 lines).
-- **Invocation:**
-  ```bash
-  ./venv/bin/python export_to_gdrive.py \
-      [--sim-dir dataset_output] \
-      [--ml-dir dataset_output_ml] \
-      [--zip-dir kaggle_zips] \
-      [--gdrive-folder /content/drive/MyDrive/PipeTwin-450_Outputs]
-  ```
+### 4.3 Archived Legacy Shell Execution Scripts (`archive/legacy_scripts/*.sh`)
 
-### CLI Arguments (`main`, `L79-93`)
-
-| Flag | Type | Default | Meaning |
-|---|---|---|---|
-| `--sim-dir` | `str` | `"dataset_output"` | Relative path (under `project_root`) to Phase 1 physics dataset directory |
-| `--ml-dir` | `str` | `"dataset_output_ml"` | Relative path (under `project_root`) to Phase 2 ML-ready dataset directory |
-| `--zip-dir` | `str` | `"kaggle_zips"` | Relative path where `.zip` archives are written (gitignored) |
-| `--gdrive-folder` | `str` | `"/content/drive/MyDrive/PipeTwin-450_Outputs"` | Destination path on a Colab-mounted Google Drive filesystem |
-
-### Functions
-
-#### `create_dataset_zips(sim_dir: Path, ml_dir: Path, output_zip_dir: Path) -> None` (`L14-33`)
-
-| Parameter | Type | Meaning |
+| Archived Script | Original Role | Active Replacement |
 |---|---|---|
-| `sim_dir` | `Path` | Source Phase 1 folder; skipped with warning if missing |
-| `ml_dir` | `Path` | Source Phase 2 folder; skipped with warning if missing |
-| `output_zip_dir` | `Path` | Created via `mkdir(parents=True, exist_ok=True)` |
+| [`archive/legacy_scripts/run_pipeline.sh`](../../archive/legacy_scripts/run_pipeline.sh) | Pre-v4.1 local Phase-1 (`data_generation/configs/simulation.yaml`) + Phase-2 (`ml_prep.yaml`) bash wrapper | [`scripts/run_prod_8k_local.sh`](../../scripts/run_prod_8k_local.sh) & `configs/{dg,prepare}_v4_1_*.yaml` |
+| [`archive/legacy_scripts/run_kaggle.sh`](../../archive/legacy_scripts/run_kaggle.sh) | Pre-v4.1 combined Kaggle/Colab Phase-1 + Phase-2 bash runner | [`scripts/push_kaggle_assets.sh`](../../scripts/push_kaggle_assets.sh) & [`kaggle/README.md`](../../kaggle/README.md) |
+| [`archive/legacy_scripts/run_generation_full.sh`](../../archive/legacy_scripts/run_generation_full.sh) | Pre-v4.1 Phase-1 CLI flag reference template (`--dry-run`, `--resume`, `--overwrite`, etc.) | [`scripts/run_prod_8k_local.sh`](../../scripts/run_prod_8k_local.sh) & `python -m data_generation --help` |
 
-Compresses `sim_dir` into `<output_zip_dir>/PipeTwin_Dataset_Physics.zip` and `ml_dir` into `<output_zip_dir>/PipeTwin_Dataset_ML_Ready.zip` via `shutil.make_archive(..., "zip", ...)`.
+### 4.4 Archived Legacy Notebooks (`archive/legacy_notebooks/` & `archive/legacy_scripts/`)
 
-#### `export_to_google_drive(gdrive_target_folder: str, zip_dir: Path) -> None` (`L35-77`)
-
-Executes a 4-tier export fallback chain over `zip_dir.glob("*.zip")`:
-1. **Mounted Drive (`L39-48`):** If `Path(gdrive_target_folder).exists()`, copies each `.zip` directly with `shutil.copy2` and returns.
-2. **PyDrive2 API (`L52-69`):** Imports `pydrive2.auth.GoogleAuth` + `GoogleDrive`, runs `gauth.CommandLineAuth()` (requires interactive terminal + `client_secrets.json`), and uploads each `.zip` to the user's **Google Drive root** (ignores `gdrive_target_folder`). Note: `pydrive2` is an optional dependency not in `requirements.txt`.
-3. **Rclone (`L72-74`):** Runs `os.system(f"rclone copy {zip_dir} gdrive:PipeTwin-450_Outputs/")` (unquoted shell interpolation — quote manually if invoking from a path containing spaces).
-4. **Local fallback (`L76-77`):** Prints manual download instructions pointing to `zip_dir`.
-
----
-
-## 4. Shell Execution Scripts (`*.sh`)
-
-All three bash scripts live at the repository root and must be executed from the repository root.
-
-### 4.1 `run_pipeline.sh` — Canonical Local Two-Phase Runner (66 lines)
-
-- **Usage:** `./run_pipeline.sh [N_SCENARIOS=1000] [WORKERS=8]`
-- **Configuration & Directories:**
-  - `SIM_CONFIG="data_generation/configs/simulation.yaml"`
-  - `ML_CONFIG="data_generation/configs/ml_prep.yaml"`
-  - `DATASET_DIR="dataset_output"`, `ML_READY_DIR="dataset_output_ml"`
-- **Execution steps:**
-  1. `python -m data_generation.cli generate --config "$SIM_CONFIG" --output "$DATASET_DIR" --n-scenarios "$N_SCENARIOS" --workers "$WORKERS" --overwrite` (`L35-40`). Aborts on non-zero exit (`L42-45`).
-  2. `python -m data_generation.cli prepare-ml --dataset "$DATASET_DIR" --config "$ML_CONFIG" --output "$ML_READY_DIR"` (`L52-55`). Aborts on non-zero exit (`L57-60`).
-- **Status:** Works out-of-the-box when `venv` is active (`source venv/bin/activate`), using `pyarrow` for both Phase 1 and Phase 2 Parquet serialization.
-
-### 4.2 `run_kaggle.sh` — Cloud / Kaggle High-Performance Runner (72 lines)
-
-- **Usage:** `./run_kaggle.sh [N_SCENARIOS=5000] [WORKERS=16] [GDRIVE_TARGET_PATH="/content/drive/MyDrive/PipeTwin-450_Outputs"]`
-- **Execution steps & notes:**
-  1. `pip install -q pyarrow pandas scipy numpy numba pyyaml plotly duckdb` (`L31`).
-  2. Runs `python -m data_generation generate` into `dataset_output` (`L36-41`).
-  3. Runs `python -m data_generation prepare-ml` into `dataset_output_ml` (`L51-54`).
-     - **Note (`L17`):** Sets `ML_CONFIG="data_generation/configs/simulation.yaml"`, which works because `simulation.yaml` transitively includes both `windows.yaml` and `validation.yaml` (the exact includes of `ml_prep.yaml`).
-  4. **Step 4 disabled (`L64-67`):** The `python export_to_gdrive.py ...` invocation is commented out by default; uncomment to create `kaggle_zips/*.zip` and upload to Google Drive.
-
-### 4.3 `run_generation_full.sh` — Exhaustive CLI Flag Reference Template (83 lines)
-
-- **Usage:** Edit variables in-file, then `./run_generation_full.sh` (`set -e` enabled at `L7`).
-- **Variables defined:** `CONFIG_FILE="data_generation/configs/simulation.yaml"`, `OUTPUT_DIR="data/full_dataset_run"`, `N_SCENARIOS=5000`, `SEED=42`, `WORKERS=1`, `MAX_FAILURES=0`, plus commented toggle examples for `--dry-run`, `--resume`, `--overwrite`, `--save-full-state`, `--scenario-family`, and `--scenario-file`. Train/validation/test splitting is performed subsequently by Phase 2 (`prepare-ml`) via `ml_prep.yaml`.
-
----
-
-## 5. Jupyter Notebooks
-
-### 5.1 `kaggle_notebook.ipynb` (Repo Root)
-
-- **Purpose:** 5-cell Colab/Kaggle launcher wrapping `run_kaggle.sh` (valid nbformat v4.2 JSON).
-- **Cells:**
-  - Cell 0 (Markdown): 3-phase pipeline overview.
-  - Cell 1 (Code): `!pip install -q pyarrow pandas scipy numpy numba pyyaml plotly duckdb pydrive2`
-  - Cell 2 (Code): Tries `from google.colab import drive; drive.mount('/content/drive')`, falling back to `GDRIVE_OUTPUT_DIR = '/kaggle/working/PipeTwin-450_Outputs'`.
-  - Cell 3 (Code): `!bash run_kaggle.sh 5000 16 "$GDRIVE_OUTPUT_DIR"`
-  - Cell 4 (Code): Lists `kaggle_zips/*.zip` sizes (note: Step 4 in `run_kaggle.sh` must be uncommented if zip creation is desired).
-
-### 5.2 `notebooks/preprocessing_data.ipynb` (4 cells)
-
-- Exploratory scratch notebook that reads `"Outlet-Inlet-data.csv"` (not present in repository), parses `df['Date'] = pd.to_datetime(df['Date'])`, and sorts chronologically. Historical artifact.
-
-### 5.3 `notebooks/ss.ipynb` (10 cells — Origin of `temperature_shape_model.pkl`)
-
-Research & model-derivation notebook (requires `scikit-learn`, not in `requirements.txt`):
-- **Cells 0–2:** Hardcodes Inlet + `BV-1`..`BV-11` + Outlet station coordinates (`x` in km `[0, 37.44, ..., 450.085]`, `z` in m `[462, 465, ..., 751]`) and plots `elevation_profile.csv` (note: `BV-1` is `37.44 km` here vs `3744 m` = `3.744 km` in `data/elevation_profile.csv`).
-- **Cells 3–4, 8:** Fits `sklearn.linear_model.LinearRegression` steady-state temperature correlations.
-- **Cells 5–6:** Fits a 13-knot `scipy.interpolate.PchipInterpolator` to normalized axial distance $s \in [0, 1]$ vs normalized temperature profile from field survey `T1 = [51.7, 47.2, 41.9, ...]` °C and serializes it with `joblib.dump(..., "temperature_shape_model.pkl")` — this is the exact provenance of `data/temperature_shape_model.pkl`.
-- **Cell 7:** Defines `build_heos_mix_string(comp_dict)` for CoolProp `AbstractState("HEOS", ...)`, later incorporated into `engine/PVT_lookup_multicomponent.py`.
+- **[`archive/legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb`](../../archive/legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb):** Superseded 12-cell Google Colab GPU training & Optuna HPO notebook (`SPEC-COLAB-TRAIN-HPO-V1.0`), regression-tested by [`tests/notebooks/test_colab_train_hpo_notebook.py`](../../tests/notebooks/test_colab_train_hpo_notebook.py) and replaced by [`kaggle/README.md`](../../kaggle/README.md).
+- **[`archive/legacy_scripts/kaggle_notebook.ipynb`](../../archive/legacy_scripts/kaggle_notebook.ipynb):** Legacy 5-cell Colab/Kaggle launcher wrapping `run_kaggle.sh`.
+- **[`archive/legacy_scripts/colab_solver_benchmark.ipynb`](../../archive/legacy_scripts/colab_solver_benchmark.ipynb), [`colab_scada_accuracy_benchmark.ipynb`](../../archive/legacy_scripts/colab_scada_accuracy_benchmark.ipynb), [`colab_sim_config_perf.ipynb`](../../archive/legacy_scripts/colab_sim_config_perf.ipynb):** Legacy Colab benchmark notebooks superseded by [`benchmarks/run_benchmarks.py`](../../benchmarks/run_benchmarks.py), [`benchmarks/scada_accuracy.py`](../../benchmarks/scada_accuracy.py), and [`benchmarks/run_sim_config_perf.py`](../../benchmarks/run_sim_config_perf.py).
+- **[`archive/legacy_scripts/preprocessing_data.ipynb`](../../archive/legacy_scripts/preprocessing_data.ipynb):** Historical SCADA sorting/unit-conversion scratchpad superseded by [`data/scada_transient_317h.csv`](../../data/scada_transient_317h.csv).
+- **[`archive/legacy_scripts/ss.ipynb`](../../archive/legacy_scripts/ss.ipynb):** Historical steady-state notebook documenting the 13-knot `scipy.interpolate.PchipInterpolator` provenance of [`data/temperature_shape_model.pkl`](../../data/temperature_shape_model.pkl) and `build_heos_mix_string`, later modularized into [`engine/steady_state.py`](../../engine/steady_state.py) and [`engine/PVT_lookup_multicomponent.py`](../../engine/PVT_lookup_multicomponent.py).

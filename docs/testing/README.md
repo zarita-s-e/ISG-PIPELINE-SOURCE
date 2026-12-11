@@ -16,13 +16,14 @@ code_refs:
   - "tests/test_engine_core.py"
   - "tests/test_v4_spec_acceptance.py"
   - "tests/test_release_gates.py"
+  - "tests/kaggle/test_kaggle_pipeline_smoke.py"
   - "tests/kaggle/test_v2_3_mass_skip_and_final_bench.py"
 ---
 
 # Automated Test Suite Reference (`tests/` & `data_generation/tests/`)
 
 **Author:** Phd. PE. S. E. ZARITA  
-**Scope:** Unified `pytest` test architecture covering the 1-D compressible physics engine, CoolProp PVT & empirical $k_c$/drift calibration, Matplotlib visualization & utilities, CPU/GPU solver benchmarks, `SPEC-DG-V4.1` Physics Pool & ML projections, `SPEC-EDA-V1.0` Visual EDA Studio, `SPEC-OPS-8K-V1.0` production pipeline, `SPEC-COLAB-TRAIN-HPO-V1.0` GPU notebooks, and `SPEC-REL-V4.1` release verification gates.
+**Scope:** Unified `pytest` test architecture covering the 1-D compressible physics engine, CoolProp PVT & empirical $k_c$/drift calibration, Matplotlib visualization & utilities, CPU/GPU solver benchmarks, `SPEC-DG-V4.1` Physics Pool & ML projections, `SPEC-EDA-V1.0` Visual EDA Studio, `SPEC-OPS-8K-V1.0` production pipeline, `SPEC-KAGGLE-TRAIN-V1.0` through `SPEC-PIPETWIN-V2.3-FINAL` (`pipetwin_train v2.4.0`), archived `SPEC-COLAB-TRAIN-HPO-V1.0` GPU notebook regression, and `SPEC-REL-V4.1` release verification gates.
 
 ---
 
@@ -39,7 +40,8 @@ The repository configures unified `pytest` discovery via [`pytest.ini`](../../py
   - **`SPEC-DG-V4.1` Physics Pool, DST-I Modal, Virtual SCADA & QA Gates:** [`tests/data_generation/`](../../tests/data_generation/) (`11` modules, `47` tests)
   - **`SPEC-EDA-V1.0` Visual EDA & QA Studio:** [`tests/eda_studio/`](../../tests/eda_studio/) (`4` modules)
   - **`SPEC-OPS-8K-V1.0` Production 8k Pipeline & Handoff:** [`test_prod_8k_ops_spec.py`](../../tests/test_prod_8k_ops_spec.py)
-  - **`SPEC-COLAB-TRAIN-HPO-V1.0` Colab GPU Notebooks:** [`tests/notebooks/test_colab_train_hpo_notebook.py`](../../tests/notebooks/test_colab_train_hpo_notebook.py)
+  - **`pipetwin_train v2.4.0` Kaggle Training, HPO, DDP, Calibration Bench & Final Multi-Arch Suite:** [`tests/kaggle/`](../../tests/kaggle/) (`6` modules, `30` tests)
+  - **Archived `SPEC-COLAB-TRAIN-HPO-V1.0` Notebook Regression:** [`tests/notebooks/test_colab_train_hpo_notebook.py`](../../tests/notebooks/test_colab_train_hpo_notebook.py)
   - **`SPEC-REL-V4.1` Release Gates (R-1..R-4):** [`test_release_gates.py`](../../tests/test_release_gates.py)
 - **`data_generation/tests/`**: Legacy and modular Phase-1 scenario generation, CLI/YAML config merging, and Phase-2 ML windowing/QA tests (including [`test_ml_and_analysis.py`](../../data_generation/tests/test_ml_and_analysis.py); see [`../data_generation/tests.md`](../data_generation/tests.md) and [`../ml_and_analysis/README.md`](../ml_and_analysis/README.md)).
 
@@ -60,13 +62,17 @@ MPLBACKEND=Agg ./venv/bin/python -m pytest \
   tests/test_v4_spec_acceptance.py \
   tests/test_benchmarks.py -v
 
-# Run v4.1 Physics Pool, EDA Studio, Production Ops, Notebook & Release Gate suites
+# Run v4.1 Physics Pool, EDA Studio, Production Ops, Kaggle v2.4.0, Notebook & Release Gate suites
 MPLBACKEND=Agg ./venv/bin/python -m pytest \
   tests/data_generation/ \
   tests/eda_studio/ \
+  tests/kaggle/ \
   tests/notebooks/ \
   tests/test_prod_8k_ops_spec.py \
   tests/test_release_gates.py -v
+
+# Run Kaggle pipetwin_train v2.4.0 acceptance suite (30 tests)
+MPLBACKEND=Agg ./venv/bin/python -m pytest tests/kaggle/ -v
 
 # Run automated release gate verification (Gate R-1 zero-leak, Gate R-2 regression, Gate R-3 hygiene)
 ./venv/bin/python scripts/verify_release.py --strict
@@ -91,8 +97,9 @@ MPLBACKEND=Agg ./venv/bin/python -m pytest \
 | [`test_benchmarks.py`](../../tests/test_benchmarks.py) | `benchmarks/common.py`, `cpu_profiling.py`, `cpu_solvers.py` (sparse Jacobian, fused `@njit` PVT, `RK4`/`RK45`/`prange`), `gpu_solvers.py` (`NumpyBatchedSolver`, gauge-conditioned `float32`, `TorchBatchedSolver`, `JaxBatchedSolver`), and `benchmarks.run_benchmarks --mode quick --plot` (`12` tests: `10` local + `2` Colab GPU `skipif`) |
 | [`tests/data_generation/`](../../tests/data_generation/) | `11` modules (`47` tests): scrambled Sobol-2$^m$ sampling, HMAC hierarchical seeding, GL-16 quadrature, dual mass closure, B4 `policy="inlet"` reference, 38-mode DST-I modal transform, trajectory-first Virtual SCADA, OOD packs, MHE Gramian conditioning, causal baselines, Gate D `TorchPVTTable` autograd & 4-worker `DataLoader`, and CLI exit-code-2 enforcement |
 | [`tests/eda_studio/`](../../tests/eda_studio/) | `4` modules: lazy PyArrow row-group trajectory I/O, bounded LRU cache & mtime invalidation, immutability guards, Pydantic YAML config validator, `shell=False` runner bridge, Plotly diagnostic figures, and headless Streamlit `AppTest` rendering |
-| [`test_prod_8k_ops_spec.py`](../../tests/test_prod_8k_ops_spec.py) | `12` tests verifying dyadic 4-block Sobol-8192 parity, `scripts/run_prod_8k_local.sh` guards & lifecycle, cumulative scaling views, pool sealing, SHA-256 Colab handoff tarballs, EDA Studio CLI precedence, and 8k RSS/latency ceilings |
-| [`tests/notebooks/test_colab_train_hpo_notebook.py`](../../tests/notebooks/test_colab_train_hpo_notebook.py) | `nbformat` v4 + `ast.parse` structural checks, dataset/PVT parity, 2-step CPU forward/backward smoke tests for all 4 surrogate architectures (`PI-GRU`, `PI-LSTM`, `FNO-FiLM`, `PipelineTransformer`), L-BFGS MHE + Two-Layer CUSUM smoke test, and `predictions_eval.parquet` EDA Studio roundtrip |
+| [`test_prod_8k_ops_spec.py`](../../tests/test_prod_8k_ops_spec.py) | `12` tests verifying dyadic 4-block Sobol-8192 parity, `scripts/run_prod_8k_local.sh` guards & lifecycle, cumulative scaling views, pool sealing, SHA-256 Kaggle/handoff bundles, EDA Studio CLI precedence, and 8k RSS/latency ceilings |
+| [`tests/kaggle/`](../../tests/kaggle/) | `6` modules (`30` tests): hermetic CPU smoke & telemetry (`K-01`–`K-03`), Option A `relative_m0` EOS loss & `JournalStorage` parallel HPO (`K-05`–`K-09`), Dual-rank `gloo` DDP lockstep & `fresh_start` (`K-10`–`K-13`), Calibration Arena `M0`–`M7` & 1-ULP FD parity (`C-01`–`C-05`), `v2.2` boundary de-biasing, `M6_huber`, & AR(1)-CUSUM (`R-01`–`R-06`), and `v2.3` Analytical Barotropic Mass-Balance Skip, `M6_iukf`, Dual-Timescale CUSUM + EWMA & `benchmark_viz.py` export (`R-07`–`R-12`) |
+| [`tests/notebooks/test_colab_train_hpo_notebook.py`](../../tests/notebooks/test_colab_train_hpo_notebook.py) | Regression suite for archived [`colab_gpu_train_hpo_v4_1.ipynb`](../../archive/legacy_notebooks/colab_gpu_train_hpo_v4_1.ipynb): `nbformat` v4 + `ast.parse` structural checks, dataset/PVT parity, 2-step CPU forward/backward smoke tests for all 4 surrogate architectures, L-BFGS MHE + Two-Layer CUSUM smoke test, and `predictions_eval.parquet` EDA Studio roundtrip |
 | [`test_release_gates.py`](../../tests/test_release_gates.py) | Automated tests for Gate R-1 zero-leak anonymization scanner, Gate R-2 numerical invariance & regression wiring, Gate R-3 artifact size / exclusion / notebook / Markdown link hygiene, and Gate R-4 git history audit |
 
 ---
@@ -143,6 +150,19 @@ Fast verification suite for [`benchmarks/`](../../benchmarks/) guarded by an `au
 - `TestGpuAndBatchedSolvers`: `NumpyBatchedSolver`, gauge-conditioned `float32` (`P - 6.5 MPa`), and Colab `TorchBatchedSolver` / `JaxBatchedSolver` parity.
 - `TestHarnessAndColabNotebook`: `benchmarks.run_benchmarks --mode quick --plot` CLI smoke test inside `tmp_path`.
 
+### 3.6 `tests/kaggle/` — `pipetwin_train v2.4.0` Verification Matrix (`6` modules, `30` tests)
+
+Exercises [`kaggle/lib/pipetwin_train/`](../../kaggle/lib/pipetwin_train/__init__.py), all 10 [`kaggle/kernels/`](../../kaggle/README.md) entrypoints/manifests, and `scripts/` Kaggle automation without requiring live GPU hardware:
+
+| Module | Tests | Matrix IDs & Verified Behavior |
+|---|---:|---|
+| [`test_kaggle_pipeline_smoke.py`](../../tests/kaggle/test_kaggle_pipeline_smoke.py) | `4` | `K-01`–`K-03`: Kernel/dataset JSON manifest validation, AST syntax, synthetic projection fallback, full CPU dry run (all 4 architectures, 5-term loss, HPO, Stage-B, L-BFGS MHE, 10-column `predictions_eval.parquet` & `eda_studio` roundtrip), `WatchdogTimer` `10.5 h` exit-0 + `ArtifactMirror` & mocked `ntfy.sh`/Telegram telemetry (`test_metadata_manifests_valid`, `test_synthetic_projection_fallback_hermetic`, `test_lib_cpu_dry_run`, `test_watchdog_and_telemetry_mock`) |
+| [`test_kaggle_v2_patches.py`](../../tests/kaggle/test_kaggle_v2_patches.py) | `5` | `K-05`–`K-09`: Option A dimensionless `relative_m0` EOS loss & FP16 safety, 2-worker `JournalStorage` parallel Optuna HPO with zero duplicate trials, graceful export when one worker fails, `best_hparams_pi_gru.json` Stage-B dry run, and Gate R-1/R-3 hygiene (`test_option_a_eos_loss_math_and_fp16_safety`, `test_dual_worker_journal_storage_zero_duplicate_trials`, `test_graceful_export_when_one_worker_fails`, `test_pi_gru_stage_b_trial06_option_a_dry_run`, `test_release_gates_r1_r3_hygiene`) |
+| [`test_ddp_hotfix_v2_1.py`](../../tests/kaggle/test_ddp_hotfix_v2_1.py) | `4` | `K-10`–`K-13`: 2-rank CPU `gloo` DDP lockstep uneven-batch termination, asymmetric steady-mask `L_grad` collective synchronization, `fresh_start=True` stale state clearing + early-stop broadcast, and `v2.1` Gate R-1/R-3 hygiene (`test_ddp_uneven_batch_lockstep_termination`, `test_ddp_asymmetric_steady_mask_lgrad_no_desync`, `test_fresh_start_clears_stale_state_and_syncs_early_stop`, `test_release_gates_r1_r3_v2_1_hygiene`) |
+| [`test_calibration_bench.py`](../../tests/kaggle/test_calibration_bench.py) | `5` | `C-01`–`C-05`: `W=48` truncated rollout parity (`< 1e-6`), batched `M2`/`M3` FD Jacobian vs. `torch.autograd.functional.jacobian` (`< 1e-3`), `M3` Fisher arrival-cost observability gating, `M0`–`M7` smoke + `calibration_leaderboard.csv` / `calibration_decision_report.json` / `calibration_predictions.parquet` schemas, and Gate R-1 zero-leak check (`test_truncated_rollout_exact_prefix_parity`, `test_batched_lm_jacobian_and_step_sanity`, `test_fisher_arrival_cost_observability_gating`, `test_ukf_and_huber_calibrators_smoke`, `test_release_gate_r1_zero_leaks_and_manifests`) |
+| [`test_remediation_v2_2.py`](../../tests/kaggle/test_remediation_v2_2.py) | `6` | `R-01`–`R-06`: Boundary de-biasing exact linearity & $t_0$ continuity across all 4 architectures, train-only `X_hist` flow dropout, per-timestep future-calm `L_grad` mask, `M6_huber` `2.0 bar` spike immunity, AR(1) pre-whitened `TwoLayerCUSUM` (`FAR/30d <= 0.50`, `TPR = 100%`), and `v2.2` Gate R-1/R-3 checks (`test_drift_boundary_debiasing_exact_linearity_and_t0_continuity`, `test_hist_flow_dropout_train_only_behavior`, `test_l_grad_per_timestep_future_calm_mask`, `test_m6_huber_ukf_outlier_immunity`, `test_ar1_prewhitened_cusum_low_far_and_high_tpr`, `test_release_gates_r1_r3_v2_2`) |
+| [`test_v2_3_mass_skip_and_final_bench.py`](../../tests/kaggle/test_v2_3_mass_skip_and_final_bench.py) | `6` | `R-07`–`R-12`: Analytical Barotropic Mass-Balance Skip (`eta_drift in [0.92, 1.08]` at `48 h` & `168 h`) + `float32` `TorchPVTTable` autocast safety, `hist_flow_drop_prob=0.45` & `hist_dp_jitter_std=0.05` train-only behavior, `M6_iukf` convergence & CPU latency (`< 150 ms`), Dual-Timescale AR(1)-CUSUM + 24 h EWMA (`FAR/30d <= 0.40`, `TPR >= 98%`), `benchmark_viz.py` `fig01`–`fig06` / 5 `booktabs` `.tex` / `master_*` exports, and `v2.4.0` Gate R-1/R-3 checks (`test_barotropic_mass_skip_exact_eta_drift_and_parity`, `test_hist_dp_jitter_and_dropout_train_only`, `test_m6_iukf_convergence_and_latency`, `test_dual_timescale_cusum_low_far_and_temp_tpr`, `test_final_multi_arch_viz_and_latex_export_smoke`, `test_release_gates_r1_r3_v2_3`) |
+
 ---
 
 ## 4. Cross-Links
@@ -153,4 +173,5 @@ Fast verification suite for [`benchmarks/`](../../benchmarks/) guarded by an `au
 - ML Windowing & QA Reference: [`../ml_and_analysis/README.md`](../ml_and_analysis/README.md)
 - Benchmarks & Assurance Scorecard: [`../benchmarks_and_assurance.md`](../benchmarks_and_assurance.md), [`../benchmarks/README.md`](../benchmarks/README.md)
 - Visual EDA Studio Guide: [`../eda_studio_guide.md`](../eda_studio_guide.md)
-- Colab GPU Training Guide (Archived): [`archive/reports_legacy/colab_training_guide.md`](../../archive/reports_legacy/colab_training_guide.md)
+- Kaggle GPU Training & MHE Guide (Active): [`../kaggle_training_guide.md`](../kaggle_training_guide.md)
+- Colab GPU Training Guide (Archived / Superseded): [`archive/reports_legacy/colab_training_guide.md`](../../archive/reports_legacy/colab_training_guide.md)

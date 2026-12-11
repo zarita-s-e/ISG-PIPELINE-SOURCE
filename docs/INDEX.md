@@ -130,6 +130,6 @@ Author & Maintainer: **Phd. PE. S. E. ZARITA**
 ## 8. Research Monograph & Publication-Grade LaTeX Reports (`docs/latex/` & `docs/`)
 
 - [`pipetwin_v4_1_progression_report.tex`](pipetwin_v4_1_progression_report.tex) & [`references.bib`](references.bib) — Standalone publication-grade `v2.3` Progression & Benchmark LaTeX manuscript with 49-entry verified bibliography
-- [`latex/main.pdf`](latex/main.pdf) & [`latex/main.tex`](latex/main.tex) — Master 15-chapter + 3-appendix LaTeX research & methodology monograph
+- [`latex/main.pdf`](latex/main.pdf) & [`latex/main.tex`](latex/main.tex) — Master 17-chapter + 3-appendix LaTeX research & methodology monograph (adding `ch17_surrogate_modelling.tex` and `ch18_online_calibration_fdi_benchmarks.tex`)
 - [`latex/dg_v4_1_benchmarks_report/dg_v4_1_benchmarks_report.pdf`](latex/dg_v4_1_benchmarks_report/dg_v4_1_benchmarks_report.pdf) — Standalone `SPEC-DG-V4.1` Pilot-128 Benchmarks & ISO 5259-2 Audit Report
 - [`latex/v4_vv_audit_report/v4_vv_audit_report.pdf`](latex/v4_vv_audit_report/v4_vv_audit_report.pdf) — Standalone Engine v4.0 Verification, Validation & Audit Report

@@ -32,7 +32,7 @@ The **PipeTwin-450 Visual EDA & QA Studio** is a local-first Streamlit + Plotly 
 - **Zero-Copy Columnar Projection (`eda_studio/io_layer.py`):** Uses PyArrow column pruning and row-group indexing (`row_group_idx` in `manifest.parquet`) to fetch a single 240 h trajectory in `< 15 ms` even inside a 5 GiB sealed Prod-8k pool.
 - **Read-Only Safety:** Never mutates sealed `data/physics_pool*/` or `data/projections*/` directories.
 - **Bounded Caching:** All `@st.cache_data` loaders key on directory/file mtime signatures with explicit **Refresh cache** invalidation.
-- **Plain-English QA Sign-Off & Colab Arena:** Displays the 12/12 `ISO/IEC 5259-2:2024` gates, Gate A.1 5×5 quintile matrix, rejection ledger, and overlays Colab GPU `predictions_eval.parquet` exports directly onto Gate C.4 causal baselines.
+- **Plain-English QA Sign-Off & Kaggle / Surrogate Baseline Arena:** Displays the 12/12 `ISO/IEC 5259-2:2024` gates, Gate A.1 5×5 quintile matrix, rejection ledger, and overlays Kaggle/local GPU `eval_runs/<slug>/predictions_eval.parquet` or multi-architecture `master_predictions.parquet` exports (including `M6_iukf` calibrated overlays) directly onto Gate C.4 causal baselines.
 
 ---
 
@@ -92,9 +92,9 @@ CLI flags take highest precedence, followed by primary `PIPEPOOL_*` variables, t
 - Loads any single scenario on demand from its exact Parquet row group.
 - Displays synchronized Inlet/Outlet pressure, flow, temperature, and linepack time series (`0–240 h`), axial spatial snapshots along the `450.085 km` trunkline (`nodes 0..39`), and space-time Hovmöller pressure/flow heatmaps.
 
-### View 4 — Forecast Windows & Baseline Arena (`view_forecast_windows.py`, `baseline_arena.py`)
+### View 4 — Forecast Windows & Surrogate Baseline Arena (`view_forecast_windows.py`, `baseline_arena.py`)
 - Inspects causal `[-12 h, +168 h]` Phase-2 forecast windows (`X_hist`, `U_fut`, `P_ends_fut`), 38-mode DST-I reconstruction residuals, and **A/B projection diffs** (`modal_scada` vs. `modal_clean` Virtual SCADA noise, outlet temperature deadband, and inlet meter drift offset).
-- **Colab Baseline Arena (`baseline_arena.py`):** Upload or point to a Colab GPU `predictions_eval.parquet` bundle to compare neural surrogates (`PI-GRU`, `PI-LSTM`, `FNO-FiLM`, `PipelineTransformer`) side-by-side against Gate C.4 `persistence`, `damped_linear_extrap`, and `causal_steady_weymouth` across all 5 evaluation splits and window classes (`steady_state`, `mild_transient`, `heavy_transient`).
+- **Kaggle / Surrogate Baseline Arena (`baseline_arena.py`):** Auto-discovers `eval_runs/<slug>/predictions_eval.parquet` bundles pulled via `scripts/pull_kaggle_results.sh`, multi-architecture `master_predictions.parquet` exports, or manually uploaded `.parquet`/`.npz` prediction bundles (with sibling `eval_scorecard.json` summaries and `M6_iukf` calibrated parameter overlays $\hat{\alpha}_\varepsilon, \hat{k}_c, \hat{\varepsilon}_{\text{drift}}$) to compare neural surrogates (`PI-GRU`, `PI-LSTM`, `FNO-FiLM`, `PipelineTransformer`) side-by-side against Gate C.4 `persistence`, `damped_linear_extrap`, and `causal_steady_weymouth` across all 5 evaluation splits and window classes (`steady_state`, `mild_transient`, `heavy_transient`).
 
 ---
 
