@@ -32,6 +32,8 @@ bibliography_pdfs/
 .claude/
 .idea/
 .vscode/
+.obsidian/*
+!.obsidian/app.json
 .DS_Store
 Thumbs.db
 *.swp
