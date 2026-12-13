@@ -190,12 +190,14 @@ def test_streamlit_apptest_all_six_tabs_zero_exceptions() -> None:
 def test_academic_ui_constraints_no_sidebar_no_deprecated_apis_and_under_200_loc() -> None:
     """Verify <200 LOC views, zero st.sidebar, zero use_container_width/unsafe_allow_html, alt= coverage, and valid TOML."""
     view_files = sorted(PAGES_DIR.glob("view_*.py"))
-    assert len(view_files) == 4
-    for vf in view_files:
+    assert len(view_files) == 8
+    model_ctx_path = PAGES_DIR / "model_context.py"
+    for vf in [*view_files, model_ctx_path]:
         n_lines = len(vf.read_text(encoding="utf-8").splitlines())
         assert n_lines < 200, f"{vf.name} has {n_lines} LOC (must be strictly < 200 LOC)"
 
-    ui_sources = [APP_PATH, PAGES_DIR / "__init__.py", *view_files]
+    app_pages = sorted((REPO_ROOT / "eda_studio" / "app_pages").glob("*.py"))
+    ui_sources = [APP_PATH, PAGES_DIR / "__init__.py", model_ctx_path, *app_pages, *view_files]
     for src_path in ui_sources:
         text = src_path.read_text(encoding="utf-8")
         assert "use_container_width" not in text, f"Deprecated use_container_width found in {src_path.name}"
@@ -212,9 +214,9 @@ def test_academic_ui_constraints_no_sidebar_no_deprecated_apis_and_under_200_loc
             # Zero st.sidebar attribute access
             if isinstance(node, ast.Attribute) and node.attr == "sidebar":
                 raise AssertionError(f"Forbidden st.sidebar reference in {src_path.name}:{node.lineno}")
-            # Accessible alt= required on every plotly_chart, dataframe, and table call
+            # Accessible alt= required on every plotly_chart, dataframe, table, and image call
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                if node.func.attr in {"plotly_chart", "dataframe", "table"}:
+                if node.func.attr in {"plotly_chart", "dataframe", "table", "image"}:
                     kw_names = {kw.arg for kw in node.keywords}
                     assert "alt" in kw_names, f"Missing alt= on st.{node.func.attr} in {src_path.name}:{node.lineno}"
 
