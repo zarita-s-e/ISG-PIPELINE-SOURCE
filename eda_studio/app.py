@@ -20,12 +20,6 @@ import streamlit as st
 
 from eda_studio.cli import parse_app_context
 
-st.set_page_config(
-    page_icon=":material/analytics:",
-    layout="wide",
-    initial_sidebar_state="collapsed",
-)
-
 
 def _check_runtime_compatibility() -> List[str]:
     """Return runtime compatibility issues when launched outside the repository venv."""
@@ -86,6 +80,11 @@ def _render_runtime_incompatibility(issues: List[str]) -> None:
 
 
 def main() -> None:
+    st.set_page_config(
+        page_icon=":material/analytics:",
+        layout="wide",
+        initial_sidebar_state="collapsed",
+    )
     compat_issues = _check_runtime_compatibility()
     if compat_issues:
         _render_runtime_incompatibility(compat_issues)
