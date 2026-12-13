@@ -405,6 +405,7 @@ def find_paired_projections(projections_dir: Union[str, Path]) -> Dict[str, Opti
 def load_pool_event_family_map(
     physics_pool_dir: Union[str, Path],
     view_id: Optional[str] = None,
+    extra_meta_path: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Dict[str, Any]]:
     """Load per-scenario metadata (``event_family``, ``split``, physics priors) from manifests."""
     pool_dir = Path(physics_pool_dir)
@@ -439,6 +440,20 @@ def load_pool_event_family_map(
             except Exception:
                 continue
 
+    if extra_meta_path is not None:
+        ep = Path(extra_meta_path)
+        if ep.is_file():
+            try:
+                pf = pq.ParquetFile(ep, memory_map=False)
+                avail = set(pf.schema_arrow.names)
+                cols = [c for c in _POOL_META_COLUMNS if c in avail]
+                if "scenario_id" in cols:
+                    tbl = pf.read(columns=cols, use_threads=False)
+                    frames.append(tbl.to_pandas())
+                    del tbl
+            except Exception:
+                pass
+
     if not frames:
         _release_native_memory()
         return {}
@@ -453,7 +468,8 @@ def load_pool_event_family_map(
     col_lists = {c: df[c].tolist() for c in other_cols}
     out: Dict[str, Dict[str, Any]] = {}
     for idx, sid in enumerate(sids):
-        out[sid] = {c: _to_python_scalar(col_lists[c][idx]) for c in other_cols}
+        if sid not in out:
+            out[sid] = {c: _to_python_scalar(col_lists[c][idx]) for c in other_cols}
 
     _release_native_memory()
     return out

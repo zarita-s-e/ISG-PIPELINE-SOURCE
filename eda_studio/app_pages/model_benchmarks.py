@@ -276,7 +276,16 @@ else:
 
     paired = find_paired_projections(proj_dir)
     view_for_meta = str(default_view) if (default_view and (pool_dir / "views" / f"{default_view}.json").is_file()) else None
-    scenario_meta = cached_load_pool_event_map(str(pool_dir), view_for_meta, _dir_sig_for_views(pool_dir))
+    extra_meta_p = proj_dir / "eval_runs" / "scenario_meta_prod8k.parquet"
+    meta_sig = _dir_sig_for_views(pool_dir) + (
+        ((str(extra_meta_p), path_mtime_ns(extra_meta_p)),) if extra_meta_p.is_file() else ()
+    )
+    scenario_meta = cached_load_pool_event_map(
+        str(pool_dir),
+        view_for_meta,
+        meta_sig,
+        extra_meta_str=str(extra_meta_p) if extra_meta_p.is_file() else None,
+    )
 
     with st.container(border=True):
         c_fb, c_cb, c_arch, c_pop, c_ref = st.columns([1.8, 1.5, 2.0, 0.9, 0.35], gap="small", vertical_alignment="bottom")

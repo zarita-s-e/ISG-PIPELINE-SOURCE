@@ -785,10 +785,20 @@ def _cached_load_surrogate_runtime(
         )
 
     try:
-        assets = discover_projection_assets(projection_dir=proj_p, pvt_path=pvt_p)
-        normalizer = PipelineNormalizer.from_json(assets["normalization_path"], verbose=False).to(device)
-        dsti = DSTIReconstructor(assets["modal_basis_path"], verbose=False).to(device)
-        pvt_table = TorchPVTTable(assets["pvt_path"]).to(device)
+        direct_norm = proj_p / "normalization.json"
+        direct_mb = proj_p / "modal_basis.npz"
+        if direct_norm.is_file() and direct_mb.is_file() and pvt_p.is_file():
+            norm_path = direct_norm
+            mb_path = direct_mb
+            resolved_pvt = pvt_p
+        else:
+            assets = discover_projection_assets(projection_dir=proj_p, pvt_path=pvt_p)
+            norm_path = assets["normalization_path"]
+            mb_path = assets["modal_basis_path"]
+            resolved_pvt = assets["pvt_path"]
+        normalizer = PipelineNormalizer.from_json(norm_path, verbose=False).to(device)
+        dsti = DSTIReconstructor(mb_path, verbose=False).to(device)
+        pvt_table = TorchPVTTable(resolved_pvt).to(device)
     except Exception as exc:
         errors.append(f"Failed to initialize normalizer / DST-I / PVT assets: {exc}")
         return SurrogateRuntimePack(

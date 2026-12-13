@@ -144,9 +144,14 @@ def cached_load_calibration_bundle(bundle: CalibrationBenchBundle, mtime_sig: Tu
 
 
 @st.cache_data(max_entries=CACHE_MAX_MANIFESTS, show_spinner=False)
-def cached_load_pool_event_map(pool_dir_str: str, view_id: Optional[str], mtime_sig: Tuple[Tuple[str, int], ...]) -> Dict[str, Dict[str, Any]]:
+def cached_load_pool_event_map(
+    pool_dir_str: str,
+    view_id: Optional[str],
+    mtime_sig: Tuple[Tuple[str, int], ...],
+    extra_meta_str: Optional[str] = None,
+) -> Dict[str, Dict[str, Any]]:
     del mtime_sig
-    return load_pool_event_family_map(pool_dir_str, view_id=view_id)
+    return load_pool_event_family_map(pool_dir_str, view_id=view_id, extra_meta_path=extra_meta_str)
 
 
 @st.cache_data(max_entries=CACHE_MAX_MANIFESTS, show_spinner=False)

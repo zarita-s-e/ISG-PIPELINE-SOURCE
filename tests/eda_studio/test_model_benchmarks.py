@@ -824,8 +824,15 @@ def test_all_ten_model_plot_factories_populated_modes(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_switch_to_model_benchmarks_empty_eval_runs() -> None:
-    """Boot default pilot pool and switch to Model Benchmarks; verify clean empty-state info banner."""
+def test_switch_to_model_benchmarks_empty_eval_runs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Boot default pilot pool against an empty projections dir and verify clean empty-state info banner."""
+    empty_proj = tmp_path / "empty_proj"
+    empty_proj.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv(ENV_PROJECTIONS_DIR, str(empty_proj))
+    monkeypatch.setenv(ENV_PIPETWIN_PROJ_DIR, str(empty_proj))
     clear_all_caches()
     at = AppTest.from_file(str(APP_PATH), default_timeout=30)
     at.run()

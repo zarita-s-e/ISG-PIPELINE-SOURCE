@@ -1,0 +1,179 @@
+{
+  "schema_version": "sml-prepare-card-v4.1",
+  "created_utc": "2026-12-04T20:39:29.228426+00:00",
+  "view_id": "pool-v4.1-prod-8k",
+  "projection_tag": "proj_1h_lh13_lf168_modal_clean",
+  "projection_dir": "data/projections_prod/pool-v4.1-prod-8k__proj_1h_lh13_lf168_modal_clean",
+  "physics_pool_dir": "data/physics_pool_prod",
+  "config": {
+    "physics_pool_dir": "data/physics_pool",
+    "projections_dir": "data/projections",
+    "cadence_s": 3600,
+    "base_cadence_s": 900,
+    "lookback_knots_lh": 13,
+    "forecast_knots_lf": 168,
+    "stride_train_h": 6.0,
+    "stride_eval_h": 12.0,
+    "modal_basis": "dst_i_orthonormal",
+    "n_interior_modes": 38,
+    "n_nodes": 40,
+    "n_segments": 39,
+    "shard_target_mb": 96,
+    "row_group_size": 512,
+    "zstd_compression_level": 1,
+    "steady_state_a_tau_threshold": 1e-12,
+    "heavy_transient_a_tau_threshold": 5e-09,
+    "min_normalized_feature_std": 1e-06,
+    "virtual_scada": {
+      "trajectory_first_order": true,
+      "apply_inlet_drift": false,
+      "u_fut_meter_frame": false,
+      "sigma_p_bar": 0.0,
+      "sigma_m_kg_s": 0.0,
+      "sigma_T_K": 0.0,
+      "enable_hrm_T_deadband": false,
+      "hrm_T_deadband_K": 0.0
+    }
+  },
+  "modal_basis": {
+    "basis_type": "dst_i_orthonormal",
+    "n_nodes": 40,
+    "n_modes": 38,
+    "orthonormality_err": 2.7874584411193436e-15,
+    "source_split": "analytical",
+    "path": "modal_basis.npz"
+  },
+  "normalization_path": "normalization.json",
+  "splits": [
+    "ood_v4_0_amplitude",
+    "ood_v4_0_corner_mhe",
+    "ood_v4_0_functional_zeroshot",
+    "test",
+    "train",
+    "val"
+  ],
+  "counts": {
+    "n_scenarios_total": 8431,
+    "n_scenarios_by_split": {
+      "test": 1224,
+      "train": 5735,
+      "val": 1232,
+      "ood_v4_0_amplitude": 80,
+      "ood_v4_0_corner_mhe": 80,
+      "ood_v4_0_functional_zeroshot": 80
+    },
+    "n_windows_total": 79261,
+    "n_windows_by_split": {
+      "test": 7344,
+      "train": 63085,
+      "val": 7392,
+      "ood_v4_0_amplitude": 480,
+      "ood_v4_0_corner_mhe": 480,
+      "ood_v4_0_functional_zeroshot": 480
+    },
+    "n_shards_by_split": {
+      "test": 2,
+      "train": 16,
+      "val": 2,
+      "ood_v4_0_amplitude": 1,
+      "ood_v4_0_corner_mhe": 1,
+      "ood_v4_0_functional_zeroshot": 1
+    },
+    "window_class_counts_by_split": {
+      "test": {
+        "steady_state": 1992,
+        "mild_transient": 3484,
+        "heavy_transient": 1868
+      },
+      "train": {
+        "steady_state": 16255,
+        "mild_transient": 30084,
+        "heavy_transient": 16746
+      },
+      "val": {
+        "steady_state": 2010,
+        "mild_transient": 3475,
+        "heavy_transient": 1907
+      },
+      "ood_v4_0_amplitude": {
+        "steady_state": 306,
+        "mild_transient": 154,
+        "heavy_transient": 20
+      },
+      "ood_v4_0_corner_mhe": {
+        "steady_state": 320,
+        "mild_transient": 37,
+        "heavy_transient": 123
+      },
+      "ood_v4_0_functional_zeroshot": {
+        "steady_state": 320,
+        "mild_transient": 154,
+        "heavy_transient": 6
+      }
+    }
+  },
+  "shard_files": {
+    "test": [
+      "shards/test/shard_0000.parquet",
+      "shards/test/shard_0001.parquet"
+    ],
+    "train": [
+      "shards/train/shard_0000.parquet",
+      "shards/train/shard_0001.parquet",
+      "shards/train/shard_0002.parquet",
+      "shards/train/shard_0003.parquet",
+      "shards/train/shard_0004.parquet",
+      "shards/train/shard_0005.parquet",
+      "shards/train/shard_0006.parquet",
+      "shards/train/shard_0007.parquet",
+      "shards/train/shard_0008.parquet",
+      "shards/train/shard_0009.parquet",
+      "shards/train/shard_0010.parquet",
+      "shards/train/shard_0011.parquet",
+      "shards/train/shard_0012.parquet",
+      "shards/train/shard_0013.parquet",
+      "shards/train/shard_0014.parquet",
+      "shards/train/shard_0015.parquet"
+    ],
+    "val": [
+      "shards/val/shard_0000.parquet",
+      "shards/val/shard_0001.parquet"
+    ],
+    "ood_v4_0_amplitude": [
+      "shards/ood_v4_0_amplitude/shard_0000.parquet"
+    ],
+    "ood_v4_0_corner_mhe": [
+      "shards/ood_v4_0_corner_mhe/shard_0000.parquet"
+    ],
+    "ood_v4_0_functional_zeroshot": [
+      "shards/ood_v4_0_functional_zeroshot/shard_0000.parquet"
+    ]
+  },
+  "performance": {
+    "compile_wall_s": 96.72677155999918,
+    "compile_s_per_1000_scenarios": 11.472751934527242,
+    "n_pde_reruns": 0
+  },
+  "view_lineage": {
+    "campaigns": [
+      "cmp_202612_prod8k_b0",
+      "cmp_202612_prod8k_b1",
+      "cmp_202612_prod8k_b2",
+      "cmp_202612_prod8k_b3"
+    ],
+    "ood_packs": [
+      "ood_v4_0_amplitude",
+      "ood_v4_0_corner_mhe",
+      "ood_v4_0_functional_zeroshot"
+    ],
+    "view_metadata": {
+      "spec_version": "SPEC-DG-V4.1",
+      "ops_spec_id": "SPEC-OPS-8K-V1.0",
+      "scaling_tier": "8k",
+      "n_blocks": 4,
+      "production_mode": true,
+      "engine_git_sha": "6fa69e6e8f6770b20ae4a873da41dae54d898627",
+      "pvt_sha256": "33ec2b8c848320848e101f9978b90760da964675a2f272fe40a066825d828836"
+    }
+  }
+}
