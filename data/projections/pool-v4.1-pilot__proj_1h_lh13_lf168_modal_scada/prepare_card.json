@@ -1,0 +1,156 @@
+{
+  "schema_version": "sml-prepare-card-v4.1",
+  "created_utc": "2026-12-04T12:26:17.181894+00:00",
+  "view_id": "pool-v4.1-pilot",
+  "projection_tag": "proj_1h_lh13_lf168_modal_scada",
+  "projection_dir": "data/projections/pool-v4.1-pilot__proj_1h_lh13_lf168_modal_scada",
+  "physics_pool_dir": "data/physics_pool",
+  "config": {
+    "physics_pool_dir": "data/physics_pool",
+    "projections_dir": "data/projections",
+    "cadence_s": 3600,
+    "base_cadence_s": 900,
+    "lookback_knots_lh": 13,
+    "forecast_knots_lf": 168,
+    "stride_train_h": 6.0,
+    "stride_eval_h": 12.0,
+    "modal_basis": "dst_i_orthonormal",
+    "n_interior_modes": 38,
+    "n_nodes": 40,
+    "n_segments": 39,
+    "shard_target_mb": 96,
+    "row_group_size": 512,
+    "zstd_compression_level": 1,
+    "steady_state_a_tau_threshold": 1e-12,
+    "heavy_transient_a_tau_threshold": 5e-09,
+    "min_normalized_feature_std": 1e-06,
+    "virtual_scada": {
+      "trajectory_first_order": true,
+      "apply_inlet_drift": true,
+      "u_fut_meter_frame": true,
+      "sigma_p_bar": 0.03,
+      "sigma_m_kg_s": 0.25,
+      "sigma_T_K": 0.08,
+      "enable_hrm_T_deadband": true,
+      "hrm_T_deadband_K": 0.43
+    }
+  },
+  "modal_basis": {
+    "basis_type": "dst_i_orthonormal",
+    "n_nodes": 40,
+    "n_modes": 38,
+    "orthonormality_err": 2.7874584411193436e-15,
+    "source_split": "analytical",
+    "path": "modal_basis.npz"
+  },
+  "normalization_path": "normalization.json",
+  "splits": [
+    "ood_v4_0_amplitude",
+    "ood_v4_0_corner_mhe",
+    "ood_v4_0_functional_zeroshot",
+    "test",
+    "train",
+    "val"
+  ],
+  "counts": {
+    "n_scenarios_total": 158,
+    "n_scenarios_by_split": {
+      "test": 19,
+      "train": 90,
+      "val": 19,
+      "ood_v4_0_amplitude": 10,
+      "ood_v4_0_corner_mhe": 10,
+      "ood_v4_0_functional_zeroshot": 10
+    },
+    "n_windows_total": 1398,
+    "n_windows_by_split": {
+      "test": 114,
+      "train": 990,
+      "val": 114,
+      "ood_v4_0_amplitude": 60,
+      "ood_v4_0_corner_mhe": 60,
+      "ood_v4_0_functional_zeroshot": 60
+    },
+    "n_shards_by_split": {
+      "test": 1,
+      "train": 1,
+      "val": 1,
+      "ood_v4_0_amplitude": 1,
+      "ood_v4_0_corner_mhe": 1,
+      "ood_v4_0_functional_zeroshot": 1
+    },
+    "window_class_counts_by_split": {
+      "test": {
+        "steady_state": 32,
+        "mild_transient": 53,
+        "heavy_transient": 29
+      },
+      "train": {
+        "steady_state": 267,
+        "mild_transient": 438,
+        "heavy_transient": 285
+      },
+      "val": {
+        "steady_state": 32,
+        "mild_transient": 56,
+        "heavy_transient": 26
+      },
+      "ood_v4_0_amplitude": {
+        "steady_state": 38,
+        "mild_transient": 20,
+        "heavy_transient": 2
+      },
+      "ood_v4_0_corner_mhe": {
+        "steady_state": 40,
+        "mild_transient": 3,
+        "heavy_transient": 17
+      },
+      "ood_v4_0_functional_zeroshot": {
+        "steady_state": 40,
+        "mild_transient": 18,
+        "heavy_transient": 2
+      }
+    }
+  },
+  "shard_files": {
+    "test": [
+      "shards/test/shard_0000.parquet"
+    ],
+    "train": [
+      "shards/train/shard_0000.parquet"
+    ],
+    "val": [
+      "shards/val/shard_0000.parquet"
+    ],
+    "ood_v4_0_amplitude": [
+      "shards/ood_v4_0_amplitude/shard_0000.parquet"
+    ],
+    "ood_v4_0_corner_mhe": [
+      "shards/ood_v4_0_corner_mhe/shard_0000.parquet"
+    ],
+    "ood_v4_0_functional_zeroshot": [
+      "shards/ood_v4_0_functional_zeroshot/shard_0000.parquet"
+    ]
+  },
+  "performance": {
+    "compile_wall_s": 2.695209456003795,
+    "compile_s_per_1000_scenarios": 17.05828769622655,
+    "n_pde_reruns": 0
+  },
+  "view_lineage": {
+    "campaigns": [
+      "cmp_202612_pilot_s128"
+    ],
+    "ood_packs": [
+      "ood_v4_0_amplitude",
+      "ood_v4_0_corner_mhe",
+      "ood_v4_0_functional_zeroshot"
+    ],
+    "view_metadata": {
+      "spec_version": "SPEC-DG-V4.1",
+      "production_mode": false,
+      "engine_git_sha": "7eda617cf4c90b6591c0465f24aab7e9884cb94e",
+      "pvt_sha256": "33ec2b8c848320848e101f9978b90760da964675a2f272fe40a066825d828836"
+    }
+  }
+}

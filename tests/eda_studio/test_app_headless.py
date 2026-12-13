@@ -158,12 +158,14 @@ def test_streamlit_apptest_all_six_tabs_zero_exceptions() -> None:
     _find_by_key(at.segmented_control, "v3_hovmoller_field").set_value("temperature").run()
     assert len(at.exception) == 0
 
-    # 6. View 4 (Forecast windows): verify 2 charts + metrics, window origin switch, lead & M_keep sliders
+    # 6. View 4 (Forecast windows): verify core 2 charts + metrics, window origin switch, lead & M_keep sliders
     at.session_state["main_tabs"] = EXPECTED_TAB_LABELS[3]
     at.run()
     assert len(at.exception) == 0
     assert len(at.sidebar) == 0
-    assert len(at.get("plotly_chart")) == 2
+    v4_chart_keys = {str(c.key) for c in at.get("plotly_chart")}
+    assert {"v4_causal_split", "v4_modal_trunc"}.issubset(v4_chart_keys)
+    assert len(at.get("plotly_chart")) >= 2
     v4_t0 = _find_by_key(at.selectbox, "v4_window_t0")
     if len(v4_t0.options) > 1:
         v4_t0.select_index(1).run()

@@ -1,0 +1,19 @@
+{
+  "schema_version": "sml-pool-view-v4.1",
+  "view_id": "pool-v4.1-pilot",
+  "created_utc": "2026-12-04T12:26:06.849631+00:00",
+  "campaigns": [
+    "cmp_202612_pilot_s128"
+  ],
+  "ood_packs": [
+    "ood_v4_0_amplitude",
+    "ood_v4_0_corner_mhe",
+    "ood_v4_0_functional_zeroshot"
+  ],
+  "metadata": {
+    "spec_version": "SPEC-DG-V4.1",
+    "production_mode": false,
+    "engine_git_sha": "7eda617cf4c90b6591c0465f24aab7e9884cb94e",
+    "pvt_sha256": "33ec2b8c848320848e101f9978b90760da964675a2f272fe40a066825d828836"
+  }
+}

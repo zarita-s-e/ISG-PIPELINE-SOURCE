@@ -1,0 +1,62 @@
+{
+  "timestamp_utc": "2026-12-11T17:25:24.733392+00:00",
+  "kernel": "bench_calibration",
+  "arch": "pi_gru",
+  "git_commit_sha": "unknown",
+  "pipetwin_train_version": "2.4.0",
+  "dataset_sha256": {
+    "normalization_sha256": "89936bca0e46a67b25e3af170f57fb1d17a5bc1243eacadf4c6750aed1e8c4ed"
+  },
+  "torch_version": "2.11.0+cu130",
+  "cuda_version": "13.0",
+  "gpu_name": "Tesla T4",
+  "gpu_count": 2,
+  "hparams": {
+    "hidden_dim": 192,
+    "num_layers": 2,
+    "dropout": 0.01,
+    "hist_flow_drop_prob": 0.45,
+    "hist_dp_jitter_std": 0.05,
+    "barotropic_mass_skip": true,
+    "drift_debias_boundary": true,
+    "learning_rate": 0.0021,
+    "weight_decay": 0.0001,
+    "batch_size": 256,
+    "w2": 0.44,
+    "w3": 0.08,
+    "w4": 1.0,
+    "w5": 0.1,
+    "w1": 1.0,
+    "arch": "pi_gru",
+    "eos_loss_mode": "relative_m0",
+    "eos_rel_tol": 0.02,
+    "source_trial": 6,
+    "source_study": "pipetwin_v4_1_pi_gru_proj_1h_lh13_lf168_modal_scada_v1_budget",
+    "l_grad_mask_mode": "per_timestep_future_calm",
+    "l_grad_flow_tol_kg_s": 0.25,
+    "epochs": 80,
+    "patience": 12,
+    "batch_size_per_gpu": 256,
+    "warmup_e_start": 3,
+    "warmup_e_ramp": 5,
+    "grad_every_n_steps": 4,
+    "max_grad_samples": 32,
+    "fresh_start": true
+  },
+  "extra": {
+    "projection_tag": "proj_1h_lh13_lf168_modal_scada",
+    "smoke": false,
+    "methods": [
+      "M0",
+      "M1",
+      "M2",
+      "M3",
+      "M4",
+      "M5",
+      "M6",
+      "M6_huber",
+      "M6_iukf",
+      "M7"
+    ]
+  }
+}

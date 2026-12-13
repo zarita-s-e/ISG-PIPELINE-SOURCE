@@ -1,6 +1,10 @@
-# PipeTwin-450 v4.1 Core Runtime Dependencies (pure PyArrow Parquet I/O)
-# Install: ./venv/bin/python -m pip install -r requirements.txt
-# Optional Visual EDA Studio: ./venv/bin/python -m pip install -e ".[studio]"
+# PipeTwin-450 Streamlit Community Cloud Runtime Dependencies (CPU-only PyTorch)
+--extra-index-url https://download.pytorch.org/whl/cpu
+
+# Streamlit Visual EDA Studio
+streamlit>=1.68.0
+pydantic>=2.7.0
+psutil>=5.9.0
 
 # Physics Engine, Thermodynamics & Stiff ODE Integration
 CoolProp>=8.0.0
@@ -14,15 +18,11 @@ pandas>=2.1.0
 pyarrow>=20.0.0
 PyYAML>=6.0.0
 
-# Differentiable Physics Gates & Surrogate Models
+# Differentiable Physics Gates & Surrogate Models (CPU wheel)
 torch>=2.1.0
 
-# Visualization
+# Interactive & Static Scientific Visualization
+plotly>=5.22.0
 matplotlib>=3.8.0
 pillow>=10.0.0
-plotly>=5.22.0
 seaborn>=0.13.0
-
-# Testing & Notebook Verification
-nbformat>=5.10.0
-pytest>=8.0.0

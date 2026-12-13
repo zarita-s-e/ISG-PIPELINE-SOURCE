@@ -1,0 +1,90 @@
+pool:
+  physics_pool_dir: data/physics_pool
+  projections_dir: data/projections
+  campaign_id: cmp_202612_pilot_s128
+  view_id: pool-v4.1-pilot
+  master_seed: 20261204
+  sobol_exponent_m: 7
+  shard_scenarios_per_file: 64
+  ood_counts:
+    ood_v4_0_amplitude: 10
+    ood_v4_0_corner_mhe: 10
+    ood_v4_0_functional_zeroshot: 10
+  splits:
+    train: 0.7
+    val: 0.15
+    test: 0.15
+  sobol_start: 0
+  sobol_end: 128
+engine_v4:
+  n_nodes: 40
+  total_duration_h: 240.0
+  steady_prefix_h: 48.0
+  steady_prefix_fraction_min: 0.35
+  base_cadence_s: 900
+  quadrature_order: 16
+  capacitance_policy: inlet
+  thermal_mode: pchip_instant
+  m_nom_tonnes: 26777.2
+  recovery_ratio: 0.95
+omega_sobol:
+  sampler: scrambled_sobol_pow2
+  alpha_eps:
+  - 0.6
+  - 1.6
+  k_c:
+  - 0.8
+  - 1.15
+  lhs_eps_drift_prior_kg_s:
+  - -1.5
+  - 3.0
+  p_anchor_node: inlet
+  p_anchor_bar:
+  - 48.0
+  - 72.0
+  m_ss_bounds_kg_s:
+  - 45.0
+  - 135.0
+  p_out_steady_floor_bar: 38.0
+  dT_season_K:
+  - -8.0
+  - 8.0
+  alpha_T_diurnal:
+  - 0.7
+  - 1.3
+phase2_projection:
+  cadence_s: 3600
+  lookback_knots_lh: 13
+  forecast_knots_lf: 168
+  stride_train_h: 6
+  stride_eval_h: 12
+  modal_basis: dst_i_orthonormal
+  n_interior_modes: 38
+  shard_target_mb: 96
+  row_group_size: 512
+  virtual_scada:
+    trajectory_first_order: true
+    apply_inlet_drift: true
+    u_fut_meter_frame: true
+    sigma_p_bar: 0.03
+    sigma_m_kg_s: 0.25
+    sigma_T_K: 0.08
+    enable_hrm_T_deadband: true
+    hrm_T_deadband_K: 0.43
+qa_gates:
+  production_clean_git_required: true
+  min_overall_acceptance: 0.92
+  min_cell_acceptance: 0.8
+  p_bounds_bar:
+  - 10.0
+  - 100.0
+  m_bounds_kg_s:
+  - -100.0
+  - 200.0
+  max_dp_dt_bar_s: 0.05
+  max_dm_dt_kg_s2: 2.0
+  max_barotropic_closure_rel: 0.0005
+  max_diurnal_breathing_rel: 0.025
+  min_active_event_dm_kg_s: 1.0
+  max_scaled_mhe_gramian_cond: 500.0
+  min_normalized_feature_std: 1.0e-06
